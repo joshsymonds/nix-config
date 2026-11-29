@@ -104,6 +104,35 @@ in {
   config.xdg.configFile."orrery/pools.toml".text = poolsFile;
   config.xdg.configFile."orrery/hosts.toml" = lib.mkIf isController {text = hostsToml;};
 
+  # The machine's Gradle settings for orreryd's runs. orreryd merges them into its Gradle home
+  # and writes org.gradle.daemon=false last; the engine names no project's tuning itself.
+  config.xdg.configFile."orrery/gradle/gradle.properties".text = ''
+    kotlin.compiler.execution.strategy=in-process
+    org.gradle.workers.max=8
+  '';
+  config.xdg.configFile."orrery/gradle/init.d/orrery-build-lock.gradle".text = ''
+    import java.nio.channels.FileChannel
+    import java.nio.file.StandardOpenOption
+
+    if (System.getProperty('orrery.buildLock') == null) {
+        def file = new File(gradle.gradleUserHomeDir, 'orrery-build.lock')
+        def channel = FileChannel.open(file.toPath(), StandardOpenOption.CREATE, StandardOpenOption.WRITE)
+        if (channel.tryLock() == null) {
+            logger.warn("orrery: waiting for another Gradle build on this host (''${file})")
+            channel.lock()
+        }
+        Runtime.runtime.addShutdownHook(new Thread({ channel.close() }))
+        System.setProperty('orrery.buildLock', 'held')
+    }
+  '';
+
+  # The test-run sandbox's machine file: read-only caches so offline Go and nix builds work inside a
+  # sandbox with no network, and a seed copied into its private cache.
+  config.xdg.configFile."orrery/test-runs.toml".text = ''
+    read_only = ["~/go/pkg/mod", "~/.cache/orrery/mod", "~/.cache/nix/tarball-cache-v2"]
+    seed = ["~/.cache/nix/fetcher-cache-v4.sqlite"]
+  '';
+
   config.assertions = [
     {
       assertion = !(node && hostname == fleet.controller);

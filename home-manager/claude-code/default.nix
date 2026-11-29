@@ -92,8 +92,9 @@
       lib.recursiveUpdate settingsJsonWithMarketplaces overlay
     ));
 
-  # The local gateway Claude Code talks to: orrery's gateway when
-  # services.orreryGateway.serveClaude is on, else patchbay. `or false` keeps
+  # The gateway Claude Code talks to: orrery's gateway when this host runs it
+  # (serveClaude, the controller) or uses the controller's over the tailnet
+  # (viaController, an agent), else the local patchbay. `or false` keeps
   # hosts that never import home-manager/orrery/gateway.nix or
   # home-manager/patchbay — darwin (ninuan), echelon — evaluating, and null
   # there means "no local gateway", leaving the vendor endpoint in place.
@@ -103,8 +104,8 @@
   # base URL in its own .claude/settings.json — activation.claudeAttainContext
   # below stamps the Attain repos.
   claudeBaseUrl =
-    if (config.services.orreryGateway.serveClaude or false)
-    then "http://127.0.0.1:${toString config.services.orreryGateway.port}"
+    if (config.services.orreryGateway.baseUrl or null) != null
+    then config.services.orreryGateway.baseUrl
     else if (config.services.patchbay.enable or false)
     then "http://127.0.0.1:${toString config.services.patchbay.port}"
     else null;
@@ -250,8 +251,9 @@
         exit 1
       fi
 
-      # Merged only on hosts that run a local gateway, orrery's or patchbay's
-      # (whichever claudeBaseUrl points at): both check X-Patchbay-Key from
+      # Merged only on hosts whose Claude Code uses a gateway, orrery's (here or
+      # the controller's) or patchbay's, whichever claudeBaseUrl points at: both
+      # check X-Patchbay-Key from
       # the same secret. With no gateway the request goes straight to
       # api.anthropic.com and the key must never ride along.
       caller_key=""

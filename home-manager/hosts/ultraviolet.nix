@@ -1,4 +1,8 @@
-{pkgs, ...}: {
+{
+  config,
+  pkgs,
+  ...
+}: {
   imports = [
     ../headless-x86_64-linux.nix
     ../claude-code/transcripts.nix
@@ -6,8 +10,20 @@
     ../orrery
     ../orrery/serve.nix
     ../orrery/backup.nix
+    ../orrery/gateway.nix
     ../patchbay
+    ../patchbay/singularity.nix
   ];
+
+  # The controller runs the orrery gateway for the fleet: Claude Code here, the
+  # agents over the tailnet (tailscale serve on port 4111), and orreryd's limit
+  # probes all send their traffic through it, so it injects every credential and
+  # records every request in the controller's ledger.
+  services.orreryGateway.serveClaude = true;
+  # The attain-bedrock seats sign with the attain AWS profile, kept here as an
+  # agenix secret holding that one profile.
+  age.secrets."orrery-gateway-aws".file = ../../secrets/user/orrery-gateway-aws.age;
+  services.orreryGateway.awsCredentialsFile = config.age.secrets."orrery-gateway-aws".path;
 
   # Per-host Anthropic API gateway. Mounts /mnt/claude, so it also ships its
   # request ledger to the NAS bucket.

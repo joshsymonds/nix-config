@@ -60,6 +60,7 @@ in
       ./services/savecraft-egress.nix
       ./services/valheim.nix
       ./services/orrery-serve.nix
+      ./services/orrery-gateway.nix
       ./services/orrery-alerts.nix
       ./services/orrery-cheatsheet.nix
       ./services/orrery-ntfy.nix

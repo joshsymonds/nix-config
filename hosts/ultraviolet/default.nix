@@ -76,6 +76,13 @@ in
     # headless box, without spending 5s of every boot waiting on it.
     boot.loader.timeout = 1;
 
+    # The 256GB M.2 SATA disk cannot hold the build deps of every live
+    # system on top of the closures themselves: with keep-outputs on they
+    # pinned ~34GB that no GC could reach, and the disk filled during a
+    # kernel build (2026-11-29). A post-GC build here fetches its
+    # toolchain from the caches again instead.
+    nix.settings.keep-outputs = false;
+
     # Performance tuning
     performance.profile = "server";
     performance.cpuVendor = "intel";

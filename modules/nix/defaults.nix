@@ -33,8 +33,9 @@
       # With gc --delete-older-than 3d and keep-outputs=false, every
       # post-GC rebuild re-downloaded toolchains and other build inputs.
       # Substitute-only hosts never fetch build deps, so this costs them
-      # nothing.
-      keep-outputs = true;
+      # nothing. A host whose disk is too small to hold its live roots'
+      # build deps turns this off (ultraviolet).
+      keep-outputs = lib.mkDefault true;
 
       # Determinate's default is 15s; one unreachable substituter (e.g.
       # ultraviolet's attic during a reboot) stalls every nix command

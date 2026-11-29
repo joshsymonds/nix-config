@@ -125,6 +125,9 @@ in
 
     # Host-specific nix settings (common.nix provides defaults)
 
+    # bluedesert (4 GB) cannot build its own system; ultraviolet builds it (modules/nix/own-builds.nix).
+    fleet.builds.others = ["bluedesert"];
+
     networking = {
       useDHCP = false;
       useNetworkd = true;

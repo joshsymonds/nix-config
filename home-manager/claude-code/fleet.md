@@ -24,6 +24,16 @@ Cloud workers (ec2) below.
 - **echelon** — small NixOS box on a separate LAN, reachable via tailscale.
   Same hardware class as bluedesert.
 
+## Builds
+
+**A host's system is built only on that host.** Never build one host's closure
+fresh on another: `nixos-rebuild --target-host <host>` always goes with
+`--build-host <host>`, or run `update` on the host itself. CUDA builds only on
+gnomon. Substituting from a cache (attic on ultraviolet, cache.nixos.org) is
+fine. The one exception is bluedesert, which ultraviolet builds. The nix
+daemons enforce this (modules/nix/own-builds.nix): a closure built on the wrong
+host fails within seconds.
+
 ## Useful infra
 - **NAS**: Synology DS218+ at `172.31.0.100` (`blackbox`). NFS shares: video,
   music, books, backup, creative. Per-share IP allowlists; vermissian has wide

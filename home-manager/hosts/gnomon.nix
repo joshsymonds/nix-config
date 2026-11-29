@@ -643,6 +643,16 @@
       open-on-output = "Dell Inc. DELL U2724D CDL25Z3";
       variable-refresh-rate = true;
     }
+    # Oxygen Not Included (native Linux Unity 6000.3 build, X11 backend):
+    # same bug as Two Point Museum above. Player.log lists DP-2 as Display 0
+    # and prefs hold UnitySelectMonitor=0, so on DP-3 every click missed;
+    # moving the window to DP-2 made clicks land (2026-11-22). Pair with
+    # Steam launch option `-monitor 2`.
+    {
+      matches = [{app-id = "^OxygenNotIncluded$";}];
+      open-on-output = "Dell Inc. DELL U2724D CDL25Z3";
+      variable-refresh-rate = true;
+    }
   ];
 
   # Shadow the flatpak's us.zoom.Zoom.desktop entry. The flatpak's wrapper

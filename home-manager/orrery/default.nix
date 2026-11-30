@@ -45,15 +45,11 @@
   # the orrery-gate box for its own slots (nproc/20 full checks, nproc/8 light).
   # 64 members sits above what runs here at once.
   # Their member commands are `true`, so wake, status and admit do nothing.
-  # Every host writes the same pool, on the controller: the controller's broker
-  # holds one pool per name, so a gate pool that named each host refused the
-  # requests of whichever host did not define the pool in use (a release's
-  # `update` step from the controller, while agents' gates held vermissian's).
   trueBin = "${pkgs.coreutils}/bin/true";
   gateMembers = 64;
   poolsFile = ''
     [pools.gate]
-    host = "${fleet.controller}"
+    host = "${hostname}"
     cap = ${toString gateMembers}
     members = [${lib.concatMapStringsSep ", " (i: "\"gate-${toString i}\"") (lib.range 1 gateMembers)}]
     wake = ["${trueBin}"]

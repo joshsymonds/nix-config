@@ -6,8 +6,9 @@
 # needs no rebuild here. It starts with the niri session and shows nothing
 # until a mirror answers at MIRROR_SHELL_URL; `just shell [url]` writes that
 # url to ~/.config/mirror-shell/env and restarts this unit. shell.nix's
-# <nixpkgs> is the system's, from the NIX_PATH the user manager carries.
-{pkgs, ...}: {
+# <nixpkgs> is the system's, from the NIX_PATH the user manager carries,
+# and nix-shell is the system's own nix, the one the daemon runs.
+{osConfig, ...}: {
   systemd.user.services.mirror-shell = {
     Unit = {
       Description = "mirror-shell: the mirror's surfaces on niri";
@@ -19,7 +20,7 @@
       WorkingDirectory = "%h/.local/share/mirror-shell";
       Environment = ["MIRROR_SHELL_URL=https://vermissian.tail82223.ts.net:8765"];
       EnvironmentFile = "-%h/.config/mirror-shell/env";
-      ExecStart = "${pkgs.nix}/bin/nix-shell mirror/shell/shell.nix --run \"exec python3 -m mirror.shell run --url \${MIRROR_SHELL_URL}\"";
+      ExecStart = "${osConfig.nix.package}/bin/nix-shell mirror/shell/shell.nix --run \"exec python3 -m mirror.shell run --url \${MIRROR_SHELL_URL}\"";
       Restart = "on-failure";
       RestartSec = 2;
     };

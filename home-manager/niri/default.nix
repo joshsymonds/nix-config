@@ -556,7 +556,13 @@ in {
     # ── Mirror (~/Personal/mirror) ────────────────────────────────
     # Show or hide one of the mirror's surfaces in the running
     # mirror-shell (`just shell` deploys it to ~/.local/share/mirror-shell).
-    # A toggle holds until the mirror's own state for that surface changes.
+    # A toggle holds until the mirror's own state for that surface changes;
+    # Mod+A hides every surface at once, and keeps them hidden until pressed
+    # again.
+    "${mod}+A" = {
+      hotkey-overlay.title = "Mirror: Show or Hide Everything";
+      action.spawn = ["sh" "-c" "cd ~/.local/share/mirror-shell && exec python3 -m mirror.shell toggle all"];
+    };
     "${mod}+Alt+S" = {
       hotkey-overlay.title = "Mirror: Toggle Stream";
       action.spawn = ["sh" "-c" "cd ~/.local/share/mirror-shell && exec python3 -m mirror.shell toggle stream"];
@@ -1222,7 +1228,6 @@ in {
       window-rule {
           match app-id="^mirror$" title="^mirror-stream$"
           default-floating-position x=4 y=4 relative-to="top-right"
-          default-window-height { proportion 1.0; }
       }
       window-rule {
           match app-id="^mirror$" title="^mirror-shelf$"

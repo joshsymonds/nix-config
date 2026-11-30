@@ -1187,16 +1187,21 @@ in {
       //     double-blur and z-order artifacts (verified via niri-snap
       //     during 2026-05-08 debugging — see commit 9e30d7c).
 
-      // The mirror's surfaces (~/Personal/mirror, mirror-shell): layer-shell
-      // panels hung over the windows on an edge. Each page fills its window
-      // edge to edge with translucent glass and draws 12 px corners and a
-      // mauve hairline, so the layer's rectangle, rounded to match the
-      // windows' corners, is the right shape to blur (unlike DMS's modals
-      // above). xray=false blurs the windows beneath, which is what they
-      // hang over. Hidden from screencasts so a call never sees them.
-      layer-rule {
-          match namespace="^mirror-"
-          geometry-corner-radius 12
+      // The mirror's surfaces (~/Personal/mirror, mirror-shell): floating
+      // windows (app-id "mirror", titled mirror-<surface>) that ride over
+      // whatever Josh is doing, fullscreen included. Each page fills its
+      // window with translucent glass; niri blurs what shows through,
+      // rounds it (the universal corner rule), draws a mauve hairline, and
+      // keeps it out of screencasts. They open where their rules below
+      // say without taking focus; Josh moves them by their headers and
+      // resizes them by their edges, and mirror-sticky carries them to
+      // the focused workspace and output.
+      window-rule {
+          match app-id="^mirror$"
+          open-floating true
+          open-focused false
+          render-above-fullscreen true
+          block-out-from "screencast"
           background-effect {
               blur true
               xray false
@@ -1204,7 +1209,32 @@ in {
           shadow {
               on
           }
-          block-out-from "screencast"
+          focus-ring {
+              off
+          }
+          border {
+              on
+              width 1
+              active-color "#cba6f7"
+              inactive-color "#cba6f799"
+          }
+      }
+      window-rule {
+          match app-id="^mirror$" title="^mirror-stream$"
+          default-floating-position x=4 y=4 relative-to="top-right"
+          default-window-height { proportion 1.0; }
+      }
+      window-rule {
+          match app-id="^mirror$" title="^mirror-shelf$"
+          default-floating-position x=0 y=4 relative-to="top"
+      }
+      window-rule {
+          match app-id="^mirror$" title="^mirror-glass$"
+          default-floating-position x=4 y=0 relative-to="left"
+      }
+      window-rule {
+          match app-id="^mirror$" title="^mirror-doorbell$"
+          default-floating-position x=0 y=4 relative-to="bottom"
       }
 
       // From the josh/cross-monitor-column-insert patch in our niri fork.

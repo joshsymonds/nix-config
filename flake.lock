@@ -3831,17 +3831,17 @@
         ]
       },
       "locked": {
-        "lastModified": 1794252325,
-        "narHash": "sha256-pPkLn7gvQ8IK3L5pDK+IIFaxS2KCXcEHkKy31BIiJtc=",
+        "lastModified": 1796002429,
+        "narHash": "sha256-o4WUKZ8SdhRPEJRdPWO8ysQQJafliTTeyWM+H2ILdfA=",
         "owner": "joshsymonds",
         "repo": "steward",
-        "rev": "933958ab536066822a93ae79ffb5d78df698caa1",
+        "rev": "54aeb1c561a998d1a014170b2c1da2745edc1fee",
         "type": "github"
       },
       "original": {
         "owner": "joshsymonds",
         "repo": "steward",
-        "rev": "933958ab536066822a93ae79ffb5d78df698caa1",
+        "rev": "54aeb1c561a998d1a014170b2c1da2745edc1fee",
         "type": "github"
       }
     },

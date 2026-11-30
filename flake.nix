@@ -178,7 +178,7 @@
     };
 
     # Steward - shared coding-agent runtime, statusline, and notifications
-    steward.url = "github:joshsymonds/steward/933958ab536066822a93ae79ffb5d78df698caa1";
+    steward.url = "github:joshsymonds/steward/54aeb1c561a998d1a014170b2c1da2745edc1fee";
     steward.inputs.nixpkgs.follows = "nixpkgs";
 
     # Orrery - Claude Code session launcher, pinned to the v0.69.0 release tag.

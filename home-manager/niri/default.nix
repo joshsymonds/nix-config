@@ -553,6 +553,26 @@ in {
       hotkey-overlay.title = "Focus or Launch Vesktop";
       action.spawn = ["focus-or-spawn" "--desktop" "vesktop"];
     };
+    # ── Mirror (~/Personal/mirror) ────────────────────────────────
+    # Show or hide one of the mirror's surfaces in the running
+    # mirror-shell (`just shell` deploys it to ~/.local/share/mirror-shell).
+    # A toggle holds until the mirror's own state for that surface changes.
+    "${mod}+Alt+S" = {
+      hotkey-overlay.title = "Mirror: Toggle Stream";
+      action.spawn = ["sh" "-c" "cd ~/.local/share/mirror-shell && exec python3 -m mirror.shell toggle stream"];
+    };
+    "${mod}+Alt+H" = {
+      hotkey-overlay.title = "Mirror: Toggle Shelf";
+      action.spawn = ["sh" "-c" "cd ~/.local/share/mirror-shell && exec python3 -m mirror.shell toggle shelf"];
+    };
+    "${mod}+Alt+G" = {
+      hotkey-overlay.title = "Mirror: Toggle Glass";
+      action.spawn = ["sh" "-c" "cd ~/.local/share/mirror-shell && exec python3 -m mirror.shell toggle glass"];
+    };
+    "${mod}+Alt+D" = {
+      hotkey-overlay.title = "Mirror: Toggle Doorbell";
+      action.spawn = ["sh" "-c" "cd ~/.local/share/mirror-shell && exec python3 -m mirror.shell toggle doorbell"];
+    };
     "${mod}+I" = {
       hotkey-overlay.title = "Focus or Launch Morgen";
       action.spawn = ["focus-or-spawn" "--desktop" "morgen"];
@@ -1166,6 +1186,26 @@ in {
       //     on each chrome panel. Fighting it with broad rules introduces
       //     double-blur and z-order artifacts (verified via niri-snap
       //     during 2026-05-08 debugging — see commit 9e30d7c).
+
+      // The mirror's surfaces (~/Personal/mirror, mirror-shell): layer-shell
+      // panels hung over the windows on an edge. Each page fills its window
+      // edge to edge with translucent glass and draws 12 px corners and a
+      // mauve hairline, so the layer's rectangle, rounded to match the
+      // windows' corners, is the right shape to blur (unlike DMS's modals
+      // above). xray=false blurs the windows beneath, which is what they
+      // hang over. Hidden from screencasts so a call never sees them.
+      layer-rule {
+          match namespace="^mirror-"
+          geometry-corner-radius 12
+          background-effect {
+              blur true
+              xray false
+          }
+          shadow {
+              on
+          }
+          block-out-from "screencast"
+      }
 
       // From the josh/cross-monitor-column-insert patch in our niri fork.
       // Lands cross-monitor moves on the destination edge we arrived from

@@ -21,6 +21,7 @@
     ../savecraftd
     ../patchbay
     ../parlor
+    ../mirror-shell
   ];
 
   # Private niri config: binds and window rules for features of the private

@@ -34,9 +34,18 @@ in {
 
     databaseUrl = lib.mkOption {
       type = lib.types.str;
-      default = "sqlite:///var/lib/atticd/atticd.db?mode=rwc";
-      description = "Database connection URL. SQLite by default; switch to PostgreSQL for higher concurrency.";
+      default =
+        if cfg.postgresql.enable
+        then "postgresql:///atticd?host=/run/postgresql&user=atticd"
+        else "sqlite:///var/lib/atticd/atticd.db?mode=rwc";
+      defaultText = lib.literalExpression ''"postgresql:///atticd?host=/run/postgresql&user=atticd" with postgresql.enable, else the SQLite file'';
+      description = "Database connection URL.";
     };
+
+    # SQLite takes one writer at a time, and attic writes on reads too (a NAR's last access), so a burst of parallel
+    # fetches, such as an EC2 image build substituting hundreds of paths, queues on the lock until requests fail with 500
+    # ("database is locked"). PostgreSQL takes them concurrently.
+    postgresql.enable = lib.mkEnableOption "keep atticd's metadata in the host's PostgreSQL, over its local socket with peer auth";
 
     apiEndpoint = lib.mkOption {
       type = lib.types.str;
@@ -178,6 +187,24 @@ in {
       };
 
       networking.firewall.allowedTCPPorts = lib.mkIf cfg.openFirewall [8081];
+    })
+
+    (lib.mkIf (cfg.enable && cfg.postgresql.enable) {
+      services.postgresql = {
+        enable = true;
+        ensureDatabases = ["atticd"];
+        ensureUsers = [
+          {
+            name = "atticd";
+            ensureDBOwnership = true;
+          }
+        ];
+      };
+
+      systemd.services.atticd = {
+        after = ["postgresql.service"];
+        requires = ["postgresql.service"];
+      };
     })
 
     (lib.mkIf (cfg.enable && cfg.nfsStorage.enable) {

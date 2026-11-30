@@ -325,6 +325,7 @@ in
       # Storage is now on the 13 TB NAS — be generous so cached builds aren't
       # rotated out before the next time we substitute against them.
       gcRetentionPeriod = "1 year";
+      postgresql.enable = true;
     };
 
     services.savecraftPobServer = {

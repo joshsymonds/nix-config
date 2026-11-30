@@ -3277,16 +3277,16 @@
         ]
       },
       "locked": {
-        "lastModified": 1796030239,
-        "narHash": "sha256-h6ot8902cJnhxa7NfTDkxrEpOlAjOYIjJeVXxEIRvAY=",
+        "lastModified": 1796032290,
+        "narHash": "sha256-t8CVYs49HC+006lQKcaSb4+aEVy2xR58En0yRtmQbik=",
         "owner": "joshsymonds",
         "repo": "orrery",
-        "rev": "115e67a4d3b7b42a17f8b10e00db0cced74ad00b",
+        "rev": "ce5c16bb762d5118b4c1d1c09f3ebec90c5be282",
         "type": "github"
       },
       "original": {
         "owner": "joshsymonds",
-        "ref": "v0.86.247",
+        "ref": "v0.86.248",
         "repo": "orrery",
         "type": "github"
       }

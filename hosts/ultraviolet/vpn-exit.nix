@@ -8,11 +8,7 @@
 # NAT-PMP on, NetShield off; account.proton.me → VPN → WireGuard), good on
 # every Proton server. Proton certificates expire after a year: extend or
 # regenerate it there and re-encrypt protonvpn-privatekey.age.
-{
-  config,
-  pkgs,
-  ...
-}: let
+{config, ...}: let
   network = import ../../lib/network.nix;
 in {
   imports = [
@@ -21,17 +17,12 @@ in {
 
   services.vpn-exit = {
     enable = true;
-    serviceProvider = "protonvpn";
     serverCities = "Los Angeles";
     privateKeyFile = config.age.secrets."protonvpn-privatekey".path;
-    # Every Proton WireGuard key gets this interface address: not a secret.
-    addressesFile = "${pkgs.writeText "protonvpn-addresses" "10.2.0.2/32"}";
     # Only P2P servers then; the hook comes from qbittorrent-vpn.
     portForwarding.enable = true;
-    protonvpn = {
-      updaterEmailFile = config.age.secrets."protonvpn-updater-email".path;
-      updaterPasswordFile = config.age.secrets."protonvpn-updater-password".path;
-    };
+    updaterEmailFile = config.age.secrets."protonvpn-updater-email".path;
+    updaterPasswordFile = config.age.secrets."protonvpn-updater-password".path;
     httpProxy = {
       enable = true;
       address = null;

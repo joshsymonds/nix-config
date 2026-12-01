@@ -4,7 +4,6 @@
   ...
 }: let
   exit = config.services.vpn-exit.containerName;
-  provider = config.services.vpn-exit.serviceProvider;
 in {
   # SABnzbd inside the host's VPN exit (vpn-exit.nix), behind gluetun's
   # killswitch.
@@ -346,7 +345,7 @@ in {
           exit 1
         fi
 
-        echo "✅ SABnzbd exits through ${provider}"
+        echo "✅ SABnzbd exits through the VPN"
         echo "   Exit IP: $EXIT_IP (host: $HOST_IP)"
 
         # Verify DNS from within SABnzbd

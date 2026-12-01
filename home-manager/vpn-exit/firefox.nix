@@ -10,16 +10,14 @@
   exit = osConfig.services.vpn-exit or {};
   enabled = (exit.enable or false) && (exit.httpProxy.enable or false);
   port = toString (exit.httpProxy.port or 8888);
-  provider = exit.serviceProvider or "vpn";
 
   appId = "firefox-vpn";
   profileDir = ".mozilla/firefox-vpn";
 
   # Loud on purpose, so this window is never mistaken for the everyday one.
-  # Mullvad's own yellow and navy.
   yellow = "#ffd524";
   navy = "#192e45";
-  label = "VPN · ${provider}";
+  label = "VPN · ProtonVPN";
 
   # Firefox's proxy settings, plus every path that would go around the proxy.
   # The everyday profile's ui.key.menuAccessKey=0 applies here for the same
@@ -85,18 +83,13 @@
     }
   '';
 
-  # Refuses to start unless the proxy answers from inside the tunnel, so a
-  # down exit never shows up as a browser that quietly fails.
-  check =
-    if provider == "mullvad"
-    then ''
-      reply=$(${pkgs.curl}/bin/curl -fsS --max-time 10 --proxy "$proxy" https://am.i.mullvad.net/connected 2>&1) || true
-      [[ $reply == "You are connected to Mullvad"* ]]
-    ''
-    else ''
-      reply=$(${pkgs.curl}/bin/curl -fsS --max-time 10 --proxy "$proxy" -o /dev/null -w '%{http_code}' https://example.com 2>&1) || true
-      [[ $reply == 200 ]]
-    '';
+  # Refuses to start unless the proxy answers, so a down exit never shows up
+  # as a browser that quietly fails. gluetun's killswitch drops anything not
+  # headed into the tunnel, so an answer through the proxy came through it.
+  check = ''
+    reply=$(${pkgs.curl}/bin/curl -fsS --max-time 10 --proxy "$proxy" -o /dev/null -w '%{http_code}' https://example.com 2>&1) || true
+    [[ $reply == 200 ]]
+  '';
 
   launcher = pkgs.writeShellScriptBin "firefox-vpn" ''
     set -euo pipefail

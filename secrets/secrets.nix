@@ -89,8 +89,6 @@ in {
   "secrets/hosts/ultraviolet/mentat-jwt-secret.age".publicKeys = keys.ultraviolet;
   "secrets/hosts/ultraviolet/invidious-companion-key.age".publicKeys = keys.ultraviolet;
   "secrets/hosts/ultraviolet/x11vnc-password.age".publicKeys = keys.ultraviolet;
-  "secrets/hosts/ultraviolet/mullvad-privatekey.age".publicKeys = keys.ultraviolet;
-  "secrets/hosts/ultraviolet/mullvad-addresses.age".publicKeys = keys.ultraviolet;
   "secrets/hosts/ultraviolet/protonvpn-privatekey.age".publicKeys = keys.ultraviolet;
   "secrets/hosts/ultraviolet/nextdns-linkip-url.age".publicKeys = keys.ultraviolet;
   "secrets/hosts/ultraviolet/pob-server-api-key.age".publicKeys = keys.ultraviolet;
@@ -106,14 +104,10 @@ in {
   "secrets/hosts/ultraviolet/savecraft-canary-access-client-secret.age".publicKeys = keys.ultraviolet;
   "secrets/hosts/ultraviolet/valheim-password.age".publicKeys = keys.ultraviolet;
   "secrets/hosts/ultraviolet/playroom-path.age".publicKeys = keys.ultraviolet;
-  "secrets/hosts/gnomon/mullvad-privatekey.age".publicKeys = keys.gnomon;
-  "secrets/hosts/gnomon/mullvad-addresses.age".publicKeys = keys.gnomon;
   "secrets/hosts/gnomon/protonvpn-privatekey.age".publicKeys = keys.gnomon;
   "secrets/hosts/gnomon/qbittorrent-webui-password.age".publicKeys = keys.gnomon;
   "secrets/hosts/gnomon/joshsymonds-password-hash.age".publicKeys = keys.gnomon;
   # vermissian's vpn-exit (hosts/vermissian/vpn-exit.nix).
-  "secrets/hosts/vermissian/mullvad-exit-privatekey.age".publicKeys = keys.vermissian;
-  "secrets/hosts/vermissian/mullvad-exit-addresses.age".publicKeys = keys.vermissian;
   "secrets/hosts/vermissian/protonvpn-privatekey.age".publicKeys = keys.vermissian;
   "secrets/hosts/vermissian/cloudflared-token.age".publicKeys = keys.vermissian;
   # Out-of-band Coder Docker stack (see the coder-db-password/coder-env

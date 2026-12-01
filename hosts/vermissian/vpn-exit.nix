@@ -8,26 +8,17 @@
 # NAT-PMP on, NetShield off; account.proton.me → VPN → WireGuard), good on
 # every Proton server. Proton certificates expire after a year: extend or
 # regenerate it there and re-encrypt protonvpn-privatekey.age.
-{
-  config,
-  pkgs,
-  ...
-}: {
+{config, ...}: {
   imports = [
     ../../modules/services/vpn-exit.nix
   ];
 
   services.vpn-exit = {
     enable = true;
-    serviceProvider = "protonvpn";
     serverCities = "Los Angeles";
     privateKeyFile = config.age.secrets."protonvpn-privatekey".path;
-    # Every Proton WireGuard key gets this interface address: not a secret.
-    addressesFile = "${pkgs.writeText "protonvpn-addresses" "10.2.0.2/32"}";
-    protonvpn = {
-      updaterEmailFile = config.age.secrets."protonvpn-updater-email".path;
-      updaterPasswordFile = config.age.secrets."protonvpn-updater-password".path;
-    };
+    updaterEmailFile = config.age.secrets."protonvpn-updater-email".path;
+    updaterPasswordFile = config.age.secrets."protonvpn-updater-password".path;
     httpProxy.enable = true;
     socksProxy.enable = true;
   };

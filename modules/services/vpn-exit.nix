@@ -5,7 +5,6 @@
   ...
 }: let
   cfg = config.services.vpn-exit;
-  isProton = cfg.serviceProvider == "protonvpn";
   onOff = b:
     if b
     then "on"
@@ -26,7 +25,7 @@ in {
   options.services.vpn-exit = {
     enable = lib.mkEnableOption ''
       the host's one VPN exit: a gluetun container that owns a podman network
-      namespace with a WireGuard tunnel in it.
+      namespace with a ProtonVPN WireGuard tunnel in it.
 
       Anything that should leave through the VPN uses this one exit, so a
       host needs only one VPN device (two gluetun containers on the same
@@ -64,41 +63,17 @@ in {
       description = "Host path mounted at /gluetun inside the container (server list cache, etc.).";
     };
 
-    serviceProvider = lib.mkOption {
-      type = lib.types.enum ["mullvad" "protonvpn"];
-      description = ''
-        Gluetun VPN_SERVICE_PROVIDER. Limited to the providers this module
-        and its consumers know how to drive: protonvpn needs the updater
-        credentials below, and only protonvpn supports port forwarding.
-      '';
-    };
-
-    type = lib.mkOption {
-      type = lib.types.enum ["wireguard"];
-      default = "wireguard";
-      description = "Gluetun VPN_TYPE. WireGuard only: the module mounts WireGuard key and address files.";
-    };
-
     privateKeyFile = lib.mkOption {
       type = lib.types.str;
       example = "/run/agenix/vpn-exit-privatekey";
       description = ''
-        Path to a file containing the WireGuard private key. Mounted
-        read-only into gluetun at /gluetun/wireguard/privatekey and read via
+        Path to a file containing the private key of this host's Proton
+        WireGuard certificate (account.proton.me → VPN → WireGuard; one per
+        host, NAT-PMP on when portForwarding is wanted). One key works on
+        every Proton server. Mounted read-only into gluetun at
+        /gluetun/wireguard/privatekey and read via
         WIREGUARD_PRIVATE_KEY_SECRETFILE, so the contents never enter the Nix
         store. Typically `config.age.secrets.<name>.path`.
-      '';
-    };
-
-    addressesFile = lib.mkOption {
-      type = lib.types.str;
-      example = "/run/agenix/vpn-exit-addresses";
-      description = ''
-        Path to a file containing the WireGuard interface addresses
-        (comma-separated IPv4 CIDR list, e.g. "10.2.0.2/32"). IPv4 only: the
-        namespace has IPv6 disabled, and gluetun refuses to start with an IPv6
-        interface address there. Mounted read-only into gluetun and read via
-        WIREGUARD_ADDRESSES_SECRETFILE.
       '';
     };
 
@@ -107,9 +82,8 @@ in {
       default = null;
       example = "Los Angeles";
       description = ''
-        Comma-separated SERVER_CITIES for gluetun's server selection. null for
-        any. Names are the provider's own: Mullvad's "Los Angeles CA" is
-        Proton's "Los Angeles".
+        Comma-separated SERVER_CITIES for gluetun's server selection, in
+        Proton's naming ("Los Angeles"). null for any.
       '';
     };
 
@@ -128,8 +102,7 @@ in {
 
     portForwarding = {
       enable = lib.mkEnableOption ''
-        an inbound port from the provider (protonvpn only: Mullvad removed
-        port forwarding in 2023). gluetun asks for one over NAT-PMP, opens it
+        an inbound port from Proton. gluetun asks for one over NAT-PMP, opens it
         in its firewall, and restricts server selection to Proton's P2P
         servers. The WireGuard config the key came from must have been
         generated with "NAT-PMP (Port Forwarding)" enabled. The port is random
@@ -155,26 +128,21 @@ in {
       };
     };
 
-    protonvpn = {
-      updaterEmailFile = lib.mkOption {
-        type = lib.types.nullOr lib.types.str;
-        default = null;
-        example = "/run/agenix/protonvpn-updater-email";
-        description = ''
-          File holding the Proton account email. gluetun's Proton server-list
-          updater must log in to Proton's API; without credentials it skips
-          the update and the list baked into the image goes stale. Mounted
-          read-only and read via UPDATER_PROTONVPN_EMAIL_SECRETFILE. Required
-          when serviceProvider is protonvpn.
-        '';
-      };
+    updaterEmailFile = lib.mkOption {
+      type = lib.types.str;
+      example = "/run/agenix/protonvpn-updater-email";
+      description = ''
+        File holding the Proton account email. gluetun's Proton server-list
+        updater must log in to Proton's API; without credentials it skips the
+        update and the list baked into the image goes stale. Mounted read-only
+        and read via UPDATER_PROTONVPN_EMAIL_SECRETFILE.
+      '';
+    };
 
-      updaterPasswordFile = lib.mkOption {
-        type = lib.types.nullOr lib.types.str;
-        default = null;
-        example = "/run/agenix/protonvpn-updater-password";
-        description = "File holding the Proton account password, read via UPDATER_PROTONVPN_PASSWORD_SECRETFILE. Required when serviceProvider is protonvpn.";
-      };
+    updaterPasswordFile = lib.mkOption {
+      type = lib.types.str;
+      example = "/run/agenix/protonvpn-updater-password";
+      description = "File holding the Proton account password, read via UPDATER_PROTONVPN_PASSWORD_SECRETFILE.";
     };
 
     firewallOutboundSubnets = lib.mkOption {
@@ -251,14 +219,6 @@ in {
         assertion = !(cfg.httpProxy.enable && cfg.socksProxy.enable && cfg.httpProxy.port == cfg.socksProxy.port);
         message = "services.vpn-exit: httpProxy.port and socksProxy.port both listen in the exit's netns and must differ.";
       }
-      {
-        assertion = cfg.portForwarding.enable -> isProton;
-        message = "services.vpn-exit.portForwarding needs serviceProvider = \"protonvpn\": Mullvad removed port forwarding in 2023.";
-      }
-      {
-        assertion = isProton -> (cfg.protonvpn.updaterEmailFile != null && cfg.protonvpn.updaterPasswordFile != null);
-        message = "services.vpn-exit: protonvpn needs protonvpn.updaterEmailFile and updaterPasswordFile, or its server list goes stale.";
-      }
     ];
 
     virtualisation.oci-containers = {
@@ -281,11 +241,14 @@ in {
 
         environment =
           {
-            VPN_SERVICE_PROVIDER = cfg.serviceProvider;
-            VPN_TYPE = cfg.type;
+            VPN_SERVICE_PROVIDER = "protonvpn";
+            VPN_TYPE = "wireguard";
             WIREGUARD_PRIVATE_KEY_SECRETFILE = "/gluetun/wireguard/privatekey";
-            WIREGUARD_ADDRESSES_SECRETFILE = "/gluetun/wireguard/addresses";
-            WIREGUARD_PRESHARED_KEY = ""; # Mullvad and most providers omit it.
+            # Every Proton WireGuard key gets this interface address. IPv4
+            # only: gluetun refuses an IPv6 interface address in this
+            # IPv6-disabled netns (see extraOptions).
+            WIREGUARD_ADDRESSES = "10.2.0.2/32";
+            WIREGUARD_PRESHARED_KEY = ""; # Proton configs carry none.
             FIREWALL = "on";
             DNS_SERVER = "on"; # gluetun's resolver inside the netns; DNS-over-TLS upstream by default.
             BLOCK_MALICIOUS = onOff cfg.blockMalicious;
@@ -296,8 +259,15 @@ in {
             # silently into nothing. Refresh the list daily into the persisted
             # /gluetun/servers.json (gluetun prefers whichever copy is newer).
             # The first refresh fires one period after start, not at start.
+            # gluetun v3.41.3 can't log in for an account whose sign-in is an
+            # external (non-Proton) email, and the dev build after its fix
+            # (PR #3477) is then refused the server list (401 Invalid access
+            # token, 2026-12-01). Until a release works, each refresh logs an
+            # error and the list is the image's: bump the image to refresh it.
             UPDATER_PERIOD = "24h";
-            UPDATER_VPN_SERVICE_PROVIDERS = cfg.serviceProvider;
+            UPDATER_VPN_SERVICE_PROVIDERS = "protonvpn";
+            UPDATER_PROTONVPN_EMAIL_SECRETFILE = "/gluetun/protonvpn/updater-email";
+            UPDATER_PROTONVPN_PASSWORD_SECRETFILE = "/gluetun/protonvpn/updater-password";
           }
           // lib.optionalAttrs cfg.httpProxy.enable {
             HTTPPROXY_LISTENING_ADDRESS = ":${toString cfg.httpProxy.port}";
@@ -312,12 +282,8 @@ in {
           // lib.optionalAttrs (cfg.serverCountries != null) {
             SERVER_COUNTRIES = cfg.serverCountries;
           }
-          // lib.optionalAttrs isProton {
-            UPDATER_PROTONVPN_EMAIL_SECRETFILE = "/gluetun/protonvpn/updater-email";
-            UPDATER_PROTONVPN_PASSWORD_SECRETFILE = "/gluetun/protonvpn/updater-password";
-          }
           // lib.optionalAttrs cfg.portForwarding.enable {
-            # Without this, server selection can land on a Proton server that
+            # Without this, server selection can land on a server that
             # doesn't forward, and gluetun's NAT-PMP request fails there.
             PORT_FORWARD_ONLY = "on";
           }
@@ -329,16 +295,12 @@ in {
           }
           // cfg.extraEnvironment;
 
-        volumes =
-          [
-            "${cfg.dataDir}:/gluetun"
-            "${cfg.privateKeyFile}:/gluetun/wireguard/privatekey:ro"
-            "${cfg.addressesFile}:/gluetun/wireguard/addresses:ro"
-          ]
-          ++ lib.optionals isProton [
-            "${cfg.protonvpn.updaterEmailFile}:/gluetun/protonvpn/updater-email:ro"
-            "${cfg.protonvpn.updaterPasswordFile}:/gluetun/protonvpn/updater-password:ro"
-          ];
+        volumes = [
+          "${cfg.dataDir}:/gluetun"
+          "${cfg.privateKeyFile}:/gluetun/wireguard/privatekey:ro"
+          "${cfg.updaterEmailFile}:/gluetun/protonvpn/updater-email:ro"
+          "${cfg.updaterPasswordFile}:/gluetun/protonvpn/updater-password:ro"
+        ];
 
         # The socks container shares this netns, so its port is published here.
         ports =
@@ -354,9 +316,7 @@ in {
           # IPv6 endpoints the podman bridge can't route (sendmmsg: network is
           # unreachable), leaving the tunnel down until a healthcheck restart
           # happens to pick IPv4. With IPv6 off, detection is truthful and
-          # every endpoint is IPv4. The addressesFile must then hold only IPv4
-          # CIDRs: gluetun refuses an IPv6 interface address when IPv6 is
-          # unsupported.
+          # every endpoint is IPv4.
           "--sysctl=net.ipv6.conf.all.disable_ipv6=1"
           "--sysctl=net.ipv6.conf.default.disable_ipv6=1"
           # gluetun is stateless (its only volume is a server-list cache);

@@ -17,9 +17,9 @@ in
       # Periodic Podman + Nix store cleanup
       ../../modules/services/cleanup-services.nix
 
-      # The host's one Mullvad exit (gluetun); SABnzbd and qBittorrent join it
+      # The host's one ProtonVPN exit (gluetun); SABnzbd and qBittorrent join it
       ./vpn-exit.nix
-      # SABnzbd with Mullvad VPN (migrated from bluedesert)
+      # SABnzbd behind the VPN exit (migrated from bluedesert)
       ./sabnzbd-vpn.nix
       ./qbittorrent.nix
 

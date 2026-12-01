@@ -16,6 +16,8 @@ in {
   "secrets/shared/patchbay-openrouter-key.age".publicKeys = keys.patchbayHosts;
   "secrets/shared/patchbay-caller-key.age".publicKeys = keys.patchbayHosts;
   "secrets/shared/orrery-fleet-secret.age".publicKeys = keys.orreryFleetHosts;
+  "secrets/shared/protonvpn-updater-email.age".publicKeys = keys.protonvpnHosts;
+  "secrets/shared/protonvpn-updater-password.age".publicKeys = keys.protonvpnHosts;
 
   # User secrets (home-manager agenix, all machines)
   "secrets/user/ntfy-url.age".publicKeys = keys.joshsymonds;
@@ -89,6 +91,7 @@ in {
   "secrets/hosts/ultraviolet/x11vnc-password.age".publicKeys = keys.ultraviolet;
   "secrets/hosts/ultraviolet/mullvad-privatekey.age".publicKeys = keys.ultraviolet;
   "secrets/hosts/ultraviolet/mullvad-addresses.age".publicKeys = keys.ultraviolet;
+  "secrets/hosts/ultraviolet/protonvpn-privatekey.age".publicKeys = keys.ultraviolet;
   "secrets/hosts/ultraviolet/nextdns-linkip-url.age".publicKeys = keys.ultraviolet;
   "secrets/hosts/ultraviolet/pob-server-api-key.age".publicKeys = keys.ultraviolet;
   "secrets/hosts/ultraviolet/sound-stage-env.age".publicKeys = keys.ultraviolet;
@@ -105,10 +108,13 @@ in {
   "secrets/hosts/ultraviolet/playroom-path.age".publicKeys = keys.ultraviolet;
   "secrets/hosts/gnomon/mullvad-privatekey.age".publicKeys = keys.gnomon;
   "secrets/hosts/gnomon/mullvad-addresses.age".publicKeys = keys.gnomon;
+  "secrets/hosts/gnomon/protonvpn-privatekey.age".publicKeys = keys.gnomon;
+  "secrets/hosts/gnomon/qbittorrent-webui-password.age".publicKeys = keys.gnomon;
   "secrets/hosts/gnomon/joshsymonds-password-hash.age".publicKeys = keys.gnomon;
   # vermissian's vpn-exit (hosts/vermissian/vpn-exit.nix).
   "secrets/hosts/vermissian/mullvad-exit-privatekey.age".publicKeys = keys.vermissian;
   "secrets/hosts/vermissian/mullvad-exit-addresses.age".publicKeys = keys.vermissian;
+  "secrets/hosts/vermissian/protonvpn-privatekey.age".publicKeys = keys.vermissian;
   "secrets/hosts/vermissian/cloudflared-token.age".publicKeys = keys.vermissian;
   # Out-of-band Coder Docker stack (see the coder-db-password/coder-env
   # comment above) — no in-repo age.secrets declaration, not an orphan.

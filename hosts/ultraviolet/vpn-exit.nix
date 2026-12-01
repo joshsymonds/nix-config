@@ -1,9 +1,18 @@
-# ultraviolet's VPN exit (services.vpn-exit): one Mullvad WireGuard tunnel in
-# a gluetun container. SABnzbd (sabnzbd-vpn.nix) and qBittorrent
-# (qbittorrent.nix) join its netns; there is one Mullvad device for this host,
-# and two gluetun containers on the same peer would fight over the handshake.
-# The HTTP proxy is published on the LAN for other devices and testing.
-{config, ...}: let
+# ultraviolet's VPN exit (services.vpn-exit): one ProtonVPN WireGuard tunnel
+# in a gluetun container. SABnzbd (sabnzbd-vpn.nix) and qBittorrent
+# (qbittorrent.nix) join its netns. The exit forwards a port (NAT-PMP), and
+# qbittorrent-vpn's hook hands it to qBittorrent as its listen port. The
+# HTTP proxy is published on the LAN for other devices and testing.
+#
+# The WireGuard key is this host's own Proton certificate ("ultraviolet",
+# NAT-PMP on, NetShield off; account.proton.me → VPN → WireGuard), good on
+# every Proton server. Proton certificates expire after a year: extend or
+# regenerate it there and re-encrypt protonvpn-privatekey.age.
+{
+  config,
+  pkgs,
+  ...
+}: let
   network = import ../../lib/network.nix;
 in {
   imports = [
@@ -12,10 +21,17 @@ in {
 
   services.vpn-exit = {
     enable = true;
-    serviceProvider = "mullvad";
-    serverCities = "Los Angeles CA";
-    privateKeyFile = config.age.secrets."mullvad-privatekey".path;
-    addressesFile = config.age.secrets."mullvad-addresses".path;
+    serviceProvider = "protonvpn";
+    serverCities = "Los Angeles";
+    privateKeyFile = config.age.secrets."protonvpn-privatekey".path;
+    # Every Proton WireGuard key gets this interface address: not a secret.
+    addressesFile = "${pkgs.writeText "protonvpn-addresses" "10.2.0.2/32"}";
+    # Only P2P servers then; the hook comes from qbittorrent-vpn.
+    portForwarding.enable = true;
+    protonvpn = {
+      updaterEmailFile = config.age.secrets."protonvpn-updater-email".path;
+      updaterPasswordFile = config.age.secrets."protonvpn-updater-password".path;
+    };
     httpProxy = {
       enable = true;
       address = null;
@@ -25,13 +41,18 @@ in {
   };
 
   age.secrets = {
-    "mullvad-privatekey" = {
-      file = ../../secrets/hosts/ultraviolet/mullvad-privatekey.age;
+    "protonvpn-privatekey" = {
+      file = ../../secrets/hosts/ultraviolet/protonvpn-privatekey.age;
       owner = "root";
       mode = "0600";
     };
-    "mullvad-addresses" = {
-      file = ../../secrets/hosts/ultraviolet/mullvad-addresses.age;
+    "protonvpn-updater-email" = {
+      file = ../../secrets/shared/protonvpn-updater-email.age;
+      owner = "root";
+      mode = "0600";
+    };
+    "protonvpn-updater-password" = {
+      file = ../../secrets/shared/protonvpn-updater-password.age;
       owner = "root";
       mode = "0600";
     };

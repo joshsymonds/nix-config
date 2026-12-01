@@ -27,12 +27,13 @@
     trap 'rm -f "$jar"' EXIT
     # qBittorrent starts after gluetun, so the first port can arrive before
     # the WebUI listens: retry refused connections for up to ~5 minutes.
-    reply=$(wget -q -O- --tries=60 --waitretry=5 --retry-connrefused \
+    # A good login sets the SID cookie: 5.x answers 204 with no body (older
+    # releases said "Ok."), a bad one 401, which fails wget outright.
+    if ! wget -q -O /dev/null --tries=60 --waitretry=5 --retry-connrefused \
       --save-cookies "$jar" --keep-session-cookies \
       --post-data "username=$(enc '${cfg.webUIUsername}')&password=$(enc "$(cat ${hookDir}/password)")" \
-      "$api/auth/login")
-    if [ "$reply" != "Ok." ]; then
-      echo "qbittorrent-set-port: login to $api refused: $reply" >&2
+      "$api/auth/login" || ! grep -q SID "$jar"; then
+      echo "qbittorrent-set-port: login to $api refused" >&2
       exit 1
     fi
     prefs="{\"listen_port\":$port,\"current_network_interface\":\"$iface\",\"random_port\":false,\"upnp\":false}"

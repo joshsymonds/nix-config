@@ -77,6 +77,13 @@ let
   # (do not bulk re-key — see CLAUDE.md).
   orreryFleetHostNames = ["ultraviolet" "vermissian" "gnomon"];
   orreryFleetHosts = (map (n: hosts.${n}) orreryFleetHostNames) ++ allUserKeys;
+
+  # Hosts whose vpn-exit runs on ProtonVPN and share the account login
+  # gluetun's server-list updater signs in with.
+  # When adding a host here, re-key secrets/shared/protonvpn-updater-*.age
+  # (do not bulk re-key — see CLAUDE.md).
+  protonvpnHostNames = ["ultraviolet" "gnomon" "vermissian"];
+  protonvpnHosts = (map (n: hosts.${n}) protonvpnHostNames) ++ allUserKeys;
 in {
   # Per-host: host key (for boot-time agenix decryption) + EVERY user key
   # (so any of josh's machines can edit any host's secrets). When a new
@@ -105,4 +112,7 @@ in {
   # orreryFleetHosts (recipient keys) is used by secrets/shared/orrery-fleet-secret.age;
   # orreryFleetHostNames (bare hostnames) is used by hosts/common.nix's age.secrets guard.
   inherit orreryFleetHosts orreryFleetHostNames;
+
+  # Hosts on ProtonVPN (secrets/shared/protonvpn-updater-*.age).
+  inherit protonvpnHosts protonvpnHostNames;
 }

@@ -1214,6 +1214,9 @@ in {
           background-effect {
               blur true
               xray false
+              // Muted, not the global 1.5: what shows through stays a
+              // soft backdrop the text reads against.
+              saturation 0.5
           }
           shadow {
               on

@@ -5,6 +5,7 @@
   ...
 }: let
   cfg = config.services.vpn-exit;
+  isProton = cfg.serviceProvider == "protonvpn";
   onOff = b:
     if b
     then "on"
@@ -64,20 +65,23 @@ in {
     };
 
     serviceProvider = lib.mkOption {
-      type = lib.types.str;
-      default = "mullvad";
-      description = "Gluetun VPN_SERVICE_PROVIDER. See gluetun's wiki for the supported list.";
+      type = lib.types.enum ["mullvad" "protonvpn"];
+      description = ''
+        Gluetun VPN_SERVICE_PROVIDER. Limited to the providers this module
+        and its consumers know how to drive: protonvpn needs the updater
+        credentials below, and only protonvpn supports port forwarding.
+      '';
     };
 
     type = lib.mkOption {
-      type = lib.types.enum ["wireguard" "openvpn"];
+      type = lib.types.enum ["wireguard"];
       default = "wireguard";
-      description = "Gluetun VPN_TYPE. Mullvad has dropped OpenVPN; keep wireguard for it.";
+      description = "Gluetun VPN_TYPE. WireGuard only: the module mounts WireGuard key and address files.";
     };
 
     privateKeyFile = lib.mkOption {
       type = lib.types.str;
-      example = "/run/agenix/mullvad-privatekey";
+      example = "/run/agenix/vpn-exit-privatekey";
       description = ''
         Path to a file containing the WireGuard private key. Mounted
         read-only into gluetun at /gluetun/wireguard/privatekey and read via
@@ -88,10 +92,10 @@ in {
 
     addressesFile = lib.mkOption {
       type = lib.types.str;
-      example = "/run/agenix/mullvad-addresses";
+      example = "/run/agenix/vpn-exit-addresses";
       description = ''
         Path to a file containing the WireGuard interface addresses
-        (comma-separated IPv4 CIDR list, e.g. "10.x.y.z/32"). IPv4 only: the
+        (comma-separated IPv4 CIDR list, e.g. "10.2.0.2/32"). IPv4 only: the
         namespace has IPv6 disabled, and gluetun refuses to start with an IPv6
         interface address there. Mounted read-only into gluetun and read via
         WIREGUARD_ADDRESSES_SECRETFILE.
@@ -101,8 +105,12 @@ in {
     serverCities = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
       default = null;
-      example = "Los Angeles CA";
-      description = "Comma-separated SERVER_CITIES for gluetun's server selection. null for any.";
+      example = "Los Angeles";
+      description = ''
+        Comma-separated SERVER_CITIES for gluetun's server selection. null for
+        any. Names are the provider's own: Mullvad's "Los Angeles CA" is
+        Proton's "Los Angeles".
+      '';
     };
 
     serverCountries = lib.mkOption {
@@ -118,14 +126,55 @@ in {
       description = "Enable gluetun's malicious-host DNS block list.";
     };
 
-    portForwarding = lib.mkOption {
-      type = lib.types.bool;
-      default = false;
-      description = ''
-        Enable gluetun port forwarding. Mullvad removed support in 2023, so
-        leave false on Mullvad. Useful on ProtonVPN and other providers that
-        hand out an inbound port.
+    portForwarding = {
+      enable = lib.mkEnableOption ''
+        an inbound port from the provider (protonvpn only: Mullvad removed
+        port forwarding in 2023). gluetun asks for one over NAT-PMP, opens it
+        in its firewall, and restricts server selection to Proton's P2P
+        servers. The WireGuard config the key came from must have been
+        generated with "NAT-PMP (Port Forwarding)" enabled. The port is random
+        and changes whenever the tunnel reconnects, so whatever listens on it
+        has to be told through upCommand
       '';
+
+      upCommand = lib.mkOption {
+        type = lib.types.nullOr lib.types.str;
+        default = null;
+        description = ''
+          VPN_PORT_FORWARDING_UP_COMMAND: run inside the gluetun container
+          once a port is forwarded. No shell parsing (wrap in /bin/sh for
+          that); {{PORT}} and {{VPN_INTERFACE}} are substituted. Set by the
+          consumer that listens on the port (qbittorrent-vpn).
+        '';
+      };
+
+      downCommand = lib.mkOption {
+        type = lib.types.nullOr lib.types.str;
+        default = null;
+        description = "VPN_PORT_FORWARDING_DOWN_COMMAND: run inside the gluetun container when the forwarded port is torn down.";
+      };
+    };
+
+    protonvpn = {
+      updaterEmailFile = lib.mkOption {
+        type = lib.types.nullOr lib.types.str;
+        default = null;
+        example = "/run/agenix/protonvpn-updater-email";
+        description = ''
+          File holding the Proton account email. gluetun's Proton server-list
+          updater must log in to Proton's API; without credentials it skips
+          the update and the list baked into the image goes stale. Mounted
+          read-only and read via UPDATER_PROTONVPN_EMAIL_SECRETFILE. Required
+          when serviceProvider is protonvpn.
+        '';
+      };
+
+      updaterPasswordFile = lib.mkOption {
+        type = lib.types.nullOr lib.types.str;
+        default = null;
+        example = "/run/agenix/protonvpn-updater-password";
+        description = "File holding the Proton account password, read via UPDATER_PROTONVPN_PASSWORD_SECRETFILE. Required when serviceProvider is protonvpn.";
+      };
     };
 
     firewallOutboundSubnets = lib.mkOption {
@@ -202,6 +251,14 @@ in {
         assertion = !(cfg.httpProxy.enable && cfg.socksProxy.enable && cfg.httpProxy.port == cfg.socksProxy.port);
         message = "services.vpn-exit: httpProxy.port and socksProxy.port both listen in the exit's netns and must differ.";
       }
+      {
+        assertion = cfg.portForwarding.enable -> isProton;
+        message = "services.vpn-exit.portForwarding needs serviceProvider = \"protonvpn\": Mullvad removed port forwarding in 2023.";
+      }
+      {
+        assertion = isProton -> (cfg.protonvpn.updaterEmailFile != null && cfg.protonvpn.updaterPasswordFile != null);
+        message = "services.vpn-exit: protonvpn needs protonvpn.updaterEmailFile and updaterPasswordFile, or its server list goes stale.";
+      }
     ];
 
     virtualisation.oci-containers = {
@@ -232,7 +289,7 @@ in {
             FIREWALL = "on";
             DNS_SERVER = "on"; # gluetun's resolver inside the netns; DNS-over-TLS upstream by default.
             BLOCK_MALICIOUS = onOff cfg.blockMalicious;
-            VPN_PORT_FORWARDING = onOff cfg.portForwarding;
+            VPN_PORT_FORWARDING = onOff cfg.portForwarding.enable;
             HTTPPROXY = onOff cfg.httpProxy.enable;
             # The server list baked into a pinned gluetun image goes stale as
             # the provider retires and re-keys relays; a dead peer handshakes
@@ -255,13 +312,33 @@ in {
           // lib.optionalAttrs (cfg.serverCountries != null) {
             SERVER_COUNTRIES = cfg.serverCountries;
           }
+          // lib.optionalAttrs isProton {
+            UPDATER_PROTONVPN_EMAIL_SECRETFILE = "/gluetun/protonvpn/updater-email";
+            UPDATER_PROTONVPN_PASSWORD_SECRETFILE = "/gluetun/protonvpn/updater-password";
+          }
+          // lib.optionalAttrs cfg.portForwarding.enable {
+            # Without this, server selection can land on a Proton server that
+            # doesn't forward, and gluetun's NAT-PMP request fails there.
+            PORT_FORWARD_ONLY = "on";
+          }
+          // lib.optionalAttrs (cfg.portForwarding.upCommand != null) {
+            VPN_PORT_FORWARDING_UP_COMMAND = cfg.portForwarding.upCommand;
+          }
+          // lib.optionalAttrs (cfg.portForwarding.downCommand != null) {
+            VPN_PORT_FORWARDING_DOWN_COMMAND = cfg.portForwarding.downCommand;
+          }
           // cfg.extraEnvironment;
 
-        volumes = [
-          "${cfg.dataDir}:/gluetun"
-          "${cfg.privateKeyFile}:/gluetun/wireguard/privatekey:ro"
-          "${cfg.addressesFile}:/gluetun/wireguard/addresses:ro"
-        ];
+        volumes =
+          [
+            "${cfg.dataDir}:/gluetun"
+            "${cfg.privateKeyFile}:/gluetun/wireguard/privatekey:ro"
+            "${cfg.addressesFile}:/gluetun/wireguard/addresses:ro"
+          ]
+          ++ lib.optionals isProton [
+            "${cfg.protonvpn.updaterEmailFile}:/gluetun/protonvpn/updater-email:ro"
+            "${cfg.protonvpn.updaterPasswordFile}:/gluetun/protonvpn/updater-password:ro"
+          ];
 
         # The socks container shares this netns, so its port is published here.
         ports =

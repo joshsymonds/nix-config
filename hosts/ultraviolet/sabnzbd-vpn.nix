@@ -4,8 +4,9 @@
   ...
 }: let
   exit = config.services.vpn-exit.containerName;
+  provider = config.services.vpn-exit.serviceProvider;
 in {
-  # SABnzbd inside the host's VPN exit (vpn-exit.nix): Mullvad with gluetun's
+  # SABnzbd inside the host's VPN exit (vpn-exit.nix), behind gluetun's
   # killswitch.
   virtualisation.oci-containers = {
     backend = "podman";
@@ -327,27 +328,26 @@ in {
 
         echo "Checking SABnzbd VPN connection..."
 
-        # Query Mullvad status from inside the SABnzbd container so we know
-        # exactly what the downloader experiences.
-        VPN_STATUS=$(${pkgs.podman}/bin/podman exec sabnzbd curl -s https://am.i.mullvad.net/json 2>/dev/null || echo "")
-        if [ -z "$VPN_STATUS" ]; then
-          echo "❌ Unable to query Mullvad status from SABnzbd container"
+        # Provider-agnostic: the public IP SABnzbd sees must be the tunnel's,
+        # not the host's own. Asked from inside the SABnzbd container so we
+        # know exactly what the downloader experiences.
+        EXIT_IP=$(${pkgs.podman}/bin/podman exec sabnzbd curl -fsS --max-time 15 https://api.ipify.org 2>/dev/null || echo "")
+        HOST_IP=$(${pkgs.curl}/bin/curl -fsS --max-time 15 https://api.ipify.org 2>/dev/null || echo "")
+        if [ -z "$EXIT_IP" ]; then
+          echo "❌ SABnzbd container can't reach the internet (tunnel down?)"
+          exit 1
+        fi
+        if [ -z "$HOST_IP" ]; then
+          echo "❌ Unable to determine the host's own public IP to compare against"
+          exit 1
+        fi
+        if [ "$EXIT_IP" = "$HOST_IP" ]; then
+          echo "⚠️  WARNING: SABnzbd's public IP is the host's ($HOST_IP), not the VPN's"
           exit 1
         fi
 
-        IS_MULLVAD=$(${pkgs.jq}/bin/jq -r '.mullvad_exit_ip // false' <<<"$VPN_STATUS" 2>/dev/null || echo "false")
-        VPN_IP=$(${pkgs.jq}/bin/jq -r '.ip // "unknown"' <<<"$VPN_STATUS" 2>/dev/null || echo "unknown")
-        EXIT_HOST=$(${pkgs.jq}/bin/jq -r '.mullvad_exit_ip_hostname // "unknown"' <<<"$VPN_STATUS" 2>/dev/null || echo "unknown")
-
-        if [ "$IS_MULLVAD" != "true" ]; then
-          echo "⚠️  WARNING: Traffic may not be routed through Mullvad"
-          echo "$VPN_STATUS"
-          exit 1
-        fi
-
-        echo "✅ SABnzbd is using Mullvad VPN"
-        echo "   External IP: $VPN_IP"
-        echo "   Exit host: $EXIT_HOST"
+        echo "✅ SABnzbd exits through ${provider}"
+        echo "   Exit IP: $EXIT_IP (host: $HOST_IP)"
 
         # Verify DNS from within SABnzbd
         if ${pkgs.podman}/bin/podman exec sabnzbd getent hosts news.frugalusenet.com >/dev/null 2>&1; then

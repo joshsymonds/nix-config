@@ -1,10 +1,44 @@
 {
   config,
   lib,
+  pkgs,
   ...
 }: let
   cfg = config.services.qbittorrent-vpn;
   exit = config.services.vpn-exit;
+  hookDir = "/qbittorrent-port-hook";
+
+  # Runs inside the gluetun container (busybox sh + GNU wget), which shares
+  # qBittorrent's netns, so 127.0.0.1:webUIPort is qBittorrent itself. It
+  # logs in rather than leaning on qBittorrent's localhost auth bypass:
+  # anything else in the netns (the exit's LAN-published HTTP proxy) would
+  # reach the WebUI as 127.0.0.1 too. The qBittorrent bug the DOWN call
+  # works around (from gluetun's wiki recipe): the listen port isn't
+  # re-applied after a reconnect unless it changed in between.
+  # Usage: set-port.sh <port> <interface>
+  hookScript = pkgs.writeText "qbittorrent-set-port.sh" ''
+    set -eu
+    port=$1
+    iface=$2
+    api=http://127.0.0.1:${toString cfg.webUIPort}/api/v2
+    # Every byte as %XX: valid form encoding whatever the password holds.
+    enc() { printf '%s' "$1" | od -An -tx1 -v | tr -d ' \n' | sed 's/../%&/g'; }
+    jar=$(mktemp)
+    trap 'rm -f "$jar"' EXIT
+    # qBittorrent starts after gluetun, so the first port can arrive before
+    # the WebUI listens: retry refused connections for up to ~5 minutes.
+    reply=$(wget -q -O- --tries=60 --waitretry=5 --retry-connrefused \
+      --save-cookies "$jar" --keep-session-cookies \
+      --post-data "username=$(enc '${cfg.webUIUsername}')&password=$(enc "$(cat ${hookDir}/password)")" \
+      "$api/auth/login")
+    if [ "$reply" != "Ok." ]; then
+      echo "qbittorrent-set-port: login to $api refused: $reply" >&2
+      exit 1
+    fi
+    prefs="{\"listen_port\":$port,\"current_network_interface\":\"$iface\",\"random_port\":false,\"upnp\":false}"
+    wget -q -O- --load-cookies "$jar" --post-data "json=$(enc "$prefs")" "$api/app/setPreferences"
+    echo "qbittorrent-set-port: listen_port=$port interface=$iface"
+  '';
 in {
   imports = [./vpn-exit.nix];
 
@@ -61,6 +95,26 @@ in {
       '';
     };
 
+    webUIUsername = lib.mkOption {
+      type = lib.types.str;
+      default = "admin";
+      description = "WebUI username the port-forwarding hook logs in as.";
+    };
+
+    webUIPasswordFile = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      example = "/run/agenix/qbittorrent-webui-password";
+      description = ''
+        File holding the WebUI password (the one set in qBittorrent itself;
+        this does not set it). Required when the exit forwards a port
+        (vpn-exit.portForwarding.enable): gluetun's port-forwarding hook logs
+        in with it to point qBittorrent's listen port at the forwarded port
+        and bind it to the tunnel interface. Mounted read-only into the
+        gluetun container.
+      '';
+    };
+
     webUIAddress = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
       default = null;
@@ -100,6 +154,7 @@ in {
   };
 
   config = let
+    forwarding = exit.portForwarding.enable && cfg.webUIPasswordFile != null;
     webUIPublish =
       lib.optionalString (cfg.webUIAddress != null) "${cfg.webUIAddress}:"
       + "${toString cfg.webUIPort}:${toString cfg.webUIPort}";
@@ -114,12 +169,31 @@ in {
           assertion = !(exit.httpProxy.enable && exit.httpProxy.port == cfg.webUIPort);
           message = "services.qbittorrent-vpn.webUIPort collides with services.vpn-exit.httpProxy.port in the shared netns.";
         }
+        {
+          assertion = exit.portForwarding.enable -> cfg.webUIPasswordFile != null;
+          message = "services.qbittorrent-vpn: the exit forwards a port, so set webUIPasswordFile for the hook that hands it to qBittorrent.";
+        }
       ];
+
+      # The exit's forwarded port is qBittorrent's listen port: gluetun runs
+      # the hook each time a port is forwarded, and on teardown sets it back
+      # to 0 on lo (see hookScript).
+      services.vpn-exit.portForwarding = lib.mkIf forwarding {
+        upCommand = "/bin/sh ${hookDir}/set-port.sh {{PORT}} {{VPN_INTERFACE}}";
+        downCommand = "/bin/sh ${hookDir}/set-port.sh 0 lo";
+      };
 
       virtualisation.oci-containers.containers = {
         # The WebUI port is published on the exit's container, which owns the
         # netns; qbittorrent listens on the same port inside it (WEBUI_PORT).
-        ${exit.containerName}.ports = [webUIPublish];
+        # The port hook runs in the exit too, so it's mounted there.
+        ${exit.containerName} = {
+          ports = [webUIPublish];
+          volumes = lib.optionals forwarding [
+            "${hookScript}:${hookDir}/set-port.sh:ro"
+            "${cfg.webUIPasswordFile}:${hookDir}/password:ro"
+          ];
+        };
 
         # dependsOn ensures the exit is running first; --network=container:...
         # mounts its netns into this one. qbittorrent never sees the host

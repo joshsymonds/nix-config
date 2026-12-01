@@ -14,6 +14,7 @@
 
   services.vpn-exit = {
     enable = true;
+    serviceProvider = "mullvad";
     serverCities = "Los Angeles CA";
     privateKeyFile = config.age.secrets."mullvad-exit-privatekey".path;
     addressesFile = config.age.secrets."mullvad-exit-addresses".path;

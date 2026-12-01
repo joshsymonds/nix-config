@@ -81,7 +81,11 @@ in {
           "PATH=${lib.makeBinPath [pkgs.awscli2]}"
         ]
         ++ patchbayKeyFileEnv
-        ++ lib.optional (cfg.awsCredentialsFile != null) "AWS_SHARED_CREDENTIALS_FILE=${cfg.awsCredentialsFile}";
+        # A home-manager agenix path is the literal "''${XDG_RUNTIME_DIR}/...",
+        # which systemd's Environment= never expands; %t is its specifier for
+        # the same directory.
+        ++ lib.optional (cfg.awsCredentialsFile != null)
+        "AWS_SHARED_CREDENTIALS_FILE=${lib.replaceStrings ["\${XDG_RUNTIME_DIR}"] ["%t"] cfg.awsCredentialsFile}";
     };
     Install.WantedBy = ["default.target"];
   };

@@ -1198,7 +1198,8 @@ in {
       // whatever Josh is doing, fullscreen included. Each page fills its
       // window with translucent glass; niri blurs what shows through,
       // rounds it (the universal corner rule), draws a mauve hairline, and
-      // keeps it out of screencasts. They open where their rules below
+      // keeps it out of screencasts and out of the overview and the window
+      // switcher (josh/hide-in-window-pickers). They open where their rules below
       // say without taking focus; Josh moves them by their headers and
       // resizes them by their edges, and mirror-sticky carries them to
       // the focused workspace and output.
@@ -1207,6 +1208,8 @@ in {
           open-floating true
           open-focused false
           render-above-fullscreen true
+          hide-in-overview true
+          hide-in-recent-windows true
           block-out-from "screencast"
           background-effect {
               blur true

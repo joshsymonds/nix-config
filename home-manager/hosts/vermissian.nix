@@ -79,15 +79,16 @@
   programs.git.settings.user.signingkey = "0x7DD8F05131AEEC3A";
 
   # The flag shapes patchbay's routes.json and the attain stamp's
-  # CLAUDE_CODE_TETHER_LIVE. While the orrery gateway serves Claude
-  # (serveClaude), attain's routing is its context in orrery's store, so
-  # this flag alone does not move attain's billing.
+  # CLAUDE_CODE_TETHER_LIVE. While Claude goes through the controller's
+  # orrery gateway (viaController), attain's routing is its context in the
+  # controller's store, so this flag alone does not move attain's billing.
   services.patchbay.attainBedrock.enable = true;
 
-  # Claude Code's settings base URL, the attain /ctx/attain stamp and
-  # orreryd's --gateway all point at the orrery gateway (port 4110);
-  # patchbay keeps running on 4100 behind it.
-  services.orreryGateway.serveClaude = true;
+  # Claude Code's settings base URL and the attain /ctx/attain stamp point at
+  # the controller's orrery gateway over the tailnet. vermissian is a node, so
+  # no orreryd migrates its local store and a local gateway would read stale
+  # routes.
+  services.orreryGateway.viaController = true;
 
   # An agent of the fleet's controller: runs `orrery node` in place of orreryd.
   services.orreryNode.enable = true;

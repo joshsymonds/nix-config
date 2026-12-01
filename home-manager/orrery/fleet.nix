@@ -1,5 +1,6 @@
 {lib, ...}: {
-  # Fleet-wide orrery settings. Options only: no host sets or reads them yet.
+  # Fleet-wide orrery settings. default.nix feeds them to orrery's own
+  # programs.orrery.node and to the controller's hosts.toml and relay flags.
   options.services.orreryFleet = {
     controller = lib.mkOption {
       type = lib.types.str;

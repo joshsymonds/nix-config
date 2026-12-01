@@ -91,8 +91,8 @@ in
     esac
     yq -o json "$rules_file" > rules.json || fail "cannot read the rules file as YAML"
     jq -r '.groups[].rules[] | select(has("alert")) | .alert' rules.json | sort > alerts.txt
-    printf '%s\n' OrreryCPUHigh OrreryHolderLost OrreryPushFailing OrreryStartSlow OrreryWriterStalled | sort > expected-alerts.txt
-    cmp -s expected-alerts.txt alerts.txt || fail "the rules file does not hold orrery's five alerts"
+    printf '%s\n' OrreryCPUHigh OrreryHolderLost OrreryHostInboxBehind OrreryPushFailing OrreryStartSlow OrreryWriterStalled | sort > expected-alerts.txt
+    cmp -s expected-alerts.txt alerts.txt || fail "the rules file does not hold orrery's six alerts"
 
     # Alertmanager: loopback listener, cluster port off, and the amtool-checked
     # config its ExecStartPre names.

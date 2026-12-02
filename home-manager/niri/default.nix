@@ -579,6 +579,14 @@ in {
       hotkey-overlay.title = "Mirror: Toggle Doorbell";
       action.spawn = ["sh" "-c" "cd ~/.local/share/mirror-shell && exec python3 -m mirror.shell toggle doorbell"];
     };
+    "${mod}+Alt+C" = {
+      hotkey-overlay.title = "Mirror: Toggle Code";
+      action.spawn = ["sh" "-c" "cd ~/.local/share/mirror-shell && exec python3 -m mirror.shell toggle code"];
+    };
+    "${mod}+Alt+B" = {
+      hotkey-overlay.title = "Mirror: Toggle Design Board";
+      action.spawn = ["sh" "-c" "cd ~/.local/share/mirror-shell && exec python3 -m mirror.shell toggle design"];
+    };
     "${mod}+I" = {
       hotkey-overlay.title = "Focus or Launch Morgen";
       action.spawn = ["focus-or-spawn" "--desktop" "morgen"];
@@ -1242,6 +1250,14 @@ in {
       window-rule {
           match app-id="^mirror$" title="^mirror-glass$"
           default-floating-position x=4 y=0 relative-to="left"
+      }
+      window-rule {
+          match app-id="^mirror$" title="^mirror-code$"
+          default-floating-position x=892 y=0 relative-to="left"
+      }
+      window-rule {
+          match app-id="^mirror$" title="^mirror-design$"
+          default-floating-position x=892 y=0 relative-to="left"
       }
       window-rule {
           match app-id="^mirror$" title="^mirror-doorbell$"

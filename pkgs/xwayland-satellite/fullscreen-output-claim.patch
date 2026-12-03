@@ -1,0 +1,1291 @@
+diff --git a/src/lib.rs b/src/lib.rs
+index d3bf003..b8a9074 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -19,7 +19,7 @@ pub trait XConnection: Sized + 'static {
+ 
+     fn set_window_dims(&mut self, window: x::Window, dims: PendingSurfaceState) -> bool;
+     fn set_fullscreen(&mut self, window: x::Window, fullscreen: bool);
+-    fn focus_window(&mut self, window: x::Window, output_name: Option<String>);
++    fn focus_window(&mut self, window: x::Window);
+     fn send_take_focus(&mut self, window: x::Window);
+     fn close_window(&mut self, window: x::Window);
+     fn unmap_window(&mut self, window: x::Window);
+diff --git a/src/server/event.rs b/src/server/event.rs
+index acf51d9..8d926d3 100644
+--- a/src/server/event.rs
++++ b/src/server/event.rs
+@@ -210,25 +210,18 @@ impl SurfaceEvents {
+ 
+                 debug!("{} entered {}", surface.id(), output.id());
+ 
++                let offset = effective_output_offset(
++                    &state.world,
++                    target,
++                    &state.global_output_offset,
++                    Some(output_entity),
++                );
+                 let mut query = data.query::<(&x::Window, &mut WindowData)>();
+                 if let Some((window, win_data)) = query.get() {
+-                    let Some(dimensions) = output_data.get::<&OutputDimensions>() else {
++                    let Some(offset) = offset else {
+                         return;
+                     };
+-                    win_data.update_output_offset(
+-                        *window,
+-                        WindowOutputOffset {
+-                            x: dimensions.x - state.global_output_offset.x.value,
+-                            y: dimensions.y - state.global_output_offset.y.value,
+-                        },
+-                        connection,
+-                    );
+-                    if state.last_focused_toplevel == Some(*window) {
+-                        let output = get_output_name(Some(&on_output), &state.world);
+-                        debug!("focused window changed outputs - resetting primary output");
+-                        connection.focus_window(*window, output);
+-                    }
+-
++                    win_data.update_output_offset(*window, offset, connection);
+                     if state.fractional_scale.is_none() {
+                         let output_scale = output_data.get::<&OutputScaleFactor>().unwrap().get();
+                         data.get::<&mut SurfaceScaleFactor>().unwrap().0 = output_scale;
+@@ -390,6 +383,7 @@ impl SurfaceEvents {
+                     let prev_fs = toplevel.fullscreen;
+                     toplevel.fullscreen =
+                         states.contains(&(u32::from(xdg_toplevel::State::Fullscreen) as u8));
++                    let left_fullscreen = prev_fs && !toplevel.fullscreen;
+                     if toplevel.fullscreen != prev_fs {
+                         state.connection.set_fullscreen(
+                             *data.get::<&x::Window>().unwrap(),
+@@ -399,6 +393,21 @@ impl SurfaceEvents {
+                             decorations.handle_fullscreen(toplevel.fullscreen);
+                         }
+                     }
++                    if left_fullscreen {
++                        let mut win = data.get::<&mut WindowData>().unwrap();
++                        if win.client_fullscreen {
++                            debug!("compositor ended client fullscreen, dropping claim");
++                            win.client_fullscreen = false;
++                            drop(win);
++                            drop(role);
++                            refresh_window_output_offsets(
++                                &state.inner.world,
++                                &state.inner.global_output_offset,
++                                &mut state.connection,
++                            );
++                            role = data.get::<&mut SurfaceRole>().unwrap();
++                        }
++                    }
+                 };
+ 
+                 role.xdg_mut().unwrap().pending = Some(PendingSurfaceState {
+@@ -452,7 +461,6 @@ impl SurfaceEvents {
+                         let window = *data.get::<&x::Window>().unwrap();
+                         state.inner.to_focus = Some(FocusData {
+                             window,
+-                            output_name: None,
+                             is_popup: true,
+                             has_take_focus: window_data.attrs.has_take_focus,
+                         });
+@@ -851,13 +859,11 @@ impl Event for client::wl_keyboard::Event {
+                 surface,
+                 keys,
+             } => {
+-                let mut query = surface.data().copied().and_then(|key| {
+-                    state
+-                        .world
+-                        .query_one::<(&x::Window, &WlSurface, Option<&OnOutput>)>(key)
+-                        .ok()
+-                });
+-                let Some((window, surface, output)) = query.as_mut().and_then(|q| q.get()) else {
++                let mut query = surface
++                    .data()
++                    .copied()
++                    .and_then(|key| state.world.query_one::<(&x::Window, &WlSurface)>(key).ok());
++                let Some((window, surface)) = query.as_mut().and_then(|q| q.get()) else {
+                     return;
+                 };
+                 state.last_kb_serial = Some((
+@@ -867,12 +873,10 @@ impl Event for client::wl_keyboard::Event {
+                         .clone(),
+                     serial,
+                 ));
+-                let output_name = get_output_name(output, &state.world);
+                 let window_data = data.get::<&WindowData>();
+                 let has_take_focus = window_data.as_ref().is_some_and(|d| d.attrs.has_take_focus);
+                 state.to_focus = Some(FocusData {
+                     window: *window,
+-                    output_name,
+                     is_popup: false,
+                     has_take_focus,
+                 });
+@@ -1003,10 +1007,6 @@ impl Event for client::wl_touch::Event {
+ 
+ #[derive(Copy, Clone, PartialEq, Eq)]
+ pub(super) struct OnOutput(pub Entity);
+-struct OutputName(String);
+-fn get_output_name(output: Option<&OnOutput>, world: &World) -> Option<String> {
+-    output.map(|o| world.get::<&OutputName>(o.0).unwrap().0.clone())
+-}
+ 
+ #[derive(Copy, Clone, PartialEq, Debug)]
+ pub(super) enum OutputScaleFactor {
+@@ -1134,37 +1134,98 @@ fn update_output_offset(
+         );
+     }
+ 
+-    update_window_output_offsets(
+-        output,
+-        &state.global_output_offset,
+-        &state.world,
+-        connection,
+-    );
++    refresh_window_output_offsets(&state.world, &state.global_output_offset, connection);
+ }
+ 
+-fn update_window_output_offsets(
++/// The X-space position of an output's origin.
++pub(super) fn output_offset(
++    world: &World,
+     output: Entity,
+     global_output_offset: &GlobalOutputOffset,
++) -> Option<WindowOutputOffset> {
++    let dimensions = world.get::<&OutputDimensions>(output).ok()?;
++    Some(WindowOutputOffset {
++        x: dimensions.x - global_output_offset.x.value,
++        y: dimensions.y - global_output_offset.y.value,
++    })
++}
++
++/// The output whose X-space area contains the point.
++pub(super) fn output_at(
+     world: &World,
++    global_output_offset: &GlobalOutputOffset,
++    x: i32,
++    y: i32,
++) -> Option<Entity> {
++    let mut query = world.query::<&OutputDimensions>();
++    query
++        .iter()
++        .find(|(_, d)| {
++            let ox = d.x - global_output_offset.x.value;
++            let oy = d.y - global_output_offset.y.value;
++            (ox..ox + d.width).contains(&x) && (oy..oy + d.height).contains(&y)
++        })
++        .map(|(e, _)| e)
++}
++
++/// Where a window's X-space origin should be.
++///
++/// - A client-fullscreen toplevel stays at the output it claimed, so a client that measures input
++///   against its chosen display keeps working wherever the compositor shows it.
++/// - A popup is positioned relative to its parent, so it uses the parent's offset.
++/// - Everything else follows the output it is on (`real_output` overrides the stored one for a
++///   surface that is entering an output right now).
++pub(super) fn effective_output_offset(
++    world: &World,
++    entity: Entity,
++    global_output_offset: &GlobalOutputOffset,
++    real_output: Option<Entity>,
++) -> Option<WindowOutputOffset> {
++    let data = world.entity(entity).ok()?;
++    if let Some(win) = data.get::<&WindowData>() {
++        if win.client_fullscreen {
++            if let Some(offset) = win
++                .claim
++                .and_then(|c| output_offset(world, c, global_output_offset))
++            {
++                return Some(offset);
++            }
++        }
++    }
++    if let Some(role) = data.get::<&SurfaceRole>() {
++        if let SurfaceRole::Popup(Some(popup)) = &*role {
++            if let Ok(parent) = world.get::<&WindowData>(popup.parent) {
++                return Some(parent.output_offset);
++            }
++        }
++    }
++    let output = real_output.or_else(|| data.get::<&OnOutput>().map(|o| o.0))?;
++    output_offset(world, output, global_output_offset)
++}
++
++/// Re-applies [`effective_output_offset`] to every window: toplevels first, then popups, which
++/// derive their offset from their parent.
++pub(super) fn refresh_window_output_offsets(
++    world: &World,
++    global_output_offset: &GlobalOutputOffset,
+     connection: &mut impl XConnection,
+ ) {
+-    let Ok(dimensions) = world.get::<&OutputDimensions>(output) else {
+-        return;
+-    };
+-    let mut query = world.query::<(&x::Window, &mut WindowData, &OnOutput)>();
+-
+-    for (_, (window, data, _)) in query
+-        .into_iter()
+-        .filter(|(_, (_, _, on_output))| on_output.0 == output)
+-    {
+-        data.update_output_offset(
+-            *window,
+-            WindowOutputOffset {
+-                x: dimensions.x - global_output_offset.x.value,
+-                y: dimensions.y - global_output_offset.y.value,
+-            },
+-            connection,
+-        );
++    for popups in [false, true] {
++        let entities: Vec<(Entity, x::Window)> = world
++            .query::<(&x::Window, &WindowData, Option<&SurfaceRole>)>()
++            .iter()
++            .filter(|(_, (_, _, role))| matches!(role, Some(SurfaceRole::Popup(_))) == popups)
++            .map(|(e, (w, _, _))| (e, *w))
++            .collect();
++        for (entity, window) in entities {
++            let Some(offset) = effective_output_offset(world, entity, global_output_offset, None)
++            else {
++                continue;
++            };
++            if let Ok(mut data) = world.get::<&mut WindowData>(entity) {
++                data.update_output_offset(window, offset, connection);
++            }
++        }
+     }
+ }
+ 
+@@ -1214,7 +1275,7 @@ pub(super) fn update_global_output_offset(
+     server.done();
+     drop(query);
+ 
+-    update_window_output_offsets(output, global_output_offset, world, connection);
++    refresh_window_output_offsets(world, global_output_offset, connection);
+ }
+ 
+ #[derive(Debug)]
+@@ -1352,12 +1413,7 @@ impl OutputEvent {
+                 }
+             }
+             Event::Name { name } => {
+-                state
+-                    .world
+-                    .get::<&WlOutput>(target)
+-                    .unwrap()
+-                    .name(name.clone());
+-                state.world.insert(target, (OutputName(name),)).unwrap();
++                state.world.get::<&WlOutput>(target).unwrap().name(name);
+             }
+             _ => simple_event_shunt! {
+                 state.world.get::<&WlOutput>(target).unwrap(),
+diff --git a/src/server/mod.rs b/src/server/mod.rs
+index a436331..df296fa 100644
+--- a/src/server/mod.rs
++++ b/src/server/mod.rs
+@@ -132,6 +132,16 @@ struct WindowData {
+     attrs: WindowAttributes,
+     output_offset: WindowOutputOffset,
+     activation_token: Option<String>,
++    /// The last position the client asked for in X space: its pre-map geometry, then any X/Y
++    /// ConfigureRequest while mapped (which X itself is not allowed to apply).
++    requested_pos: Option<(i16, i16)>,
++    /// The client asked for fullscreen itself (_NET_WM_STATE or an output-sized window), as
++    /// opposed to the compositor fullscreening it.
++    client_fullscreen: bool,
++    /// The output a client-fullscreen window chose. Clients such as SDL/Unity pick a display and
++    /// keep measuring input against it, so while client-fullscreen the X window stays at this
++    /// output's position in X space wherever the compositor actually shows it.
++    claim: Option<Entity>,
+ }
+ 
+ impl WindowData {
+@@ -146,6 +156,9 @@ impl WindowData {
+             },
+             output_offset: WindowOutputOffset::default(),
+             activation_token,
++            requested_pos: None,
++            client_fullscreen: false,
++            claim: None,
+         }
+     }
+ 
+@@ -248,6 +261,7 @@ struct PopupData {
+     popup: XdgPopup,
+     positioner: XdgPositioner,
+     xdg: XdgSurfaceData,
++    parent: Entity,
+ }
+ 
+ trait Event {
+@@ -397,7 +411,6 @@ pub(super) struct GlobalName(pub u32);
+ 
+ struct FocusData {
+     window: x::Window,
+-    output_name: Option<String>,
+     is_popup: bool,
+     has_take_focus: bool,
+ }
+@@ -421,7 +434,7 @@ pub struct NoConnection<S: X11Selection + 'static> {
+ }
+ impl<S: X11Selection> XConnection for NoConnection<S> {
+     type X11Selection = S;
+-    fn focus_window(&mut self, _: x::Window, _: Option<String>) {
++    fn focus_window(&mut self, _: x::Window) {
+         debug!("could not focus window without XWayland initialized");
+     }
+     fn send_take_focus(&mut self, _: x::Window) {
+@@ -623,6 +636,135 @@ impl<S: X11Selection> ServerState<NoConnection<S>> {
+ }
+ 
+ impl<C: XConnection> ServerState<C> {
++    pub fn set_fullscreen(&mut self, window: x::Window, state: super::xstate::SetState) {
++        let Some(data) = self
++            .windows
++            .get(&window)
++            .copied()
++            .and_then(|id| self.inner.world.entity(id).ok())
++        else {
++            warn!("Tried to set unknown window {window:?} fullscreen");
++            return;
++        };
++
++        let Some(role) = data.get::<&SurfaceRole>() else {
++            warn!("Tried to set window without role fullscreen: {window:?}");
++            return;
++        };
++
++        let SurfaceRole::Toplevel(Some(toplevel)) = &*role else {
++            warn!("Tried to set an unmapped toplevel or non toplevel fullscreen: {window:?}");
++            return;
++        };
++
++        use crate::xstate::SetState;
++        let fullscreen = match state {
++            SetState::Add => true,
++            SetState::Remove => false,
++            SetState::Toggle => !toplevel.fullscreen,
++        };
++        let toplevel = toplevel.toplevel.clone();
++        drop(role);
++
++        if !fullscreen {
++            data.get::<&mut WindowData>().unwrap().client_fullscreen = false;
++            toplevel.unset_fullscreen();
++        } else {
++            let (requested_pos, old_claim) = {
++                let win = data.get::<&WindowData>().unwrap();
++                (win.requested_pos, win.claim)
++            };
++            let claim = requested_pos
++                .and_then(|(x, y)| {
++                    event::output_at(
++                        &self.inner.world,
++                        &self.inner.global_output_offset,
++                        x.into(),
++                        y.into(),
++                    )
++                })
++                .or_else(|| data.get::<&event::OnOutput>().map(|o| o.0));
++            {
++                let mut win = data.get::<&mut WindowData>().unwrap();
++                win.client_fullscreen = true;
++                win.claim = claim.or(old_claim);
++            }
++            // Name the output only when the client picked a different one; re-asserting the
++            // same position must not undo a compositor-side move.
++            let output = claim
++                .filter(|c| Some(*c) != old_claim)
++                .and_then(|c| self.inner.world.get::<&client::wl_output::WlOutput>(c).ok())
++                .map(|o| (*o).clone());
++            debug!("client fullscreen {window:?}, claim {claim:?} (was {old_claim:?})");
++            toplevel.set_fullscreen(output.as_ref());
++        }
++
++        event::refresh_window_output_offsets(
++            &self.inner.world,
++            &self.inner.global_output_offset,
++            &mut self.connection,
++        );
++    }
++
++    /// Records a position the client asked for with ConfigureRequest after the window was mapped.
++    /// X does not apply it (the compositor owns placement), but a fullscreen client that moves
++    /// itself onto another output's area is switching displays, so follow it there.
++    pub fn note_requested_position(&mut self, window: x::Window, x: Option<i16>, y: Option<i16>) {
++        let Some(data) = self
++            .windows
++            .get(&window)
++            .copied()
++            .and_then(|id| self.inner.world.entity(id).ok())
++        else {
++            return;
++        };
++        let (client_fullscreen, old_claim, pos) = {
++            let Some(mut win) = data.get::<&mut WindowData>() else {
++                return;
++            };
++            let (old_x, old_y) = win
++                .requested_pos
++                .unwrap_or((win.attrs.dims.x, win.attrs.dims.y));
++            let pos = (x.unwrap_or(old_x), y.unwrap_or(old_y));
++            win.requested_pos = Some(pos);
++            (win.client_fullscreen, win.claim, pos)
++        };
++        debug!("{window:?} requested position {pos:?}");
++        if !client_fullscreen {
++            return;
++        }
++
++        let Some(claim) = event::output_at(
++            &self.inner.world,
++            &self.inner.global_output_offset,
++            pos.0.into(),
++            pos.1.into(),
++        ) else {
++            return;
++        };
++        if Some(claim) == old_claim {
++            return;
++        }
++        let Ok(role) = data.get::<&SurfaceRole>().ok_or(()) else {
++            return;
++        };
++        let SurfaceRole::Toplevel(Some(toplevel)) = &*role else {
++            return;
++        };
++        let toplevel = toplevel.toplevel.clone();
++        drop(role);
++        data.get::<&mut WindowData>().unwrap().claim = Some(claim);
++        debug!("fullscreen {window:?} moved itself to {claim:?}");
++        if let Ok(output) = self.inner.world.get::<&client::wl_output::WlOutput>(claim) {
++            toplevel.set_fullscreen(Some(&output));
++        }
++        event::refresh_window_output_offsets(
++            &self.inner.world,
++            &self.inner.global_output_offset,
++            &mut self.connection,
++        );
++    }
++
+     pub fn run(&mut self) {
+         if let Some(r) = self.queue.prepare_read() {
+             let fd = r.connection_fd();
+@@ -745,7 +887,6 @@ impl<C: XConnection> ServerState<C> {
+         {
+             if let Some(FocusData {
+                 window,
+-                output_name,
+                 is_popup,
+                 has_take_focus,
+             }) = self.to_focus.take()
+@@ -757,13 +898,13 @@ impl<C: XConnection> ServerState<C> {
+                 if has_take_focus {
+                     self.connection.send_take_focus(window);
+                 } else {
+-                    self.connection.focus_window(window, output_name);
++                    self.connection.focus_window(window);
+                     if !is_popup {
+                         self.last_focused_toplevel = Some(window);
+                     }
+                 }
+             } else if self.unfocus {
+-                self.connection.focus_window(x::WINDOW_NONE, None);
++                self.connection.focus_window(x::WINDOW_NONE);
+             }
+             self.unfocus = false;
+         }
+@@ -1193,41 +1334,6 @@ impl<S: X11Selection + 'static> InnerServerState<S> {
+         self.last_focused_toplevel.unwrap_or(x::WINDOW_NONE)
+     }
+ 
+-    pub fn set_fullscreen(&mut self, window: x::Window, state: super::xstate::SetState) {
+-        let Some(data) = self
+-            .windows
+-            .get(&window)
+-            .copied()
+-            .and_then(|id| self.world.entity(id).ok())
+-        else {
+-            warn!("Tried to set unknown window {window:?} fullscreen");
+-            return;
+-        };
+-
+-        let Some(role) = data.get::<&SurfaceRole>() else {
+-            warn!("Tried to set window without role fullscreen: {window:?}");
+-            return;
+-        };
+-
+-        let SurfaceRole::Toplevel(Some(toplevel)) = &*role else {
+-            warn!("Tried to set an unmapped toplevel or non toplevel fullscreen: {window:?}");
+-            return;
+-        };
+-
+-        use crate::xstate::SetState;
+-        match state {
+-            SetState::Add => toplevel.toplevel.set_fullscreen(None),
+-            SetState::Remove => toplevel.toplevel.unset_fullscreen(),
+-            SetState::Toggle => {
+-                if toplevel.fullscreen {
+-                    toplevel.toplevel.unset_fullscreen()
+-                } else {
+-                    toplevel.toplevel.set_fullscreen(None)
+-                }
+-            }
+-        }
+-    }
+-
+     pub fn set_transient_for(&mut self, window: x::Window, parent: x::Window) {
+         let Some(mut win) = self
+             .windows
+@@ -1428,14 +1534,42 @@ impl<S: X11Selection + 'static> InnerServerState<S> {
+             }
+         }
+ 
++        let claim = if fullscreen {
++            let pos = {
++                let win = self.world.get::<&WindowData>(entity).unwrap();
++                (win.attrs.dims.x, win.attrs.dims.y)
++            };
++            event::output_at(
++                &self.world,
++                &self.global_output_offset,
++                pos.0.into(),
++                pos.1.into(),
++            )
++        } else {
++            None
++        };
++
+         let (role, is_toplevel) = if let Some(parent) = popup_for {
+             let data = self.create_popup(entity, xdg_surface, parent);
+             (SurfaceRole::Popup(Some(data)), false)
+         } else {
+-            let data = self.create_toplevel(entity, xdg_surface, fullscreen, splash);
++            let data = self.create_toplevel(entity, xdg_surface, fullscreen, claim, splash);
+             (SurfaceRole::Toplevel(Some(data)), true)
+         };
+ 
++        if is_toplevel {
++            let claim_offset = claim
++                .and_then(|c| event::output_offset(&self.world, c, &self.global_output_offset));
++            let mut win = self.world.get::<&mut WindowData>(entity).unwrap();
++            win.requested_pos = Some((win.attrs.dims.x, win.attrs.dims.y));
++            win.client_fullscreen = fullscreen;
++            win.claim = claim;
++            // The first configure places the window at output_offset; start it at the claim.
++            if let Some(offset) = claim_offset {
++                win.output_offset = offset;
++            }
++        }
++
+         let (surface_role, client) = self
+             .world
+             .query_one_mut::<(Option<&SurfaceRole>, &client::wl_surface::WlSurface)>(entity)
+@@ -1461,6 +1595,7 @@ impl<S: X11Selection + 'static> InnerServerState<S> {
+         entity: Entity,
+         xdg: XdgSurface,
+         fullscreen: bool,
++        claim: Option<Entity>,
+         splash: bool,
+     ) -> ToplevelData {
+         let window = self.world.get::<&WindowData>(entity).unwrap();
+@@ -1510,7 +1645,10 @@ impl<S: X11Selection + 'static> InnerServerState<S> {
+         }
+ 
+         if fullscreen {
+-            toplevel.set_fullscreen(None);
++            let output = claim
++                .and_then(|c| self.world.get::<&client::wl_output::WlOutput>(c).ok())
++                .map(|o| (*o).clone());
++            toplevel.set_fullscreen(output.as_ref());
+         }
+ 
+         let wl_decoration = self.decoration_manager.as_ref().map(|decoration_manager| {
+@@ -1603,9 +1741,10 @@ impl<S: X11Selection + 'static> InnerServerState<S> {
+             .unwrap();
+ 
+         let (window, scale) = query.get().unwrap();
++        let parent_entity = self.windows[&parent];
+         let mut parent_query = self
+             .world
+-            .query_one::<(&WindowData, &SurfaceScaleFactor, &SurfaceRole)>(self.windows[&parent])
++            .query_one::<(&WindowData, &SurfaceScaleFactor, &SurfaceRole)>(parent_entity)
+             .unwrap();
+         let (parent_window, parent_scale, parent_role) = parent_query.get().unwrap();
+         let parent_dims = parent_window.attrs.dims;
+@@ -1653,6 +1792,7 @@ impl<S: X11Selection + 'static> InnerServerState<S> {
+                 configured: false,
+                 pending: None,
+             },
++            parent: parent_entity,
+         }
+     }
+ }
+diff --git a/src/server/tests.rs b/src/server/tests.rs
+index fa70c7d..f191c07 100644
+--- a/src/server/tests.rs
++++ b/src/server/tests.rs
+@@ -227,7 +227,7 @@ impl super::XConnection for FakeXConnection {
+     }
+ 
+     #[track_caller]
+-    fn focus_window(&mut self, window: Window, _output_name: Option<String>) {
++    fn focus_window(&mut self, window: Window) {
+         assert!(
+             self.windows.contains_key(&window),
+             "Unknown window: {window:?}"
+@@ -3343,3 +3343,219 @@ fn decorations_max_height_int_max() {
+ /// See Pointer::handle_event for an explanation.
+ #[test]
+ fn popup_pointer_motion_workaround() {}
++
++// A client-fullscreen window (SDL/Unity) keeps measuring input against the display it chose, so
++// its X position stays at that output's area wherever the compositor shows it.
++
++fn x_origin(f: &TestFixture<FakeXConnection>, window: Window) -> (i16, i16) {
++    let id = f.satellite.windows[&window];
++    let data = f
++        .satellite
++        .world
++        .get::<&crate::server::WindowData>(id)
++        .unwrap();
++    (data.attrs.dims.x, data.attrs.dims.y)
++}
++
++fn fullscreen_requests(
++    f: &TestFixture<FakeXConnection>,
++    id: testwl::SurfaceId,
++) -> Vec<Option<s_proto::wl_output::WlOutput>> {
++    f.testwl
++        .get_surface_data(id)
++        .unwrap()
++        .toplevel()
++        .fullscreen_requests
++        .clone()
++}
++
++/// Two 1000x1000 outputs side by side (testwl's default size), left at x=0.
++fn two_outputs(
++    f: &mut TestFixture<FakeXConnection>,
++) -> (s_proto::wl_output::WlOutput, s_proto::wl_output::WlOutput) {
++    let (_, left) = f.new_output(0, 0);
++    let (_, right) = f.new_output(1000, 0);
++    f.run();
++    f.run();
++    (left, right)
++}
++
++/// Maps an output-sized window created at (x, y), the way SDL creates a fullscreen window on the
++/// display it picked.
++fn create_fullscreen_window(
++    f: &mut TestFixture<FakeXConnection>,
++    comp: &Compositor,
++    window: Window,
++    x: i16,
++    y: i16,
++) -> (TestObject<WlSurface>, testwl::SurfaceId) {
++    let (buffer, surface) = comp.create_surface();
++    let data = WindowData {
++        mapped: true,
++        dims: WindowDims {
++            x,
++            y,
++            width: 1000,
++            height: 1000,
++        },
++        fullscreen: false,
++    };
++    f.new_window(window, false, data);
++    f.map_window(comp, window, &surface.obj, &buffer);
++    f.run();
++    let id = f.check_new_surface();
++    f.run();
++    (surface, id)
++}
++
++#[test]
++fn client_fullscreen_claims_the_output_it_was_created_on() {
++    let (mut f, comp) = TestFixture::new_with_compositor();
++    let (left, right) = two_outputs(&mut f);
++    let win = Window::new(1);
++    let (_surface, id) = create_fullscreen_window(&mut f, &comp, win, 1000, 0);
++
++    assert_eq!(fullscreen_requests(&f, id), vec![Some(right.clone())]);
++
++    // The compositor shows it on the left output instead.
++    f.testwl.move_surface_to_output(id, &left);
++    f.run();
++    assert_eq!(x_origin(&f, win), (1000, 0));
++}
++
++#[test]
++fn compositor_moves_keep_the_claim() {
++    let (mut f, comp) = TestFixture::new_with_compositor();
++    let (left, right) = two_outputs(&mut f);
++    let win = Window::new(1);
++    let (_surface, id) = create_fullscreen_window(&mut f, &comp, win, 0, 0);
++
++    for output in [&right, &left, &right] {
++        f.testwl.move_surface_to_output(id, output);
++        f.run();
++        assert_eq!(x_origin(&f, win), (0, 0));
++    }
++
++    f.testwl
++        .configure_toplevel(id, 200, 200, vec![xdg_toplevel::State::Fullscreen]);
++    f.run();
++    f.run();
++    assert_eq!(x_origin(&f, win), (0, 0));
++}
++
++#[test]
++fn client_switches_display_by_refullscreening_elsewhere() {
++    let (mut f, comp) = TestFixture::new_with_compositor();
++    let (left, right) = two_outputs(&mut f);
++    let win = Window::new(1);
++    let (_surface, id) = create_fullscreen_window(&mut f, &comp, win, 1000, 0);
++    f.testwl.move_surface_to_output(id, &right);
++    f.run();
++
++    // SDL's display switch: leave fullscreen, move onto the other display, fullscreen again.
++    f.satellite.set_fullscreen(win, SetState::Remove);
++    f.run();
++    f.run();
++    assert_eq!(x_origin(&f, win), (1000, 0));
++    f.satellite.note_requested_position(win, Some(0), Some(0));
++    f.satellite.set_fullscreen(win, SetState::Add);
++    f.run();
++    f.run();
++    assert_eq!(
++        fullscreen_requests(&f, id).last(),
++        Some(&Some(left.clone()))
++    );
++    assert_eq!(x_origin(&f, win), (0, 0));
++
++    // Re-asserting the same display doesn't name an output, so it can't undo a compositor move.
++    f.satellite.set_fullscreen(win, SetState::Remove);
++    f.run();
++    f.run();
++    f.satellite.note_requested_position(win, Some(0), Some(0));
++    f.satellite.set_fullscreen(win, SetState::Add);
++    f.run();
++    f.run();
++    assert_eq!(fullscreen_requests(&f, id).last(), Some(&None));
++}
++
++#[test]
++fn fullscreen_client_moving_onto_another_output_retargets() {
++    let (mut f, comp) = TestFixture::new_with_compositor();
++    let (left, right) = two_outputs(&mut f);
++    let win = Window::new(1);
++    let (_surface, id) = create_fullscreen_window(&mut f, &comp, win, 1000, 0);
++    f.testwl.move_surface_to_output(id, &right);
++    f.run();
++
++    f.satellite.note_requested_position(win, Some(0), Some(0));
++    f.run();
++    f.run();
++    assert_eq!(
++        fullscreen_requests(&f, id).last(),
++        Some(&Some(left.clone()))
++    );
++    assert_eq!(x_origin(&f, win), (0, 0));
++
++    // A move within the claimed output is not a display switch.
++    let requests = fullscreen_requests(&f, id).len();
++    f.satellite.note_requested_position(win, Some(10), Some(10));
++    f.run();
++    assert_eq!(fullscreen_requests(&f, id).len(), requests);
++}
++
++#[test]
++fn leaving_fullscreen_follows_the_real_output() {
++    let (mut f, comp) = TestFixture::new_with_compositor();
++    let (left, _right) = two_outputs(&mut f);
++    let win = Window::new(1);
++    let (_surface, id) = create_fullscreen_window(&mut f, &comp, win, 1000, 0);
++    f.testwl.move_surface_to_output(id, &left);
++    f.run();
++    assert_eq!(x_origin(&f, win), (1000, 0));
++
++    // The compositor (not the client) takes it out of fullscreen.
++    f.testwl.configure_toplevel(id, 100, 100, vec![]);
++    f.run();
++    f.run();
++    assert_eq!(x_origin(&f, win), (0, 0));
++}
++
++#[test]
++fn compositor_fullscreen_follows_the_real_output() {
++    let (mut f, comp) = TestFixture::new_with_compositor();
++    let (_left, right) = two_outputs(&mut f);
++    let win = Window::new(1);
++    let (_surface, id) = f.create_toplevel(&comp, win);
++
++    f.testwl
++        .configure_toplevel(id, 1000, 1000, vec![xdg_toplevel::State::Fullscreen]);
++    f.run();
++    f.testwl.move_surface_to_output(id, &right);
++    f.run();
++    assert_eq!(x_origin(&f, win), (1000, 0));
++}
++
++#[test]
++fn popup_of_displaced_fullscreen_window_follows_its_parent() {
++    let (mut f, comp) = TestFixture::new_with_compositor();
++    let (left, _right) = two_outputs(&mut f);
++    let win = Window::new(1);
++    let (_surface, id) = create_fullscreen_window(&mut f, &comp, win, 1000, 0);
++    f.testwl.move_surface_to_output(id, &left);
++    f.testwl.focus_toplevel(id);
++    f.run();
++
++    let popup = Window::new(2);
++    let (_, p_id) = f.create_popup(&comp, PopupBuilder::new(popup, win, id).x(1010).y(10));
++    f.testwl.move_surface_to_output(p_id, &left);
++    f.run();
++    assert_eq!(
++        f.connection().window(popup).dims,
++        WindowDims {
++            x: 1010,
++            y: 10,
++            width: 50,
++            height: 50
++        }
++    );
++}
+diff --git a/src/xstate/mod.rs b/src/xstate/mod.rs
+index 6f08eb9..d4909d0 100644
+--- a/src/xstate/mod.rs
++++ b/src/xstate/mod.rs
+@@ -9,7 +9,6 @@ mod xresources;
+ use crate::XConnection;
+ use bitflags::bitflags;
+ use log::{debug, trace, warn};
+-use std::collections::HashMap;
+ use std::os::fd::BorrowedFd;
+ use std::rc::Rc;
+ use wayland_protocols::xdg::decoration::zv1::client::zxdg_toplevel_decoration_v1;
+@@ -159,7 +158,9 @@ impl XState {
+         connection
+             .send_and_check_request(&xcb::randr::SelectInput {
+                 window: root,
+-                enable: xcb::randr::NotifyMask::RESOURCE_CHANGE,
++                enable: xcb::randr::NotifyMask::RESOURCE_CHANGE
++                    | xcb::randr::NotifyMask::CRTC_CHANGE
++                    | xcb::randr::NotifyMask::OUTPUT_CHANGE,
+             })
+             .unwrap();
+ 
+@@ -250,7 +251,7 @@ impl XState {
+         server_state: super::EarlyServerState,
+     ) -> super::RealServerState {
+         let mut c = RealConnection::new(self.connection.clone(), self.atoms.clone());
+-        c.update_outputs(self.root);
++        c.update_primary_output(self.root);
+         server_state.upgrade_connection(c)
+     }
+ 
+@@ -444,7 +445,7 @@ impl XState {
+                     let active_win: &[x::Window] = active_win.value();
+                     if active_win[0] == e.window() {
+                         let restore_to = server_state.focus_restore_target();
+-                        server_state.connection.focus_window(restore_to, None);
++                        server_state.connection.focus_window(restore_to);
+                     }
+ 
+                     unwrap_or_skip_bad_window_cont!(self.connection.send_and_check_request(
+@@ -487,6 +488,12 @@ impl XState {
+                         if mask.contains(x::ConfigWindowMask::Y) {
+                             list.push(x::ConfigWindow::Y(e.y().into()));
+                         }
++                    } else if mask.intersects(x::ConfigWindowMask::X | x::ConfigWindowMask::Y) {
++                        server_state.note_requested_position(
++                            e.window(),
++                            mask.contains(x::ConfigWindowMask::X).then(|| e.x()),
++                            mask.contains(x::ConfigWindowMask::Y).then(|| e.y()),
++                        );
+                     }
+                     if mask.contains(x::ConfigWindowMask::WIDTH) {
+                         list.push(x::ConfigWindow::Width(e.width().into()));
+@@ -507,9 +514,14 @@ impl XState {
+                 }
+                 xcb::Event::X(x::Event::MappingNotify(_)) => {}
+                 xcb::Event::RandR(xcb::randr::Event::Notify(e))
+-                    if matches!(e.u(), xcb::randr::NotifyData::Rc(_)) =>
++                    if matches!(
++                        e.u(),
++                        xcb::randr::NotifyData::Rc(_)
++                            | xcb::randr::NotifyData::Cc(_)
++                            | xcb::randr::NotifyData::Oc(_)
++                    ) =>
+                 {
+-                    server_state.connection.update_outputs(self.root);
++                    server_state.connection.update_primary_output(self.root);
+                 }
+                 other => {
+                     warn!("unhandled event: {other:?}");
+@@ -1275,7 +1287,6 @@ pub enum MoveResizeDirection {
+ pub struct RealConnection {
+     atoms: Atoms,
+     connection: Rc<xcb::Connection>,
+-    outputs: HashMap<String, xcb::randr::Output>,
+     primary_output: xcb::randr::Output,
+ }
+ 
+@@ -1284,49 +1295,73 @@ impl RealConnection {
+         Self {
+             atoms,
+             connection,
+-            outputs: Default::default(),
+             primary_output: Xid::none(),
+         }
+     }
+ 
+-    fn update_outputs(&mut self, root: x::Window) {
+-        self.outputs.clear();
+-        let reply = self
++    /// Pins the RandR primary output to the top-left output (smallest x, then smallest y).
++    ///
++    /// Clients such as Unity and SDL order their display list primary-first and position
++    /// fullscreen windows on "display 0". Keeping the primary fixed means that choice no longer
++    /// depends on which X11 window happened to be focused when the client started, so per-output
++    /// compositor placement rules and the client's own display choice can agree.
++    fn update_primary_output(&mut self, root: x::Window) {
++        let resources = self
+             .connection
+             .wait_for_reply(
+                 self.connection
+                     .send_request(&xcb::randr::GetScreenResources { window: root }),
+             )
+             .expect("Couldn't grab screen resources");
++        let config_timestamp = resources.config_timestamp();
+ 
+-        for output in reply.outputs().iter().copied() {
+-            let reply = self
+-                .connection
+-                .wait_for_reply(self.connection.send_request(&xcb::randr::GetOutputInfo {
++        let mut top_left: Option<((i16, i16), xcb::randr::Output)> = None;
++        for output in resources.outputs().iter().copied() {
++            // Outputs can disappear between these requests during hotplug; skip them.
++            let Ok(info) = self.connection.wait_for_reply(self.connection.send_request(
++                &xcb::randr::GetOutputInfo {
+                     output,
+-                    config_timestamp: reply.config_timestamp(),
+-                }))
+-                .expect("Couldn't get output info");
+-
+-            let name = std::str::from_utf8(reply.name())
+-                .unwrap_or_else(|_| panic!("couldn't parse output name: {:?}", reply.name()));
+-
+-            self.outputs.insert(name.to_string(), output);
++                    config_timestamp,
++                },
++            )) else {
++                continue;
++            };
++            if info.crtc().is_none() {
++                continue;
++            }
++            let Ok(crtc) = self.connection.wait_for_reply(self.connection.send_request(
++                &xcb::randr::GetCrtcInfo {
++                    crtc: info.crtc(),
++                    config_timestamp,
++                },
++            )) else {
++                continue;
++            };
++            if crtc.width() == 0 || crtc.height() == 0 {
++                continue;
++            }
++            let pos = (crtc.x(), crtc.y());
++            if top_left.is_none_or(|(best, _)| pos < best) {
++                top_left = Some((pos, output));
++            }
+         }
+ 
+-        self.primary_output = self
++        let primary = top_left.map_or(Xid::none(), |(_, output)| output);
++        if primary == self.primary_output {
++            return;
++        }
++        if let Err(e) = self
+             .connection
+-            .wait_for_reply(
+-                self.connection
+-                    .send_request(&xcb::randr::GetOutputPrimary { window: root }),
+-            )
+-            .expect("Couldn't get primary output")
+-            .output();
+-
+-        debug!(
+-            "new outputs: {:?} | primary: {:?}",
+-            self.outputs, self.primary_output
+-        );
++            .send_and_check_request(&xcb::randr::SetOutputPrimary {
++                window: root,
++                output: primary,
++            })
++        {
++            warn!("Couldn't set primary output {primary:?}: {e:?}");
++            return;
++        }
++        debug!("pinned primary output to {primary:?}");
++        self.primary_output = primary;
+     }
+ 
+     fn root_window(&self) -> x::Window {
+@@ -1378,8 +1413,8 @@ impl XConnection for RealConnection {
+         }
+     }
+ 
+-    fn focus_window(&mut self, window: x::Window, output_name: Option<String>) {
+-        trace!("{window:?} {output_name:?}");
++    fn focus_window(&mut self, window: x::Window) {
++        trace!("{window:?}");
+         if let Err(e) = self.connection.send_and_check_request(&x::SetInputFocus {
+             focus: window,
+             revert_to: x::InputFocus::None,
+@@ -1406,35 +1441,6 @@ impl XConnection for RealConnection {
+         }) {
+             debug!("ChangeProperty failed ({window:?}: {e:?})");
+         }
+-
+-        if let Some(name) = output_name {
+-            let Some(output) = self.outputs.get(&name).copied() else {
+-                warn!("Couldn't find output {name}, primary output will be wrong");
+-                return;
+-            };
+-            if output == self.primary_output {
+-                debug!("primary output is already {name}");
+-                return;
+-            }
+-
+-            if let Err(e) = self
+-                .connection
+-                .send_and_check_request(&xcb::randr::SetOutputPrimary { window, output })
+-            {
+-                warn!("Couldn't set output {name} as primary: {e:?}");
+-            } else {
+-                debug!("set {name} as primary output");
+-                self.primary_output = output;
+-            }
+-        } else {
+-            let _ = self
+-                .connection
+-                .send_and_check_request(&xcb::randr::SetOutputPrimary {
+-                    window,
+-                    output: Xid::none(),
+-                });
+-            self.primary_output = Xid::none();
+-        }
+     }
+ 
+     fn send_take_focus(&mut self, window: x::Window) {
+diff --git a/tests/integration.rs b/tests/integration.rs
+index d35a065..f88fee5 100644
+--- a/tests/integration.rs
++++ b/tests/integration.rs
+@@ -413,9 +413,12 @@ impl std::ops::Deref for Connection {
+ 
+ impl Connection {
+     fn new(display: &str) -> Self {
+-        let (inner, _) =
+-            xcb::Connection::connect_with_extensions(Some(display), &[xcb::Extension::XFixes], &[])
+-                .unwrap();
++        let (inner, _) = xcb::Connection::connect_with_extensions(
++            Some(display),
++            &[xcb::Extension::XFixes, xcb::Extension::RandR],
++            &[],
++        )
++        .unwrap();
+         // xfixes init
+         let reply = inner
+             .wait_for_reply(inner.send_request(&xcb::xfixes::QueryVersion {
+@@ -1547,68 +1550,92 @@ fn close_window() {
+     assert!(connection.poll_for_event().is_err());
+ }
+ 
+-// TODO: figure out if the sleeps in this test can be dealt with...
+ #[test]
+-fn primary_output() {
+-    let mut f = Fixture::new_preset(|testwl| {
+-        testwl.new_output(); // WL-1
+-        testwl.new_output(); // WL-2
+-    });
++fn primary_output_pinned_to_top_left() {
++    let mut f = Fixture::new();
+     let mut conn = Connection::new(&f.display);
++    conn.send_and_check_request(&xcb::randr::SelectInput {
++        window: conn.root,
++        enable: xcb::randr::NotifyMask::RESOURCE_CHANGE
++            | xcb::randr::NotifyMask::CRTC_CHANGE
++            | xcb::randr::NotifyMask::OUTPUT_CHANGE,
++    })
++    .unwrap();
++
++    // Created right-to-left, so the first output Xwayland knows about is not the top-left one.
++    let wl_right = f.create_output(2560, 0);
++    let wl_left = f.create_output(0, 0);
++
++    let randr_output_for = |conn: &Connection, f: &mut Fixture, wl: &wl_output::WlOutput| {
++        let resources = conn.get_reply(&xcb::randr::GetScreenResources { window: conn.root });
++        resources
++            .outputs()
++            .iter()
++            .copied()
++            .find(|&output| {
++                let info = conn.get_reply(&xcb::randr::GetOutputInfo {
++                    output,
++                    config_timestamp: resources.config_timestamp(),
++                });
++                let name = std::str::from_utf8(info.name()).unwrap();
++                f.testwl.get_output(name).as_ref() == Some(wl)
++            })
++            .expect("no RandR output for wl_output")
++    };
++    let left = randr_output_for(&conn, &mut f, &wl_left);
++    let right = randr_output_for(&conn, &mut f, &wl_right);
++
++    // Each RandR notify is a chance for satellite to have re-pinned; check after every one.
++    while conn
++        .get_reply(&xcb::randr::GetOutputPrimary { window: conn.root })
++        .output()
++        != left
++    {
++        let _ = conn.await_event();
++    }
++    while conn.poll_for_event().unwrap().is_some() {}
+ 
+-    let reply = conn.get_reply(&xcb::randr::GetScreenResources { window: conn.root });
+-    let config_timestamp = reply.config_timestamp();
+-    let mut it = reply.outputs().iter().copied().map(|output| {
+-        let reply = conn.get_reply(&xcb::randr::GetOutputInfo {
+-            output,
+-            config_timestamp,
+-        });
+-        let name = std::str::from_utf8(reply.name()).unwrap();
+-        (
+-            f.testwl
+-                .get_output(name)
+-                .unwrap_or_else(|| panic!("Couldn't find output {name}")),
+-            output,
+-        )
+-    });
+-    let (wl_output1, output1) = it.next().expect("Couldn't find first output");
+-    let (wl_output2, output2) = it.next().expect("Couldn't find second output");
+-    assert_eq!(it.collect::<Vec<_>>(), vec![]);
+-
+-    let window1 = conn.new_window(conn.root, 0, 0, 20, 20, false);
+-    let surface1 = f.map_as_toplevel(&mut conn, window1);
+-    f.testwl.move_surface_to_output(surface1, &wl_output1);
+-    let window2 = conn.new_window(conn.root, 0, 0, 20, 20, false);
+-    std::thread::sleep(std::time::Duration::from_millis(10));
+-    let surface2 = f.map_as_toplevel(&mut conn, window2);
+-    f.testwl.move_surface_to_output(surface2, &wl_output2);
+-    assert_ne!(surface1, surface2);
+-    f.wait_and_dispatch();
+-
+-    f.testwl.focus_toplevel(surface1);
+-    std::thread::sleep(std::time::Duration::from_millis(10));
+-    let reply = conn.get_reply(&xcb::randr::GetOutputPrimary { window: conn.root });
+-    assert_eq!(reply.output(), output1);
+-
+-    f.testwl.focus_toplevel(surface2);
+-    std::thread::sleep(std::time::Duration::from_millis(10));
+-    let reply = conn.get_reply(&xcb::randr::GetOutputPrimary { window: conn.root });
+-    assert_eq!(reply.output(), output2);
+-
+-    let wl_output3 = f.create_output(24, 46);
+-    f.testwl.move_surface_to_output(surface2, &wl_output3);
+-    std::thread::sleep(std::time::Duration::from_millis(10));
+-
+-    let reply = conn.get_reply(&xcb::randr::GetScreenResources { window: conn.root });
+-    assert_eq!(reply.outputs().len(), 3);
+-    let output3 = reply
+-        .outputs()
+-        .iter()
+-        .copied()
+-        .find(|o| ![output1, output2].contains(o))
++    // Focusing a window on the right output must not move the primary there.
++    let select_focus = |conn: &Connection, window| {
++        conn.send_and_check_request(&x::ChangeWindowAttributes {
++            window,
++            value_list: &[x::Cw::EventMask(x::EventMask::FOCUS_CHANGE)],
++        })
+         .unwrap();
+-    let reply = conn.get_reply(&xcb::randr::GetOutputPrimary { window: conn.root });
+-    assert_eq!(reply.output(), output3);
++    };
++    let on_right = conn.new_window(conn.root, 0, 0, 20, 20, false);
++    select_focus(&conn, on_right);
++    let surface_right = f.map_as_toplevel(&mut conn, on_right);
++    f.testwl.move_surface_to_output(surface_right, &wl_right);
++    let on_left = conn.new_window(conn.root, 0, 0, 20, 20, false);
++    select_focus(&conn, on_left);
++    let surface_left = f.map_as_toplevel(&mut conn, on_left);
++    f.testwl.move_surface_to_output(surface_left, &wl_left);
++    f.testwl.dispatch();
++
++    // Satellite applies a focus change in order: SetInputFocus, then (before this patch) the
++    // primary output. Focusing `on_left` afterwards is the barrier: any primary change caused by
++    // focusing `on_right` reaches us before `on_left`'s FocusIn.
++    let await_focus_in = |conn: &mut Connection, window| loop {
++        match conn.await_event() {
++            xcb::Event::X(x::Event::FocusIn(e)) if e.event() == window => break,
++            xcb::Event::RandR(xcb::randr::Event::Notify(e)) => {
++                panic!("focus changed RandR state: {:?}", e.u())
++            }
++            _ => {}
++        }
++    };
++    f.testwl.focus_toplevel(surface_right);
++    f.testwl.dispatch();
++    await_focus_in(&mut conn, on_right);
++    f.testwl.focus_toplevel(surface_left);
++    f.testwl.dispatch();
++    await_focus_in(&mut conn, on_left);
++    let primary = conn
++        .get_reply(&xcb::randr::GetOutputPrimary { window: conn.root })
++        .output();
++    assert_eq!(primary, left);
++    assert_ne!(primary, right);
+ }
+ 
+ #[test]
+diff --git a/testwl/src/lib.rs b/testwl/src/lib.rs
+index b9b5503..821f3a4 100644
+--- a/testwl/src/lib.rs
++++ b/testwl/src/lib.rs
+@@ -165,6 +165,8 @@ pub struct Toplevel {
+         ZxdgToplevelDecorationV1,
+         Option<zxdg_toplevel_decoration_v1::Mode>,
+     )>,
++    /// The output argument of every set_fullscreen request, in order.
++    pub fullscreen_requests: Vec<Option<WlOutput>>,
+ }
+ 
+ #[derive(Debug, PartialEq, Eq)]
+@@ -1569,12 +1571,15 @@ impl Dispatch<XdgToplevel, SurfaceId> for State {
+                     None
+                 };
+             }
+-            xdg_toplevel::Request::SetFullscreen { .. } => {
++            xdg_toplevel::Request::SetFullscreen { output } => {
+                 let data = state.surfaces.get_mut(surface_id).unwrap();
+                 let Some(SurfaceRole::Toplevel(toplevel)) = &mut data.role else {
+                     unreachable!();
+                 };
+-                toplevel.states.push(xdg_toplevel::State::Fullscreen);
++                toplevel.fullscreen_requests.push(output);
++                if !toplevel.states.contains(&xdg_toplevel::State::Fullscreen) {
++                    toplevel.states.push(xdg_toplevel::State::Fullscreen);
++                }
+                 let states = toplevel.states.clone();
+                 state.configure_toplevel(*surface_id, 100, 100, states);
+             }
+@@ -1663,6 +1668,7 @@ impl Dispatch<XdgSurface, SurfaceId> for State {
+                     title: None,
+                     app_id: None,
+                     decoration: None,
++                    fullscreen_requests: Vec::new(),
+                 };
+                 let data = state.surfaces.get_mut(surface_id).unwrap();
+                 data.role = Some(SurfaceRole::Toplevel(t));

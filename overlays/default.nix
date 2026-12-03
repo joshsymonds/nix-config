@@ -157,6 +157,22 @@
         patches = (old.patches or []) ++ [../pkgs/xdg-desktop-portal-gnome/window-sources.patch];
       });
 
+      # xwayland-satellite: fullscreen X11 clients keep the display they
+      # chose. SDL/Unity games pick a display, position their fullscreen
+      # window on it, and measure pointer input against that display's
+      # origin from then on; satellite used to move the X window to wherever
+      # niri showed it, so on the other monitor every click missed (Two
+      # Point Museum, Oxygen Not Included, shapez 2). Now a client-requested
+      # fullscreen window stays at its claimed output in X space wherever
+      # niri puts it (Mod+Shift+H/L included), the claim is passed to niri
+      # on creation and on in-game display switches, popups follow their
+      # parent, and the RandR primary is pinned to the top-left output
+      # instead of following focus. Source branch:
+      # ~/Personal/xwayland-satellite josh/fullscreen-output-claim (v0.8.3).
+      xwayland-satellite = prev.xwayland-satellite.overrideAttrs (old: {
+        patches = (old.patches or []) ++ [../pkgs/xwayland-satellite/fullscreen-output-claim.patch];
+      });
+
       # XIVLauncher customizations
       xivlauncher =
         prev.xivlauncher.override {

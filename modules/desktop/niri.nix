@@ -151,8 +151,9 @@ in {
     # xwayland-satellite is niri's X11 compatibility shim: niri itself is
     # pure Wayland, so any X11-only client (Zoom, older JetBrains, Steam,
     # Citrix) needs satellite to provide an on-demand Xwayland server.
-    # The home-manager side (desktop-x86_64-linux.nix) spawns it at niri
-    # startup and exports DISPLAY=:0 into niri's env.
+    # niri starts it on demand (from PATH) when an X11 client connects; the
+    # home-manager side exports DISPLAY=:0 into niri's env. Patched in
+    # overlays/default.nix so fullscreen games keep the display they chose.
     environment.systemPackages = with pkgs; [
       wl-clipboard
       grim

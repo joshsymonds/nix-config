@@ -407,10 +407,6 @@ in {
   # path used by wlr-screencopy, and queues it back. No debug flags
   # needed at the niri side. See INTEGRATION.md in the niri fork repo.
 
-  programs.niri.settings.spawn-at-startup = [
-    {command = ["xwayland-satellite" ":0"];}
-  ];
-
   # Wrap every bind with `allow-inhibiting = false` so the wayland
   # keyboard-shortcuts-inhibit protocol can't steal our WM keys.
   # Default niri honors inhibit (intended for remote-desktop clients

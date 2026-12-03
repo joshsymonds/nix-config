@@ -32,8 +32,19 @@
     file = ../../secrets/user/niri-private.age;
     path = "${config.home.homeDirectory}/.config/niri/private.kdl";
   };
+  #
+  # VRR for every fullscreen window, on either monitor (both outputs are
+  # "on-demand", above). Written as raw KDL because niri-flake types
+  # window-rule variable-refresh-rate as a bool. Native Unity games under
+  # xwayland-satellite work on either monitor without per-game rules: the
+  # patched satellite (overlays/default.nix) keeps a client-fullscreen
+  # window at the display it chose in X space wherever niri shows it.
   xdg.configFile."niri/config.kdl".text = lib.mkAfter ''
     include optional=true "private.kdl"
+
+    window-rule {
+        variable-refresh-rate "fullscreen-only"
+    }
   '';
 
   # Do not install the standalone qBittorrent app here: it bypasses the VPN.
@@ -556,8 +567,10 @@
   # submitting frames), and this panel visibly strobes as the rate
   # oscillates — seen on the left monitor 2026-09-10 immediately after
   # closing the only active app on it. On-demand engages VRR only while
-  # a window matched by a variable-refresh-rate window-rule (the game
-  # rules below) is on the output; the idle desktop stays at fixed 120Hz.
+  # a window matched by a variable-refresh-rate window-rule is on the
+  # output; the catch-all "fullscreen-only" rule in config.kdl (below)
+  # gives every fullscreen window VRR on either monitor, and the idle
+  # desktop stays at fixed 120Hz.
   programs.niri.settings.outputs."Dell Inc. DELL U2724D CDL25Z3" = {
     scale = 1.0;
     variable-refresh-rate = "on-demand";
@@ -624,35 +637,6 @@
     {
       matches = [{app-id = "^steam_app_";}];
       open-on-output = "Dell Inc. DELL U2724D CDL25Z3";
-      # Triggers the output's on-demand VRR (see outputs above).
-      variable-refresh-rate = true;
-    }
-    # Two Point Museum (native Linux Unity 6 build, X11 backend under
-    # xwayland-satellite, app-id is the binary name, not steam_app_*).
-    # Unity enumerates Xwayland outputs in creation order and treats the
-    # first (DP-2, x=2560) as Display 0. With UnitySelectMonitor=0 it
-    # requests its borderless-fullscreen window at (2560,0) and caches that
-    # as its origin; rootless Xwayland ignores the position and niri drops
-    # the window on the focused output. If that's DP-3 (x=0), Unity's Input
-    # System subtracts the wrong origin from pointer root coords and every
-    # click hit-tests off-window — cursor renders fine, nothing responds
-    # (2026-08-17; XI2 capture showed ButtonPress reaching the window).
-    # Pair with Steam launch option `-monitor 2` (Unity's 1-based index →
-    # Display 1 = DP-3) so Unity's belief and niri's placement agree.
-    {
-      matches = [{app-id = "^TPM\\.x86_64$";}];
-      open-on-output = "Dell Inc. DELL U2724D CDL25Z3";
-      variable-refresh-rate = true;
-    }
-    # Oxygen Not Included (native Linux Unity 6000.3 build, X11 backend):
-    # same bug as Two Point Museum above. Player.log lists DP-2 as Display 0
-    # and prefs hold UnitySelectMonitor=0, so on DP-3 every click missed;
-    # moving the window to DP-2 made clicks land (2026-11-22). Pair with
-    # Steam launch option `-monitor 2`.
-    {
-      matches = [{app-id = "^OxygenNotIncluded$";}];
-      open-on-output = "Dell Inc. DELL U2724D CDL25Z3";
-      variable-refresh-rate = true;
     }
   ];
 

@@ -168,7 +168,8 @@
       # on creation and on in-game display switches, popups follow their
       # parent, and the RandR primary is pinned to the top-left output
       # instead of following focus. Source branch:
-      # ~/Personal/xwayland-satellite josh/fullscreen-output-claim (v0.8.3).
+      # github.com/joshsymonds/xwayland-satellite josh/fullscreen-output-claim
+      # (from v0.8.3; regenerate with `git diff v0.8.3`).
       xwayland-satellite = prev.xwayland-satellite.overrideAttrs (old: {
         patches = (old.patches or []) ++ [../pkgs/xwayland-satellite/fullscreen-output-claim.patch];
       });

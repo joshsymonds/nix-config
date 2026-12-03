@@ -199,6 +199,19 @@
           # anthropic forward Seat relays the body and header unchanged.
           CLAUDE_CODE_TETHER_LIVE = "1";
         }
+        // lib.optionalAttrs (config.services.orreryGateway.viaController or false) {
+          # An agent's Claude Code reaches Anthropic only through the
+          # controller's orrery gateway, whose forward seats replace the
+          # caller's credential with the stored account's token. Claude Code
+          # still refuses to send any request while its own OAuth login has
+          # expired, which a login it never refreshes eventually does: on
+          # 2026-12-03 vermissian's lapsed and every orrery step there died
+          # with "this login reached its time limit". A placeholder bearer
+          # makes the client skip its OAuth login; the gateway discards it.
+          # Only on viaController hosts: patchbay's forward seats pass the
+          # caller's credential through, so there it must stay real.
+          ANTHROPIC_AUTH_TOKEN = "orrery-gateway";
+        }
         // lib.optionalAttrs orreryMcp {
           # On hosts running orreryd --sessions or orrery node, Claude Code calls orrery's
           # step tools over MCP. An interactive session moves an MCP call

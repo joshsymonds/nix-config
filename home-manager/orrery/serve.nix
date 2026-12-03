@@ -4,12 +4,6 @@
   pkgs,
   ...
 }: let
-  # orrery serve runs --host-status-cmd with no arguments and no shell, so it
-  # gets a store path to a wrapper that execs the tmux status widget as JSON.
-  hostStatusCmd = pkgs.writeShellScript "orrery-host-status" ''
-    exec ${config.programs.tmux-status.package}/bin/tmux-status --json
-  '';
-
   # The one push host for orreryd and orrery serve on this machine: the
   # controller's tailnet name, where its ntfy relay runs.
   pushHost = "${config.services.orreryFleet.controller}.${config.services.orreryFleet.domain}";
@@ -23,7 +17,7 @@ in {
   systemd.user.services.orrery-serve = {
     Unit.Description = "orrery serve";
     Service = {
-      ExecStart = "${config.programs.orrery.package}/bin/orrery serve --listen 127.0.0.1:8492 --allow-login josh@joshsymonds.com --push-host ${pushHost} --host-status-cmd ${hostStatusCmd} --metrics-listen 127.0.0.1:9465 --fleet-secret ${config.services.orreryFleet.secretFile}";
+      ExecStart = "${config.programs.orrery.package}/bin/orrery serve --listen 127.0.0.1:8492 --allow-login josh@joshsymonds.com --push-host ${pushHost} --host-status-cmd ${config.services.orreryFleet.hostStatusCmd} --metrics-listen 127.0.0.1:9465 --fleet-secret ${config.services.orreryFleet.secretFile}";
       Restart = "always";
       Environment = [
         "TMUX_TMPDIR=%t"

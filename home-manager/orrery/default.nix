@@ -79,8 +79,22 @@
   # An agent runs `orrery node` in place of orreryd: both bind the daemon
   # socket and notices.sock, so a host runs one or the other.
   node = config.services.orreryNode.enable;
+
+  # orrery serve and orrery node run --host-status-cmd with no arguments and no
+  # shell, so each gets a store path to a wrapper that execs the tmux status
+  # widget as JSON.
+  hostStatusCmd = pkgs.writeShellScript "orrery-host-status" ''
+    exec ${config.programs.tmux-status.package}/bin/tmux-status --json
+  '';
 in {
   imports = [./fleet.nix];
+
+  options.services.orreryFleet.hostStatusCmd = lib.mkOption {
+    type = lib.types.str;
+    readOnly = true;
+    default = "${hostStatusCmd}";
+    description = "Store path of this host's status command (`tmux-status --json`), passed as --host-status-cmd to orrery serve and orrery node.";
+  };
 
   options.services.orreryd.sessions = lib.mkEnableOption "orreryd's headless engine session service";
 
@@ -139,6 +153,7 @@ in {
     host = hostname;
     roots = fleet.agentRoots;
     environment = ["PATH=${sessionPath}"];
+    inherit (fleet) hostStatusCmd;
   };
 
   config.systemd.user.services.orreryd = lib.mkIf (!node) {

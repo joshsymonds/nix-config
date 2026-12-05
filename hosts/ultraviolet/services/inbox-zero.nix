@@ -83,9 +83,10 @@
 
       # LLM provider selection (the agenix env file carries ANTHROPIC_API_KEY).
       echo "DEFAULT_LLM_PROVIDER=anthropic"
-      # Without a model the image falls back to claude-sonnet-5 for every call.
-      # Rule classification is a fixed-bucket choice Haiku handles at ~1/20 the price.
-      echo "DEFAULT_LLM_MODEL=claude-haiku-5-5"
+      # Without a model the image falls back to claude-sonnet-5. Pin the current
+      # Sonnet: spend (~$15/mo) is covered by the Claude plan's monthly API credit,
+      # and the drafts benefit from the stronger model.
+      echo "DEFAULT_LLM_MODEL=claude-sonnet-5-5"
 
       # Self-hosted: no Premium rows exist, so without this bypass the app
       # filters every account out of watch renewal and AI processing

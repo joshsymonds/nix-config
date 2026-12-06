@@ -619,6 +619,9 @@ in {
       "home_connect" # Bosch/Siemens Home Connect appliances
       "nest" # Nest Protect smoke/CO detectors and thermostats
       "sonos" # Sonos speakers and sound system
+      "wiim" # WiiM streamers (core integration; linkplay hands WiiM-made devices to it)
+      "cast" # Google Cast speakers (JBL Boombox 3 Wi-Fi)
+      "music_assistant" # Music Assistant server on localhost:8095 (services/home-audio.nix)
       "unifi" # UniFi network devices (access points, switches, controller)
       "spotify" # Spotify media playback and control
       "tailwind" # Tailwind garage door controllers

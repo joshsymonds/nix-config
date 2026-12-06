@@ -1,0 +1,55 @@
+# The living room WiiM Pro Plus feeds the Denon over optical. The Denon's optical input is
+# assigned to a source renamed "WiiM" (Setup > Inputs > Input Assign / Source Rename).
+- id: living_room_wiim_denon_on
+  alias: "Living room: Denon follows WiiM on"
+  description: Turn the Denon on and switch it to the WiiM input when the living room WiiM starts playing.
+  mode: single
+  triggers:
+    - trigger: state
+      entity_id: media_player.living_room
+      to: playing
+  actions:
+    - if:
+        - condition: state
+          entity_id: media_player.denon_avr_x1700h
+          state: "off"
+      then:
+        - action: media_player.turn_on
+          target:
+            entity_id: media_player.denon_avr_x1700h
+        - wait_template: "{{ is_state('media_player.denon_avr_x1700h', 'on') }}"
+          timeout: "00:00:30"
+          continue_on_timeout: false
+    - if:
+        - condition: template
+          value_template: "{{ state_attr('media_player.denon_avr_x1700h', 'source') != 'WiiM' }}"
+      then:
+        - action: media_player.select_source
+          target:
+            entity_id: media_player.denon_avr_x1700h
+          data:
+            source: WiiM
+
+- id: living_room_wiim_denon_off
+  alias: "Living room: Denon follows WiiM off"
+  description: Turn the Denon off once the living room WiiM has been idle for 15 minutes, unless the Denon has moved to another source.
+  mode: single
+  triggers:
+    # not_to re-arms on every non-playing change (paused -> idle), so this fires 15 minutes
+    # after playback last stopped.
+    - trigger: state
+      entity_id: media_player.living_room
+      not_to: playing
+      for: "00:15:00"
+  conditions:
+    - condition: state
+      entity_id: media_player.denon_avr_x1700h
+      state: "on"
+    - condition: state
+      entity_id: media_player.denon_avr_x1700h
+      attribute: source
+      state: WiiM
+  actions:
+    - action: media_player.turn_off
+      target:
+        entity_id: media_player.denon_avr_x1700h

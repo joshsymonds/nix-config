@@ -56,6 +56,7 @@ in
       ./services/obsidian.nix
       ./services/nextdns-linkip.nix
       ./services/sound-stage.nix
+      ./services/home-audio.nix
       ./services/playroom.nix
       ./services/savecraft-egress.nix
       ./services/valheim.nix

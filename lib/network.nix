@@ -47,6 +47,18 @@
     sonos-move = {
       ip = "172.31.0.32";
     };
+    # Wired; DHCP-reserved in UniFi. HA's denonavr/heos entries discover it by SSDP/zeroconf.
+    denon-avr = {
+      ip = "172.31.0.111";
+    };
+    # WiiM streamers, wired and DHCP-reserved in UniFi (by Ethernet MAC). Every entry here is
+    # allowed back into ultraviolet for UPnP event callbacks and Music Assistant streams
+    # (hosts/ultraviolet/services/home-audio.nix).
+    wiim = {
+      living-room = {
+        ip = "172.31.0.214"; # WiiM Pro Plus, optical into the Denon
+      };
+    };
   };
 
   # Managed hosts

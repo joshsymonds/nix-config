@@ -4,9 +4,13 @@
 # Home Assistant talks to the WiiMs through its core `wiim` integration and to Music Assistant
 # through its `music_assistant` integration (both enabled in ../home-assistant.nix). Music
 # Assistant drives the WiiMs natively (LinkPlay multiroom sync) and links each WiiM's AirPlay and
-# Cast endpoints to that same player. Gnomon joins over AirPlay 2
-# (hosts/gnomon/airplay-receiver.nix), the protocol it shares with the WiiMs, so MA can sync it
-# with them in one group.
+# Cast endpoints to that same player. Gnomon joins over AirPlay (hosts/gnomon/airplay-receiver.nix),
+# the protocol it shares with the WiiMs, so MA can sync it with them in one group ("Whole House").
+#
+# State that lives in MA's own settings, not here: the Whole House group and its Spotify Connect
+# toggle, the Spotify Connect engine (Soloist) and its API key, and Gnomon's AirPlay streaming
+# mode, pinned to "AirPlay 1 (RAOP)". On AirPlay 2, gnomon's nqptp never answers MA's PTP clock,
+# so MA sends it nothing.
 #
 # Inbound traffic from the speakers, opened only to their reserved addresses:
 #   - UPnP event callbacks. The `wiim` library (used by both HA and MA) starts one
@@ -15,7 +19,7 @@
 #   - Audio pulls from MA's stream server, plus AirPlay's UDP timing and control channels, which
 #     use ephemeral ports too.
 # Inbound from phones and computers anywhere on the LAN: the Spotify app connecting to MA's
-# Spotify Connect devices (spotify_connect provider).
+# Spotify Connect devices (Soloist, below).
 {
   lib,
   pkgs,
@@ -23,7 +27,7 @@
 }: let
   network = import ../../../lib/network.nix;
 
-  # Everything MA streams to: the WiiMs, plus gnomon's AirPlay 2 receiver.
+  # Everything MA streams to: the WiiMs, plus gnomon's AirPlay receiver.
   speakerIps =
     lib.mapAttrsToList (_: speaker: speaker.ip) network.infra.wiim
     ++ [network.hosts.gnomon.ip];
@@ -33,19 +37,11 @@
   streamPort = 8098;
   webPort = 8095;
 
-  # go-librespot, MA's Spotify Connect engine, accepts the Spotify app's connection on a
-  # zeroconf port. MA leaves that port random, which would mean opening the whole ephemeral range
-  # to the LAN. The patch draws each daemon's port from this range instead (same mechanism MA
-  # uses for the daemons' loopback API ports), so only the range is opened. A plain patch fails
-  # the build if an MA update moves this code, rather than silently going back to random ports.
-  spotifyConnectPorts = "38910:38999";
   # Soloist accepts the Spotify app's connection on a kernel-assigned ephemeral port and has no
   # setting to pin it, so the ephemeral range is open to the LAN. Other listeners there (NFS's
   # rpc.statd/lockd) are LAN-facing services anyway.
   soloistPorts = "32768:60999";
-  #
-  # The postPatch is for Spotify Soloist, below: MA opens libpulse through ctypes by soname,
-  # which a Nix Python can't resolve, so point it at nixpkgs' libpulse.
+
   # See getifaddrs-filter.c: keeps Soloist from advertising the podman bridge's address.
   getifaddrsFilter = pkgs.runCommandCC "getifaddrs-filter" {} ''
     mkdir -p $out/lib
@@ -53,15 +49,12 @@
   '';
 
   musicAssistant = pkgs.music-assistant.overrideAttrs (old: {
-    patches =
-      (old.patches or [])
-      ++ [
-        ./music-assistant-spotify-connect-port.patch
-        # MA strips LD_PRELOAD from every child process. This adds an opt-in,
-        # MA_SUBPROCESS_LD_PRELOAD, that becomes the children's LD_PRELOAD, so the getifaddrs
-        # filter reaches Soloist without being preloaded into MA itself.
-        ./music-assistant-subprocess-preload.patch
-      ];
+    # MA strips LD_PRELOAD from every child process. This adds an opt-in,
+    # MA_SUBPROCESS_LD_PRELOAD, that becomes the children's LD_PRELOAD, so the getifaddrs
+    # filter reaches Soloist without being preloaded into MA itself.
+    patches = (old.patches or []) ++ [./music-assistant-subprocess-preload.patch];
+    # MA opens libpulse (for Soloist's capture sink) through ctypes by soname, which a Nix Python
+    # can't resolve, so point it at nixpkgs' libpulse.
     postPatch =
       (old.postPatch or "")
       + ''
@@ -76,10 +69,10 @@ in {
     package = musicAssistant;
     providers = [
       "wiim" # native WiiM/LinkPlay control and multiroom sync
-      "airplay" # AirPlay 2: gnomon, and the WiiMs' AirPlay side for groups that include it
+      "airplay" # gnomon, and the WiiMs' AirPlay side for groups that include it
       "chromecast" # Cast endpoints (the WiiMs'; any Cast speaker added later)
       "spotify" # library + playback; needs MASS_APP_VAR_SPOTIFY_CLIENT_ID before it can log in
-      "spotify_connect" # MA players and groups as Spotify Connect devices (go-librespot engine)
+      "spotify_connect" # MA players and groups as Spotify Connect devices (Soloist engine)
     ];
     # Ports are opened below, restricted by source, instead of to everyone.
     openFirewall = false;
@@ -87,13 +80,8 @@ in {
 
   # The stream server's port and bind address live in MA's settings.json
   # (core/streams/values/bind_port, bind_ip), not on the command line. Merge them in before every
-  # start so they can't drift.
-  #
-  # The bind address is pinned to the LAN IP rather than MA's 0.0.0.0 default. With a wildcard
-  # bind, MA has no "player-facing" address to give helpers, so go-librespot advertises its
-  # Spotify Connect device on every interface. ultraviolet's mDNS record then resolved to the
-  # podman bridge (10.88.0.1), and phones hung on "connecting". Pinned, the advertisement stays
-  # on the LAN interface.
+  # start so they can't drift. Binding the LAN IP instead of MA's 0.0.0.0 default keeps the stream
+  # server off podman/tailscale, and gives MA a definite player-facing address to hand helpers.
   systemd.services.music-assistant.serviceConfig.ExecStartPre = [
     (pkgs.writeShellScript "music-assistant-streams-config" ''
       set -euo pipefail
@@ -111,15 +99,15 @@ in {
   # Spotify Soloist: Spotify's official headless client and MA's "official" engine for both
   # Spotify Connect and the Spotify music provider. The community engines (go-librespot,
   # librespot) no longer play anything: Spotify refuses them the per-track audio key
-  # (go-librespot#317). MA downloads Soloist from Spotify's CDN and replaces it itself before
-  # each build's 90-day expiry. nixpkgs' pinned `soloist` would instead stop working whenever the
-  # flake's nixpkgs ran 90 days past its build. So the downloaded binary is made runnable here:
+  # (go-librespot#317), and phones can't hand them a session (go-librespot#458). MA downloads
+  # Soloist from Spotify's CDN and replaces it itself before each build's 90-day expiry.
+  # nixpkgs' pinned `soloist` would instead stop working whenever the flake's nixpkgs ran 90 days
+  # past its build. So the downloaded binary is made runnable here:
   #   - nix-ld (also enabled host-wide in ../default.nix; declared here too so this module
   #     stands alone, and the library lists merge) provides the /lib64 loader it asks for and
-  #     its libraries: libatomic
-  #     (stdenv.cc.cc.lib) at link time, and libpulse, which it opens at runtime to play into
-  #     MA's capture sink. libpipewire is deliberately absent, so Soloist can only use the
-  #     PulseAudio path MA expects.
+  #     its libraries: libatomic (stdenv.cc.cc.lib) at link time, and libpulse, which it opens
+  #     at runtime to play into MA's capture sink. libpipewire is deliberately absent, so Soloist
+  #     can only use the PulseAudio path MA expects.
   #   - MA runs its own private PulseAudio daemon for the capture, so the service needs
   #     `pulseaudio` on PATH and unix sockets, which the upstream unit restricts.
   programs.nix-ld = {
@@ -131,9 +119,10 @@ in {
   };
   systemd.services.music-assistant.path = [pkgs.pulseaudio];
   # Soloist advertises its Spotify Connect device with addresses from every interface it sees,
-  # and has no setting to choose one. Hide everything but loopback and the LAN NIC (en*) from
-  # MA's child processes (Soloist, and harmlessly ffmpeg/pulseaudio/airplay-cli). MA itself
-  # isn't preloaded: MA_SUBPROCESS_LD_PRELOAD comes from the patch above.
+  # and has no setting to choose one; it picked the podman bridge (10.88.0.1), which phones can't
+  # reach. Hide everything but loopback and the LAN NIC (en*) from MA's child processes (Soloist,
+  # and harmlessly ffmpeg/pulseaudio/cliairplay). MA itself isn't preloaded:
+  # MA_SUBPROCESS_LD_PRELOAD comes from the patch above.
   systemd.services.music-assistant.environment = {
     MA_SUBPROCESS_LD_PRELOAD = "${getifaddrsFilter}/lib/getifaddrs-filter.so";
     GETIFADDRS_ALLOW = "lo,en*";
@@ -166,7 +155,6 @@ in {
     '')
     speakerIps
     + ''
-      iptables -A nixos-fw -s ${network.subnets.home.cidr} -p tcp --dport ${spotifyConnectPorts} -j nixos-fw-accept
       iptables -A nixos-fw -s ${network.subnets.home.cidr} -p tcp --dport ${soloistPorts} -j nixos-fw-accept
     '';
 

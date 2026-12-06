@@ -36,6 +36,7 @@
   # its stream server on 0.0.0.0, so the two collide.
   streamPort = 8098;
   webPort = 8095;
+  maHost = "music.home.husbuddies.gay";
 
   # Soloist accepts the Spotify app's connection on a kernel-assigned ephemeral port and has no
   # setting to pin it, so the ephemeral range is open to the LAN. Other listeners there (NFS's
@@ -71,26 +72,32 @@ in {
       "wiim" # native WiiM/LinkPlay control and multiroom sync
       "airplay" # gnomon, and the WiiMs' AirPlay side for groups that include it
       "chromecast" # Cast endpoints (the WiiMs'; any Cast speaker added later)
-      "spotify" # library + playback; needs MASS_APP_VAR_SPOTIFY_CLIENT_ID before it can log in
+      "spotify" # library + playback (client ID below; playback through Soloist)
       "spotify_connect" # MA players and groups as Spotify Connect devices (Soloist engine)
     ];
     # Ports are opened below, restricted by source, instead of to everyone.
     openFirewall = false;
   };
 
-  # The stream server's port and bind address live in MA's settings.json
-  # (core/streams/values/bind_port, bind_ip), not on the command line. Merge them in before every
-  # start so they can't drift. Binding the LAN IP instead of MA's 0.0.0.0 default keeps the stream
-  # server off podman/tailscale, and gives MA a definite player-facing address to hand helpers.
+  # The stream server's port and bind address, and the web server's public URL, live in MA's
+  # settings.json (core/streams/values/bind_port, bind_ip; core/webserver/values/base_url), not on
+  # the command line. Merge them in before every start so they can't drift.
+  #   - Binding the LAN IP instead of MA's 0.0.0.0 default keeps the stream server off
+  #     podman/tailscale, and gives MA a definite player-facing address to hand helpers.
+  #   - base_url is the Caddy vhost: provider logins (Spotify) bounce the browser back to
+  #     <base_url>/callback/..., and MA's "auto" value is the bare IP:8095, which the firewall
+  #     keeps off the LAN.
   systemd.services.music-assistant.serviceConfig.ExecStartPre = [
-    (pkgs.writeShellScript "music-assistant-streams-config" ''
+    (pkgs.writeShellScript "music-assistant-core-config" ''
       set -euo pipefail
       settings=/var/lib/music-assistant/settings.json
       [ -s "$settings" ] || echo '{}' > "$settings"
       ${lib.getExe pkgs.jq} \
         '.core.streams.domain = "streams"
          | .core.streams.values.bind_port = ${toString streamPort}
-         | .core.streams.values.bind_ip = "${network.hosts.ultraviolet.ip}"' \
+         | .core.streams.values.bind_ip = "${network.hosts.ultraviolet.ip}"
+         | .core.webserver.domain = "webserver"
+         | .core.webserver.values.base_url = "https://${maHost}"' \
         "$settings" > "$settings.tmp"
       mv "$settings.tmp" "$settings"
     '')
@@ -126,6 +133,12 @@ in {
   systemd.services.music-assistant.environment = {
     MA_SUBPROCESS_LD_PRELOAD = "${getifaddrsFilter}/lib/getifaddrs-filter.so";
     GETIFADDRS_ALLOW = "lo,en*";
+    # Client ID of the Spotify developer app (owned by Josh) behind MA's Spotify music provider.
+    # nixpkgs doesn't ship MA's bundled one. The provider signs in with PKCE, so there is no
+    # client secret, and the ID is visible in every login URL anyway. The app's redirect URI is
+    # https://music-assistant.io/callback; accounts it may sign in are listed under the app's
+    # User Management (5 max in development mode).
+    MASS_APP_VAR_SPOTIFY_CLIENT_ID = "e651508d9291414190d351802770c989";
   };
   systemd.services.music-assistant.serviceConfig.RestrictAddressFamilies = ["AF_UNIX"];
   # PulseAudio drops privileges at startup with setresuid() and capset(). The upstream unit's
@@ -159,7 +172,7 @@ in {
     '';
 
   # Web UI and API. Home Assistant connects to MA on localhost directly.
-  services.caddy.virtualHosts."music.home.husbuddies.gay".extraConfig = ''
+  services.caddy.virtualHosts.${maHost}.extraConfig = ''
     reverse_proxy localhost:${toString webPort}
     import cloudflare
   '';

@@ -57,15 +57,24 @@ in {
     openFirewall = false;
   };
 
-  # The stream port lives in MA's settings.json (core/streams/values/bind_port), not on the
-  # command line. Merge it in before every start so it can't drift back to 8097.
+  # The stream server's port and bind address live in MA's settings.json
+  # (core/streams/values/bind_port, bind_ip), not on the command line. Merge them in before every
+  # start so they can't drift.
+  #
+  # The bind address is pinned to the LAN IP rather than MA's 0.0.0.0 default. With a wildcard
+  # bind, MA has no "player-facing" address to give helpers, so go-librespot advertises its
+  # Spotify Connect device on every interface. ultraviolet's mDNS record then resolved to the
+  # podman bridge (10.88.0.1), and phones hung on "connecting". Pinned, the advertisement stays
+  # on the LAN interface.
   systemd.services.music-assistant.serviceConfig.ExecStartPre = [
-    (pkgs.writeShellScript "music-assistant-stream-port" ''
+    (pkgs.writeShellScript "music-assistant-streams-config" ''
       set -euo pipefail
       settings=/var/lib/music-assistant/settings.json
       [ -s "$settings" ] || echo '{}' > "$settings"
       ${lib.getExe pkgs.jq} \
-        '.core.streams.domain = "streams" | .core.streams.values.bind_port = ${toString streamPort}' \
+        '.core.streams.domain = "streams"
+         | .core.streams.values.bind_port = ${toString streamPort}
+         | .core.streams.values.bind_ip = "${network.hosts.ultraviolet.ip}"' \
         "$settings" > "$settings.tmp"
       mv "$settings.tmp" "$settings"
     '')

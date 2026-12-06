@@ -20,7 +20,11 @@
 }: let
   network = import ../../../lib/network.nix;
 
-  speakerIps = lib.mapAttrsToList (_: speaker: speaker.ip) network.infra.wiim;
+  # Everything MA streams to: the WiiMs, plus gnomon's AirPlay 2 receiver
+  # (hosts/gnomon/airplay-receiver.nix).
+  speakerIps =
+    lib.mapAttrsToList (_: speaker: speaker.ip) network.infra.wiim
+    ++ [network.hosts.gnomon.ip];
 
   # MA's default stream port (8097) is taken by Caddy's playroom listener on loopback, and MA binds
   # its stream server on 0.0.0.0, so the two collide.

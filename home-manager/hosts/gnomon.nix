@@ -370,6 +370,37 @@
     Install.WantedBy = ["default.target"];
   };
 
+  # AirPlay 2 receiver "Gnomon", which Music Assistant groups with the WiiMs for synced
+  # whole-house audio. The system half (nqptp timing, avahi, LAN firewall) is in
+  # hosts/gnomon/airplay-receiver.nix. It plays into the desktop session as one more PipeWire
+  # stream ("AirPlay") on the default sink. It mixes with anything else playing, and its
+  # volume can be set per-app like any other stream.
+  systemd.user.services.shairport-sync = let
+    shairport = pkgs.shairport-sync.override {enableAirplay2 = true;};
+    conf = pkgs.writeText "shairport-sync.conf" ''
+      general = {
+        name = "Gnomon";
+        output_backend = "pipewire";
+      };
+      pipewire = {
+        application_name = "AirPlay";
+        node_name = "shairport-sync";
+      };
+    '';
+  in {
+    Unit = {
+      Description = "Shairport Sync AirPlay 2 receiver";
+      After = ["wireplumber.service"];
+      Wants = ["wireplumber.service"];
+    };
+    Service = {
+      ExecStart = "${shairport}/bin/shairport-sync -c ${conf}";
+      Restart = "on-failure";
+      RestartSec = 5;
+    };
+    Install.WantedBy = ["default.target"];
+  };
+
   # Steam Remote Play (steam -pipewire, hosts/gnomon/default.nix) captures
   # through the ScreenCast portal, which only offers a fixed monitor or
   # window, picked once and persisted as Steam's DesktopCaptureRestoreToken.

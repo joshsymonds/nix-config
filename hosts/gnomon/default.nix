@@ -11,6 +11,7 @@ in
     ...
   }: {
     imports = [
+      ./airplay-receiver.nix
       ./disko.nix
       ./vpn-exit.nix
       ./qbittorrent-vpn.nix

@@ -76,13 +76,17 @@
     then sessionPath
     else toolPath;
 
-  # An agent runs `orrery node` in place of orreryd: both bind the daemon
-  # socket and notices.sock, so a host runs one or the other.
+  # Every host that runs work runs `orrery node`, which binds the daemon socket
+  # and notices.sock. An agent runs it in place of orreryd; the controller runs
+  # both, its node in the controller form against orreryd's sessions.sock.
   node = config.services.orreryNode.enable;
 
-  # orrery serve and orrery node run --host-status-cmd with no arguments and no
-  # shell, so each gets a store path to a wrapper that execs the tmux status
-  # widget as JSON.
+  # orreryd's sessions.sock, beside the daemon socket under XDG_RUNTIME_DIR.
+  # systemd expands %t to the user's runtime directory in ExecStart.
+  sessionSocket = "%t/orrery/sessions.sock";
+
+  # orrery node runs --host-status-cmd with no arguments and no shell, so it
+  # gets a store path to a wrapper that execs the tmux status widget as JSON.
   hostStatusCmd = pkgs.writeShellScript "orrery-host-status" ''
     exec ${config.programs.tmux-status.package}/bin/tmux-status --json
   '';
@@ -93,7 +97,7 @@ in {
     type = lib.types.str;
     readOnly = true;
     default = "${hostStatusCmd}";
-    description = "Store path of this host's status command (`tmux-status --json`), passed as --host-status-cmd to orrery serve and orrery node.";
+    description = "Store path of this host's status command (`tmux-status --json`), passed as --host-status-cmd to orrery node.";
   };
 
   options.services.orreryd.sessions = lib.mkEnableOption "orreryd's headless engine session service";
@@ -146,17 +150,26 @@ in {
   '';
 
   # orrery's own home-manager module defines the orrery-node unit from these
-  # fleet options, and refuses a node on the controller host.
-  config.programs.orrery.node = lib.mkIf node {
-    enable = true;
-    inherit (fleet) controller addresses relayPort agentPort secretFile;
-    host = hostname;
-    roots = fleet.agentRoots;
-    environment = ["PATH=${sessionPath}"];
-    inherit (fleet) hostStatusCmd;
-  };
+  # fleet options. The controller's node takes the controller form, which dials
+  # orreryd's sessions.sock with no relay and no secret; an agent's takes the
+  # remote form, through the controller's relay.
+  config.programs.orrery.node = lib.mkIf node (
+    {
+      enable = true;
+      inherit (fleet) controller;
+      host = hostname;
+      roots = fleet.agentRoots;
+      environment = ["PATH=${sessionPath}"];
+      inherit (fleet) hostStatusCmd;
+    }
+    // (
+      if isController
+      then {inherit sessionSocket;}
+      else {inherit (fleet) addresses relayPort agentPort secretFile;}
+    )
+  );
 
-  config.systemd.user.services.orreryd = lib.mkIf (!node) {
+  config.systemd.user.services.orreryd = lib.mkIf (isController || !node) {
     Unit.Description = "orrery daemon";
     # The controller's relay binds a tailnet IP that tailscaled may not have
     # assigned when the user manager starts. Unlimited restarts at 5 s outlast

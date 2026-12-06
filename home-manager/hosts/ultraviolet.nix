@@ -20,6 +20,11 @@
   # probes all send their traffic through it, so it injects every credential and
   # records every request in the controller's ledger.
   services.orreryGateway.serveClaude = true;
+
+  # The controller is a host too: its own `orrery node`, in the controller form,
+  # runs its work beside orreryd.
+  services.orreryNode.enable = true;
+
   # The attain-bedrock seats sign with the attain AWS profile, kept here as an
   # agenix secret holding that one profile.
   age.secrets."orrery-gateway-aws".file = ../../secrets/user/orrery-gateway-aws.age;

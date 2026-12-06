@@ -174,6 +174,20 @@
         patches = (old.patches or []) ++ [../pkgs/xwayland-satellite/fullscreen-output-claim.patch];
       });
 
+      # go-librespot (Music Assistant's Spotify Connect engine on ultraviolet):
+      # when Spotify rejects the persisted zeroconf credentials, forget them and
+      # keep running instead of exiting. Unpatched, the daemon dies on every
+      # restart and the Connect device disappears for every account until the
+      # state file is deleted by hand (music-assistant/support#7353). It
+      # matters here because phones can't hand go-librespot a session right
+      # now (go-librespot#458: login5 INVALID_CREDENTIALS from Android/iOS),
+      # so the working credential is the one persisted from a desktop-app
+      # connection. Upstream PR devgianlu/go-librespot#460 (open as of
+      # 2026-12-06); drop this once a release includes it.
+      go-librespot = prev.go-librespot.overrideAttrs (old: {
+        patches = (old.patches or []) ++ [../pkgs/go-librespot/drop-rejected-credentials.patch];
+      });
+
       # XIVLauncher customizations
       xivlauncher =
         prev.xivlauncher.override {

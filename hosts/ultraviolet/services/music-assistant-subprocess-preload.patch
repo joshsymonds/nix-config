@@ -1,0 +1,36 @@
+--- a/music_assistant/helpers/process.py
++++ b/music_assistant/helpers/process.py
+@@ -33,10 +33,17 @@
+ 
+ 
+ def get_subprocess_env(env: dict[str, str] | None = None) -> dict[str, str]:
+-    """Get environment for subprocess, without LD_PRELOAD or the Supervisor tokens."""
++    """
++    Get environment for subprocess, without LD_PRELOAD or the Supervisor tokens.
++
++    A preload meant for child processes only can be passed in MA_SUBPROCESS_LD_PRELOAD;
++    it becomes the children's LD_PRELOAD (MA's own LD_PRELOAD is still never inherited).
++    """
+     result = dict(os.environ)
+     for key in ("LD_PRELOAD", "SUPERVISOR_TOKEN", "HASSIO_TOKEN"):
+         result.pop(key, None)
++    if subprocess_preload := result.get("MA_SUBPROCESS_LD_PRELOAD"):
++        result["LD_PRELOAD"] = subprocess_preload
+     if env:
+         result.update(env)
+     return result
+--- a/tests/helpers/test_process.py
++++ b/tests/helpers/test_process.py
+@@ -374,3 +374,12 @@
+     assert env["MA_TEST_KEEP"] == "overridden"
+     assert env["MA_TEST_OVERRIDE"] == "1"
+     assert get_subprocess_env()["MA_TEST_KEEP"] == "kept"
++
++
++def test_get_subprocess_env_subprocess_preload(monkeypatch: pytest.MonkeyPatch) -> None:
++    """MA's own LD_PRELOAD is dropped; MA_SUBPROCESS_LD_PRELOAD becomes the children's."""
++    monkeypatch.setenv("LD_PRELOAD", "/host/preload.so")
++    assert "LD_PRELOAD" not in get_subprocess_env()
++
++    monkeypatch.setenv("MA_SUBPROCESS_LD_PRELOAD", "/child/preload.so")
++    assert get_subprocess_env()["LD_PRELOAD"] == "/child/preload.so"

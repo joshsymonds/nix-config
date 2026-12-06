@@ -9,17 +9,14 @@
       entity_id: media_player.living_room
       to: playing
   actions:
-    - if:
-        - condition: state
-          entity_id: media_player.denon_avr_x1700h
-          state: "off"
-      then:
-        - action: media_player.turn_on
-          target:
-            entity_id: media_player.denon_avr_x1700h
-        - wait_template: "{{ is_state('media_player.denon_avr_x1700h', 'on') }}"
-          timeout: "00:00:30"
-          continue_on_timeout: false
+    # Power on unconditionally: the Denon's network side can keep reporting "on" while the
+    # unit sits in standby, and PWON on a receiver that is already on is a no-op.
+    - action: media_player.turn_on
+      target:
+        entity_id: media_player.denon_avr_x1700h
+    - wait_template: "{{ not is_state('media_player.denon_avr_x1700h', ['off', 'unavailable']) }}"
+      timeout: "00:00:30"
+      continue_on_timeout: false
     - if:
         - condition: template
           value_template: "{{ state_attr('media_player.denon_avr_x1700h', 'source') != 'WiiM' }}"
@@ -42,9 +39,8 @@
       not_to: playing
       for: "00:15:00"
   conditions:
-    - condition: state
-      entity_id: media_player.denon_avr_x1700h
-      state: "on"
+    - condition: template
+      value_template: "{{ not is_state('media_player.denon_avr_x1700h', ['off', 'unavailable']) }}"
     - condition: state
       entity_id: media_player.denon_avr_x1700h
       attribute: source

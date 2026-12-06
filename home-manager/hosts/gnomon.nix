@@ -394,6 +394,12 @@
       Wants = ["wireplumber.service"];
     };
     Service = {
+      # shairport-sync looks for nqptp once, at startup, and falls back to classic AirPlay 1
+      # for the rest of its run if it isn't there yet. This user session lingers and can start
+      # before the system's nqptp.service (as happened on the first switch), so wait for nqptp's
+      # shared-memory interface first. Bounded: if nqptp never appears, start anyway in
+      # AirPlay 1 rather than not at all.
+      ExecStartPre = "-${pkgs.coreutils}/bin/timeout 60 ${pkgs.bash}/bin/sh -c 'until [ -e /dev/shm/nqptp ]; do sleep 1; done'";
       ExecStart = "${shairport}/bin/shairport-sync -c ${conf}";
       Restart = "on-failure";
       RestartSec = 5;

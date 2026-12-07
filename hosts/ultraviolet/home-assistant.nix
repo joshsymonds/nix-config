@@ -652,6 +652,7 @@ in {
       "wyoming" # Protocol for voice services integration
       "ibeacon" # Detect iBeacon button broadcasts
       "esphome"
+      "elevenlabs" # Cloud speech-to-text and text-to-speech for the Mentat voice pipeline (key entered in the UI)
 
       # Mobile app support
       "mobile_app" # For Home Assistant companion app

@@ -114,7 +114,7 @@ resolve_new_disk() {
 # True if any partition of the disk is mounted or held (e.g. open LUKS).
 disk_in_use() {
   local dev="$1" name
-  lsblk -no MOUNTPOINTS "$dev" | grep -q . && return 0
+  [ -n "$(lsblk -no MOUNTPOINTS "$dev" | tr -d '[:space:]')" ] && return 0
   for name in $(lsblk -lno NAME "$dev"); do
     [ -n "$(ls -A "/sys/class/block/$name/holders" 2>/dev/null)" ] && return 0
   done
@@ -198,7 +198,7 @@ cmd_prep() {
 
   log "LUKS2, ${LUKS_SECTOR}-byte sectors — set the passphrase for the new drive"
   cryptsetup luksFormat -q --type luks2 --sector-size "$LUKS_SECTOR" --verify-passphrase "$NEW_ROOT_PART"
-  cryptsetup luksDump "$NEW_ROOT_PART" | grep -q "sector: ${LUKS_SECTOR} \[bytes\]" \
+  grep -q "sector: ${LUKS_SECTOR} \[bytes\]" <<<"$(cryptsetup luksDump "$NEW_ROOT_PART")" \
     || abort "new LUKS header does not report ${LUKS_SECTOR}-byte sectors"
 
   log "Identity backup (host keys, agekey, machine-id, sbctl keys) -> ${BACKUP_HOST}:~/${BACKUP_DIR}/"
@@ -245,7 +245,7 @@ cmd_clone() {
   [ "$(partlabel_of "$OLD_ESP_PART")" = "$FINAL_ESP_LABEL" ] || abort "$OLD_ESP_PART is not labelled $FINAL_ESP_LABEL"
   [ "$(partlabel_of "$NEW_ROOT_PART")" = "$TMP_ROOT_LABEL" ] || abort "$NEW_ROOT_PART is not labelled $TMP_ROOT_LABEL (run prep first)"
   [ "$(partlabel_of "$NEW_ESP_PART")" = "$TMP_ESP_LABEL" ] || abort "$NEW_ESP_PART is not labelled $TMP_ESP_LABEL (run prep first)"
-  cryptsetup luksDump "$NEW_ROOT_PART" | grep -q "sector: ${LUKS_SECTOR} \[bytes\]" \
+  grep -q "sector: ${LUKS_SECTOR} \[bytes\]" <<<"$(cryptsetup luksDump "$NEW_ROOT_PART")" \
     || abort "$NEW_ROOT_PART is not a ${LUKS_SECTOR}-byte-sector LUKS2 container (run prep first)"
   [ -d /sys/firmware/efi/efivars ] || abort "not booted in UEFI mode"
 
@@ -278,8 +278,8 @@ cmd_clone() {
   top="$(mktemp -d /tmp/gnomon-top.XXXXXX)"
   mount -t btrfs -o subvol=/ /dev/mapper/cryptnew "$top"
   btrfs filesystem show "$top"
-  [ "$(btrfs filesystem show "$top" | grep -c 'devid')" = 1 ] || abort "filesystem shows more than one device"
-  btrfs subvolume list "$top" | grep -q ' path @root-blank$' || abort "@root-blank missing from the clone"
+  [ "$(grep -c 'devid' <<<"$(btrfs filesystem show "$top")")" = 1 ] || abort "filesystem shows more than one device"
+  grep -q ' path @root-blank$' <<<"$(btrfs subvolume list "$top")" || abort "@root-blank missing from the clone"
 
   log "Grow btrfs to the full drive"
   btrfs filesystem resize max "$top"
@@ -288,7 +288,7 @@ cmd_clone() {
   btrfs scrub start -B "$top" || true
   local errs finished=0
   errs="$(btrfs scrub status -R "$top" | awk '/_errors:/ { s += $2 } END { print s + 0 }')"
-  btrfs scrub status "$top" | grep -Eq '^Status:[[:space:]]+finished' && finished=1
+  grep -Eq '^Status:[[:space:]]+finished' <<<"$(btrfs scrub status "$top")" && finished=1
   btrfs scrub status "$top"
   if [ "$errs" != 0 ] || [ "$finished" != 1 ]; then
     umount "$top"
@@ -342,9 +342,9 @@ cmd_enroll() {
   part="$(readlink -f "/dev/disk/by-partlabel/$FINAL_ROOT_LABEL")"
   boot_disk="/dev/$(lsblk -no PKNAME "$(findmnt -no SOURCE /boot)")"
   [ "/dev/$(lsblk -no PKNAME "$part")" = "$boot_disk" ] || abort "LUKS partition and /boot are on different disks"
-  cryptsetup luksDump "$part" | grep -q "sector: ${LUKS_SECTOR} \[bytes\]" \
+  grep -q "sector: ${LUKS_SECTOR} \[bytes\]" <<<"$(cryptsetup luksDump "$part")" \
     || abort "$part is not the new ${LUKS_SECTOR}-byte-sector container; booted from the wrong disk?"
-  bootctl status 2>/dev/null | grep -q 'Secure Boot: enabled' \
+  grep -q 'Secure Boot: enabled' <<<"$(bootctl status 2>/dev/null || true)" \
     || abort "Secure Boot is not enabled. Turn it on first: the TPM2 enrollment binds to PCR 7, which records the Secure Boot state."
 
   bold "gnomon clone — enroll on $part ($boot_disk)"

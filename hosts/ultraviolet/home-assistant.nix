@@ -572,7 +572,23 @@
 in {
   services.home-assistant = {
     enable = true;
-    package = pkgs.home-assistant;
+    package = pkgs.home-assistant.overrideAttrs (old: {
+      # ElevenLabs Scribe v3 (Nov 2026) isn't in the integration's hard-coded speech-to-text model
+      # list yet, so the options form can't select it. The integration hands the chosen ID to
+      # ElevenLabs' batch endpoint unchanged, so adding it to the list is the whole change.
+      # --replace-fail breaks the build once upstream adds it, which is the signal to drop this.
+      postPatch =
+        (old.postPatch or "")
+        + ''
+          substituteInPlace homeassistant/components/elevenlabs/const.py \
+            --replace-fail '"scribe_v2": "Scribe v2 Realtime",' \
+              '"scribe_v2": "Scribe v2 Realtime",
+              "scribe_v3": "Scribe v3",'
+        '';
+      # HA's own test suite (the nixpkgs module's default package skips it too): a patched source
+      # means a local rebuild, and the suite takes far longer than the build.
+      doInstallCheck = false;
+    });
 
     # Add extra Python packages for integrations that need them
     extraPackages = python3Packages:

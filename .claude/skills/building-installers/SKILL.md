@@ -1,142 +1,53 @@
 ---
 name: building-installers
-description: Builds NixOS installer ISOs for hosts using the autoInstaller module. Use when creating installer USBs, adding new hosts to the installer system, or troubleshooting installer issues.
+description: Installs NixOS onto a disk for a host in this fleet — the kit-partition installer ISO, or the per-host self-install and clone scripts. Use when creating installer USBs, reinstalling a host, moving a host to a new disk, or troubleshooting an install.
 ---
 
-# Building NixOS Installer ISOs
+# Installing a host onto a disk
 
-> **Scope.** This skill covers the legacy `autoInstaller` flow (label-based
-> ext4, no LUKS, no impermanence, no lanzaboote) — today only ultraviolet
-> uses it. Hosts on the btrfs-impermanence + lanzaboote stack install a
-> different way: gnomon via the kit-partition ISO (`modules/installer-iso/`,
-> `.#installerIso`), vermissian from its own running system
-> (`scripts/flash-vermissian.sh`), stygianlibrary from gnomon
-> (`scripts/flash-stygianlibrary.sh`). The option table and the agekey
-> step below do not apply to those hosts.
+Every installed NixOS host here uses one disk layout:
+`modules/disko/btrfs-impermanence.nix` (GPT: 1G ESP + LUKS2 at 4096-byte
+sectors → btrfs, @root rolled back to @root-blank each boot, state under
+/persist) with lanzaboote and TPM2 (PCR 7) unlock. The legacy label-based
+ext4 `autoInstaller` is gone; ultraviolet was its last user.
 
-## Overview
+## Pick the path
 
-The `modules/installer.nix` module creates bootable USB ISOs that auto-partition, format, and install a NixOS host. Each host has a thin wrapper in `hosts/<name>/installer.nix` setting `autoInstaller.*` options.
+| Situation | Path | Example |
+|---|---|---|
+| Host is running and the new disk can sit beside the old one | Self-install from the running system: disko onto a serial-locked by-id path, identity copied, nixos-install, rsync of state | `scripts/flash-vermissian.sh`, `scripts/flash-ultraviolet.sh` |
+| Same host, new disk, keep the filesystem exactly | Block clone of the decrypted btrfs into a fresh LUKS2 container, from a live USB | `scripts/clone-gnomon.sh` |
+| Build a disk for another machine in an enclosure | Flash from a host that has the closure | `scripts/flash-stygianlibrary.sh` |
+| Bare machine, no running system | Installer ISO + kit (`nix build .#installerIso`; kit from `scripts/prepare-host-kit.sh`) | `modules/installer-iso/`, `hosts/gnomon/disko.nix` sentinel |
 
-## Building an ISO
+Read the chosen script's header before running it; each documents its
+preconditions and its stages.
 
-```bash
-nix build .#<host>InstallerIso --print-build-logs
-```
+## Invariants (every path)
 
-**Always use `--print-build-logs`** — the build output contains the baked-in SSH public key:
-
-```
-INSTALLER SSH PUBLIC KEY for <host>:
-ssh-ed25519 AAAA... <host>-installer
-```
-
-If the host's flake has private repo inputs (e.g. `shimmer` uses `git+ssh://`), add this public key as a **deploy key** on those repos before booting the USB.
-
-## Flashing to USB
-
-```bash
-sudo dd if=result/iso/*.iso of=/dev/sdX bs=4M status=progress oflag=direct
-sudo eject /dev/sdX
-```
-
-## What Happens on Boot
-
-1. NixOS minimal ISO boots, shows ASCII banner on getty
-2. Auto-install service starts after `network-online.target`
-3. Detects target disk (EFI boot entries > ESP heuristic > partition count > largest disk)
-4. **Confirmation prompt** via `systemd-ask-password`: shows disk info, requires typing `yes`
-5. Partitions and formats disk with configured labels
-6. If LUKS: prompts for passphrase via `systemd-ask-password`
-7. Mounts root and boot, creates extra dirs
-8. Clones nix-config repo
-9. Runs `nixos-install` (prebuilt closure or `--flake` depending on config)
-10. Powers off (or reboots if `powerOff = false`)
-
-## Creating an Installer for a New Host
-
-1. **Generate age keypair** for the new host:
-   ```bash
-   nix-shell -p age --run 'age-keygen'
-   ```
-   Save the private key securely (e.g. `/tmp/<host>.agekey`). You'll need both the public and private components.
-
-2. **Update `secrets/keys.nix`** — add or replace the host's machine-specific age public key. Each host entry has: machine key, shared SSH-derived key (`age10kwzae...`), and the personal key (`age1yyrhr0...`).
-
-3. **Rekey secrets** so they're encrypted to the new key set:
-   ```bash
-   nix-shell -p ssh-to-age --run 'ssh-to-age --private-key < ~/.ssh/id_ed25519 > /tmp/rekey.agekey'
-   nix run github:ryantm/agenix -- --rekey -i /tmp/rekey.agekey
-   ```
-   This decrypts all secrets with your SSH-derived age key and re-encrypts them with the updated recipient lists.
-
-4. Create `hosts/<name>/installer.nix` — use `ultraviolet` (non-LUKS, swap) or `vermissian` as templates.
-
-5. Add to `flake.nix` in `nixosHostDefinitions`:
-   ```nix
-   <name>-installer = {
-     system = "x86_64-linux";
-     modules = [ ./hosts/<name>/installer.nix ];
-   };
-   ```
-6. Add to `packages.x86_64-linux`:
-   ```nix
-   <name>InstallerIso = self.nixosConfigurations.<name>-installer.config.system.build.isoImage;
-   ```
-7. `git add` new files (flakes only see tracked files).
-8. **Commit and push** — the target machine will clone this repo during install.
-9. Build with `--print-build-logs`, note the SSH public key for private repo deploy keys.
-10. **After install, before first boot**: copy the age private key to the installed system:
-    ```bash
-    ssh <installer-ip> "sudo mkdir -p /mnt/etc/age && sudo chmod 700 /mnt/etc/age"
-    scp /tmp/<host>.agekey <installer-ip>:/tmp/<host>.agekey
-    ssh <installer-ip> "sudo cp /tmp/<host>.agekey /mnt/etc/age/<host>.agekey && sudo chmod 600 /mnt/etc/age/<host>.agekey"
-    ```
-    Without this, agenix cannot decrypt secrets and services that depend on secrets will fail.
-
-## Key Module Options (`autoInstaller.*`)
-
-| Option | Type | Default | Description |
-|--------|------|---------|-------------|
-| `targetHost` | str | required | nixosConfiguration name to install |
-| `prebuilt` | bool | **false** | Embed full closure in ISO (large, offline) vs build from flake on target (small, needs network) |
-| `labels.efi` | str | required | EFI partition label |
-| `labels.root` | str | required | Root filesystem label |
-| `labels.luks` | str | "" | LUKS container partition label |
-| `labels.swap` | str | "" | Swap partition label |
-| `luks.enable` | bool | false | LUKS encryption |
-| `luks.mapperName` | str | "cryptroot" | Device mapper name |
-| `swap.enable` | bool | false | Create swap partition |
-| `swap.size` | str | "8G" | Swap size (sgdisk format) |
-| `extraMountDirs` | [str] | [] | Dirs to create under /mnt |
-| `extraPostMountCommands` | [str] | [] | Shell commands after mount |
-| `repoClonePath` | str | "/mnt/nix-config" | Where to clone nix-config |
-| `powerOff` | bool | true | Power off vs reboot after install |
-| `extraInitrdKernelModules` | [str] | [] | Extra initrd modules |
-| `extraPackages` | [pkg] | [] | Extra packages in ISO |
-| `extraBootCommands` | lines | "" | initrd stage-1 systemd service script |
-
-## Prebuilt vs Non-Prebuilt
-
-- **`prebuilt = false`** (default): ISO is ~1.3GB, builds in seconds. Target machine builds its own system from the flake. Requires network. Good for powerful machines.
-- **`prebuilt = true`**: ISO is multi-GB, takes a long time to build (embeds entire system closure). Target installs offline in minutes. Use for machines without reliable network.
-
-## Existing Host: Switching to Labels
-
-If a host currently uses UUIDs in `hardware-configuration.nix`, label partitions **before** rebuilding:
-
-```bash
-sudo e2label /dev/sdX2 LABEL-ROOT
-sudo fatlabel /dev/sdX1 LABEL-EFI
-sudo swaplabel -L LABEL-SWAP /dev/sdX3   # if swap exists
-```
-
-Then update `hardware-configuration.nix` to use `/dev/disk/by-label/...` and `nixos-rebuild switch`.
-
-## Troubleshooting
-
-- **Disk detection fails**: Set `INSTALL_DISK=/dev/sdX` env var, or check `lsblk -dno NAME,RM,TYPE` — the heuristic only considers `RM=0` `TYPE=disk`
-- **SSH key issues for private repos**: The ISO bakes in a key at build time. Add its public component as a deploy key. The service auto-loads it via `ssh-agent`
-- **Service doesn't start**: Check `systemctl status <host>-auto-install` and `journalctl -u <host>-auto-install`
-- **No cachix during install**: The installer module configures all cachix caches in `nix.settings`. If still building from source, ensure the cache has the derivations pushed
-- **Agenix "no readable identities"**: The age private key isn't at `/etc/age/<hostname>.agekey` on the installed system. Copy it before first boot (see step 10 in "Creating an Installer"). On subsequent boots, the activation script in `modules/services/age-identity.nix` will also derive an age key from the SSH host key, but the pre-generated key must be in place for the first boot
+- **Identity is carried, never regenerated.** Copy the SSH host keys and
+  `/etc/age/<host>.agekey` into `/persist`. `secrets/keys.nix` references the
+  agekey's public key; a new agekey means re-keying every secret for the host.
+  During nixos-install the agekey must also be visible at
+  `<root>/etc/age/` (bind-mount the persist dir, or copy it): agenix decrypts
+  in the install-time chroot activation.
+- **@root-blank** is taken right after disko, before anything is installed:
+  `btrfs subvolume snapshot -r <top>/@root <top>/@root-blank`. Without it the
+  first boot fails in the initrd rollback.
+- **sbctl keys** go in `/persist/var/lib/sbctl` (lanzaboote's `pkiBundle`)
+  before nixos-install, or every later rebuild fails to sign.
+- **Partlabels.** The module's partitions are `disk-main-ESP` /
+  `disk-main-root`, and both disko and the booted system address them by
+  partlabel. Two disks built from this module must never be attached at once
+  with those labels; give the new disk temporary labels or have the old disk
+  use different ones.
+- **Serial-lock the disko device** (`/dev/disk/by-id/...`) whenever the old
+  disk is attached during the install, and resolve destructive targets by
+  by-id path, never `nvmeN`: numbering changes once two NVMe drives are in.
+- **disko reads the LUKS passphrase from `/tmp/secret.key`** (the module's
+  `luks.passwordFile`); it does not prompt.
+- **Don't mount the target at `/mnt`** on hosts with NFS mounts under `/mnt`
+  (ultraviolet, vermissian); use `--root-mountpoint` elsewhere.
+- **TPM2 enrollment comes last**, after Secure Boot is on with the final keys:
+  `systemd-cryptenroll --tpm2-device=auto --tpm2-pcrs=7 <luks-partition>`.
+- **Build a host's closure on that host** (`modules/nix/own-builds.nix`).

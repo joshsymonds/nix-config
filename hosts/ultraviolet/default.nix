@@ -5,6 +5,7 @@ let
 in
   {
     inputs,
+    lib,
     config,
     pkgs,
     ...
@@ -66,24 +67,42 @@ in
       ./services/orrery-cheatsheet.nix
       ./services/orrery-ntfy.nix
 
-      # Import your generated (nixos-generate-config) hardware configuration
+      # LUKS + btrfs impermanence on the P310 NVMe
+      ./disko.nix
       ./hardware-configuration.nix
+      inputs.lanzaboote.nixosModules.lanzaboote
 
       # Headless-server hardening (BT module blacklist on top of fleet-wide)
       ../../modules/linux-base/server-hardening.nix
       ../../modules/linux-base/shutdown-hardening.nix
     ];
 
+    # ── Boot: lanzaboote-signed UKI on the LUKS + btrfs-impermanence disk ──
+    # Same stack as vermissian. linux-base turns systemd-boot on, so it needs
+    # mkForce off here. Signing keys live in /var/lib/sbctl (persisted with
+    # the rest of /var/lib by ./disko.nix); scripts/flash-ultraviolet.sh
+    # stages them before nixos-install runs.
+    #
+    # LUKS unlock is TPM2 (PCR 7, Secure Boot policy) with the passphrase at
+    # the console as fallback, enrolled post-install with
+    # systemd-cryptenroll, nothing declarative. No initrd SSH: whatever moves
+    # PCR 7 (firmware, Secure Boot keys) is done with a monitor attached.
+    boot.loader.systemd-boot.enable = lib.mkForce false;
+    boot.loader.efi.canTouchEfiVariables = true;
     # 1s, not 0: still a window to catch the menu for a rollback on this
     # headless box, without spending 5s of every boot waiting on it.
     boot.loader.timeout = 1;
-
-    # The 256GB M.2 SATA disk cannot hold the build deps of every live
-    # system on top of the closures themselves: with keep-outputs on they
-    # pinned ~34GB that no GC could reach, and the disk filled during a
-    # kernel build (2026-11-29). A post-GC build here fetches its
-    # toolchain from the caches again instead.
-    nix.settings.keep-outputs = false;
+    boot.lanzaboote = {
+      enable = true;
+      pkiBundle = "/var/lib/sbctl";
+      # Kernel + initrd is ~57 MiB per generation (no GPU blobs), so 8 fits
+      # the module's 1 GiB ESP with room.
+      configurationLimit = 8;
+    };
+    # The systemd initrd tries the enrolled systemd-tpm2 token on its own;
+    # tpm2-device=auto makes that explicit (vermissian's reasoning). If the
+    # unseal fails (PCR 7 moved) it falls through to the passphrase prompt.
+    boot.initrd.luks.devices.cryptroot.crypttabExtraOpts = ["tpm2-device=auto"];
 
     # Performance tuning
     performance.profile = "server";

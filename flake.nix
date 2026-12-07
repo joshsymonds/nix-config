@@ -597,11 +597,6 @@
           {nixpkgs.config.allowUnfree = true;}
         ];
       };
-
-      ultraviolet-installer = {
-        system = "x86_64-linux";
-        modules = [./hosts/ultraviolet/installer.nix];
-      };
     };
 
     mkHome = {
@@ -673,7 +668,6 @@
               inherit (inputs) dms;
             };
             installerIso = self.nixosConfigurations.installer.config.system.build.isoImage;
-            ultravioletInstallerIso = self.nixosConfigurations.ultraviolet-installer.config.system.build.isoImage;
 
             # Raw AMI disk for the fleet base; the image holds ec2-base's toplevel.
             ec2-base-image = self.nixosConfigurations.ec2-base.config.system.build.amazonImage;

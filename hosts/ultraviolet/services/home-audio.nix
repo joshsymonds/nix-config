@@ -133,12 +133,14 @@ in {
   systemd.services.music-assistant.environment = {
     MA_SUBPROCESS_LD_PRELOAD = "${getifaddrsFilter}/lib/getifaddrs-filter.so";
     GETIFADDRS_ALLOW = "lo,en*";
-    # Client ID of the Spotify developer app (owned by Josh) behind MA's Spotify music provider.
-    # nixpkgs doesn't ship MA's bundled one. The provider signs in with PKCE, so there is no
-    # client secret, and the ID is visible in every login URL anyway. The app's redirect URI is
-    # https://music-assistant.io/callback; accounts it may sign in are listed under the app's
-    # User Management (5 max in development mode).
-    MASS_APP_VAR_SPOTIFY_CLIENT_ID = "e651508d9291414190d351802770c989";
+    # Client ID of the Spotify developer app behind MA's Spotify music provider. nixpkgs doesn't
+    # ship MA's bundled one. The app is owned by the parrot's account (Premium via the Family plan),
+    # the account MA signs in as: a development-mode app's owner needs no allowlist entry, while
+    # other accounts need one in User Management (5 max). With an entry for her in Josh's app,
+    # sign-in still got 403s. The provider signs in with PKCE, so there is no client secret,
+    # and the ID is visible in every login URL anyway. Redirect URI:
+    # https://music-assistant.io/callback.
+    MASS_APP_VAR_SPOTIFY_CLIENT_ID = "67d2e1eaf74947e297d17f6a8b7ffde8";
   };
   systemd.services.music-assistant.serviceConfig.RestrictAddressFamilies = ["AF_UNIX"];
   # PulseAudio drops privileges at startup with setresuid() and capset(). The upstream unit's

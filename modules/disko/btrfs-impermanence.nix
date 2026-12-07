@@ -47,9 +47,13 @@
       };
     };
 
+  # sectorsize/nodesize are mkfs.btrfs's defaults on x86_64 today; pinned
+  # so the on-disk geometry can't drift with a btrfs-progs default change.
+  # sectorsize must be >= the logical block size underneath, which is 4096
+  # once LUKS runs with luks.sectorSize = 4096.
   btrfsContent = {
     type = "btrfs";
-    extraArgs = ["-L" "nixos" "-f"];
+    extraArgs = ["-L" "nixos" "-f" "--sectorsize" "4096" "--nodesize" "16384"];
     subvolumes = rootSubvolumes;
   };
 in {
@@ -94,6 +98,19 @@ in {
         type = lib.types.str;
         default = "/tmp/secret.key";
         description = "Path to file containing LUKS password (only read during disko install).";
+      };
+      sectorSize = lib.mkOption {
+        type = lib.types.enum [512 4096];
+        default = 4096;
+        description = ''
+          LUKS2 encryption sector size, passed to luksFormat as --sector-size.
+          cryptsetup only picks 4096 on its own when the drive reports 4096-byte
+          physical sectors; 512e NVMe drives (Crucial P310 and most consumer
+          drives) report 512 and got 512-byte crypto sectors, i.e. 8x the
+          dm-crypt operations per 4K btrfs block. 4096 works on any drive
+          whose logical block size is 512 or 4096. Only read at format time;
+          changing it does nothing to an existing install.
+        '';
       };
     };
 
@@ -149,6 +166,7 @@ in {
                 type = "luks";
                 name = cfg.luks.name;
                 passwordFile = cfg.luks.passwordFile;
+                extraFormatArgs = ["--type" "luks2" "--sector-size" (toString cfg.luks.sectorSize)];
                 settings.allowDiscards = true;
                 content = btrfsContent;
               }

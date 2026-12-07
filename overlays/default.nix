@@ -174,6 +174,24 @@
         patches = (old.patches or []) ++ [../pkgs/xwayland-satellite/fullscreen-output-claim.patch];
       });
 
+      # Music Assistant 2.11 (nixpkgs has 2.10.x), for its Spotify Soloist playback-stall fixes.
+      # pkgs/music-assistant is nixpkgs' packaging with its patches rebased onto the release
+      # candidate; see pkgs/music-assistant/default.nix.
+      music-assistant = final.callPackage ../pkgs/music-assistant {};
+
+      # cliairplay at the version MA 2.11's Dockerfile pins (CLIAIRPLAY_VERSION); the
+      # music-assistant build refuses an airplay-cli that doesn't match it. The
+      # services.music-assistant module puts this on the service's PATH for the airplay provider.
+      airplay-cli = prev.airplay-cli.overrideAttrs (finalAttrs: old: {
+        version = "0.5.23";
+        src = old.src.override {
+          hash = "sha256-Ljws+La6dc+WivJGPPomtiAGaOmNnswz/D9vTL9uER8=";
+        };
+        # The Makefile takes the version from `git describe`, which the sandbox lacks, so
+        # `--check` would report a stale compiled-in one. Upstream CI passes it the same way.
+        makeFlags = old.makeFlags ++ ["VERSION=${finalAttrs.version}"];
+      });
+
       # XIVLauncher customizations
       xivlauncher =
         prev.xivlauncher.override {

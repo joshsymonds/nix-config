@@ -1,6 +1,7 @@
+diff --git a/music_assistant/helpers/process.py b/music_assistant/helpers/process.py
 --- a/music_assistant/helpers/process.py
 +++ b/music_assistant/helpers/process.py
-@@ -33,10 +33,17 @@
+@@ -42,10 +42,17 @@
  
  
  def get_subprocess_env(env: dict[str, str] | None = None) -> dict[str, str]:
@@ -19,14 +20,13 @@
      if env:
          result.update(env)
      return result
+diff --git a/tests/helpers/test_process.py b/tests/helpers/test_process.py
 --- a/tests/helpers/test_process.py
 +++ b/tests/helpers/test_process.py
-@@ -374,3 +374,12 @@
-     assert env["MA_TEST_KEEP"] == "overridden"
-     assert env["MA_TEST_OVERRIDE"] == "1"
+@@ -736,6 +736,15 @@
      assert get_subprocess_env()["MA_TEST_KEEP"] == "kept"
-+
-+
+ 
+ 
 +def test_get_subprocess_env_subprocess_preload(monkeypatch: pytest.MonkeyPatch) -> None:
 +    """MA's own LD_PRELOAD is dropped; MA_SUBPROCESS_LD_PRELOAD becomes the children's."""
 +    monkeypatch.setenv("LD_PRELOAD", "/host/preload.so")
@@ -34,3 +34,8 @@
 +
 +    monkeypatch.setenv("MA_SUBPROCESS_LD_PRELOAD", "/child/preload.so")
 +    assert get_subprocess_env()["LD_PRELOAD"] == "/child/preload.so"
++
++
+ def _is_running(pid: int) -> bool:
+     """Return whether a process runs; a killed one nobody reaped yet (a zombie) does not."""
+     try:

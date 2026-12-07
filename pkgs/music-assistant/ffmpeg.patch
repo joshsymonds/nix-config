@@ -1,0 +1,351 @@
+diff --git a/music_assistant/controllers/config/dsp.py b/music_assistant/controllers/config/dsp.py
+--- a/music_assistant/controllers/config/dsp.py
++++ b/music_assistant/controllers/config/dsp.py
+@@ -190,7 +190,7 @@
+             # transcoding to wav both validates the upload is decodable audio and
+             # gives afir a format it can always read back at playback time
+             returncode, output = await check_output(
+-                "ffmpeg",
++                "@ffmpeg@",
+                 "-hide_banner",
+                 "-loglevel",
+                 "error",
+diff --git a/music_assistant/controllers/streams/smart_fades/fades.py b/music_assistant/controllers/streams/smart_fades/fades.py
+--- a/music_assistant/controllers/streams/smart_fades/fades.py
++++ b/music_assistant/controllers/streams/smart_fades/fades.py
+@@ -257,7 +257,7 @@
+             pcm_format.content_type.value,
+         ]
+         return [
+-            "ffmpeg",
++            "@ffmpeg@",
+             "-hide_banner",
+             "-loglevel",
+             "error",
+diff --git a/music_assistant/helpers/audio.py b/music_assistant/helpers/audio.py
+--- a/music_assistant/helpers/audio.py
++++ b/music_assistant/helpers/audio.py
+@@ -158,7 +158,7 @@
+     :param pcm_format: AudioFormat of the audio data.
+     :param reverse: If True, strip from end instead of beginning.
+     """
+-    args = ["ffmpeg", "-hide_banner", "-loglevel", "quiet"]
++    args = ["@ffmpeg@", "-hide_banner", "-loglevel", "quiet"]
+     args += [
+         "-acodec",
+         pcm_format.content_type.name.lower(),
+diff --git a/music_assistant/helpers/ffmpeg.py b/music_assistant/helpers/ffmpeg.py
+--- a/music_assistant/helpers/ffmpeg.py
++++ b/music_assistant/helpers/ffmpeg.py
+@@ -458,7 +458,7 @@
+     :returns: The detected stream details, or None if the source could not be probed.
+     """
+     args = [
+-        "ffprobe",
++        "@ffprobe@",
+         "-hide_banner",
+         "-loglevel",
+         "error",
+@@ -692,7 +692,7 @@
+         extra_output_args = []
+     # the binary plus the options that apply to the command as a whole
+     global_args = [
+-        "ffmpeg",
++        "@ffmpeg@",
+         "-hide_banner",
+         "-loglevel",
+         loglevel,
+@@ -915,7 +915,7 @@
+     """Check that ffmpeg is present and usable, and cache the capabilities it reports."""
+     # check for FFmpeg presence
+     try:
+-        returncode, output = await check_output("ffmpeg", "-version")
++        returncode, output = await check_output("@ffmpeg@", "-version")
+     except FileNotFoundError:
+         raise AudioError(
+             "FFmpeg binary is missing from system. "
+diff --git a/music_assistant/helpers/tags.py b/music_assistant/helpers/tags.py
+--- a/music_assistant/helpers/tags.py
++++ b/music_assistant/helpers/tags.py
+@@ -828,7 +828,7 @@
+     source = input_file if fd is None else descriptor_path(fd)
+     pass_fds = () if fd is None else (fd,)
+     args = [
+-        "ffprobe",
++        "@ffprobe@",
+         "-hide_banner",
+         "-loglevel",
+         "error",
+@@ -878,7 +878,7 @@
+         del res
+         if not tags.duration and require_duration:
+             duration_args = [
+-                "ffmpeg",
++                "@ffmpeg@",
+                 "-hide_banner",
+                 "-loglevel",
+                 "info",
+@@ -1847,7 +1847,7 @@
+ 
+     # Use FFmpeg for all other cases (URLs, ID3 tags, Vorbis comments, etc.)
+     args = [
+-        "ffmpeg",
++        "@ffmpeg@",
+         "-hide_banner",
+         "-loglevel",
+         "error",
+diff --git a/music_assistant/providers/ai_radio/rendering.py b/music_assistant/providers/ai_radio/rendering.py
+--- a/music_assistant/providers/ai_radio/rendering.py
++++ b/music_assistant/providers/ai_radio/rendering.py
+@@ -586,7 +586,7 @@
+         """Return the integrated loudness of the given audio in LUFS, or None when it fails."""
+         try:
+             returncode, output = await check_output(
+-                "ffmpeg",
++                "@ffmpeg@",
+                 "-hide_banner",
+                 "-nostats",
+                 *tls_verify_args(path, verify_ssl),
+diff --git a/music_assistant/providers/ambient_sounds/__init__.py b/music_assistant/providers/ambient_sounds/__init__.py
+--- a/music_assistant/providers/ambient_sounds/__init__.py
++++ b/music_assistant/providers/ambient_sounds/__init__.py
+@@ -330,7 +330,7 @@
+             # leave a partial file behind at the final path
+             tmp_path = f"{file_path}.tmp"
+             returncode, output = await check_output(
+-                "ffmpeg",
++                "@ffmpeg@",
+                 "-hide_banner",
+                 "-loglevel",
+                 "error",
+diff --git a/scripts/perf/run_benchmark.py b/scripts/perf/run_benchmark.py
+--- a/scripts/perf/run_benchmark.py
++++ b/scripts/perf/run_benchmark.py
+@@ -891,7 +891,7 @@
+                     cpu = line.split(":", 1)[1].strip()
+                     break
+     ffmpeg = subprocess.run(
+-        ["ffmpeg", "-version"],  # noqa: S607
++        ["@ffmpeg@", "-version"],  # noqa: S607
+         capture_output=True,
+         text=True,
+         check=False,
+diff --git a/tests/controllers/config/test_dsp.py b/tests/controllers/config/test_dsp.py
+--- a/tests/controllers/config/test_dsp.py
++++ b/tests/controllers/config/test_dsp.py
+@@ -227,7 +227,7 @@
+     wav_path = tmp_path / f"source_{channels}ch_{duration}s.wav"
+     subprocess.run(  # noqa: S603
+         [  # noqa: S607
+-            "ffmpeg",
++            "@ffmpeg@",
+             "-y",
+             "-f",
+             "lavfi",
+@@ -248,7 +248,7 @@
+     flac_path = tmp_path / f"silence_{duration}s.flac"
+     subprocess.run(  # noqa: S603
+         [  # noqa: S607
+-            "ffmpeg",
++            "@ffmpeg@",
+             "-y",
+             "-f",
+             "lavfi",
+diff --git a/tests/controllers/streams/test_file_stream_route.py b/tests/controllers/streams/test_file_stream_route.py
+--- a/tests/controllers/streams/test_file_stream_route.py
++++ b/tests/controllers/streams/test_file_stream_route.py
+@@ -1841,7 +1841,7 @@
+     :param pcm_format: Format of the audio.
+     """
+     process = await asyncio.create_subprocess_exec(
+-        "ffmpeg",
++        "@ffmpeg@",
+         "-loglevel",
+         "error",
+         *("-f", pcm_format.content_type.value, "-ar", str(pcm_format.sample_rate), "-ac", "2"),
+@@ -2058,7 +2058,7 @@
+     :param mp3: The MP3.
+     """
+     process = await asyncio.create_subprocess_exec(
+-        "ffmpeg",
++        "@ffmpeg@",
+         *("-loglevel", "error", "-xerror", "-err_detect", "explode"),
+         *("-f", "mp3", "-i", "-", "-f", "s16le", "-"),
+         stdin=asyncio.subprocess.PIPE,
+diff --git a/tests/helpers/test_dsd_conversion.py b/tests/helpers/test_dsd_conversion.py
+--- a/tests/helpers/test_dsd_conversion.py
++++ b/tests/helpers/test_dsd_conversion.py
+@@ -88,7 +88,7 @@
+     """Return FFprobe's first audio-stream description for a fixture."""
+     result = subprocess.run(  # noqa: S603
+         [  # noqa: S607
+-            "ffprobe",
++            "@ffprobe@",
+             "-v",
+             "error",
+             "-show_streams",
+diff --git a/tests/helpers/test_ffmpeg.py b/tests/helpers/test_ffmpeg.py
+--- a/tests/helpers/test_ffmpeg.py
++++ b/tests/helpers/test_ffmpeg.py
+@@ -301,7 +301,7 @@
+     # only the rear channels carry a tone: a downmix that drops them yields silence
+     subprocess.run(  # noqa: S603
+         [  # noqa: S607
+-            "ffmpeg",
++            "@ffmpeg@",
+             "-y",
+             "-f",
+             "lavfi",
+@@ -337,7 +337,7 @@
+ 
+     duration = subprocess.run(  # noqa: S603
+         [  # noqa: S607
+-            "ffprobe",
++            "@ffprobe@",
+             "-v",
+             "error",
+             "-show_entries",
+@@ -716,7 +716,7 @@
+     """Generate a 1 second mono sine-tone wav file to use as overlay source."""
+     overlay_path = tmp_path / "overlay.wav"
+     subprocess.run(  # noqa: S603
+-        ["ffmpeg", "-f", "lavfi", "-i", "sine=frequency=440:duration=1", str(overlay_path)],  # noqa: S607
++        ["@ffmpeg@", "-f", "lavfi", "-i", "sine=frequency=440:duration=1", str(overlay_path)],  # noqa: S607
+         check=True,
+         capture_output=True,
+     )
+@@ -729,7 +729,7 @@
+     overlay_path = tmp_path / "overlay_stereo.wav"
+     subprocess.run(  # noqa: S603
+         [  # noqa: S607
+-            "ffmpeg",
++            "@ffmpeg@",
+             "-f",
+             "lavfi",
+             "-i",
+@@ -750,7 +750,7 @@
+     overlay_path = tmp_path / "overlay_wide.wav"
+     subprocess.run(  # noqa: S603
+         [  # noqa: S607
+-            "ffmpeg",
++            "@ffmpeg@",
+             "-f",
+             "lavfi",
+             "-i",
+@@ -771,7 +771,7 @@
+     overlay_path = tmp_path / "overlay_silent_intro.wav"
+     subprocess.run(  # noqa: S603
+         [  # noqa: S607
+-            "ffmpeg",
++            "@ffmpeg@",
+             "-f",
+             "lavfi",
+             "-i",
+@@ -1715,7 +1715,7 @@
+     """Return the overall RMS level of an audio file in dB via ffmpeg astats."""
+     output = subprocess.run(  # noqa: S603
+         [  # noqa: S607
+-            "ffmpeg",
++            "@ffmpeg@",
+             "-hide_banner",
+             "-nostats",
+             "-i",
+@@ -1743,7 +1743,7 @@
+     out = tmp_path / "out.wav"
+     subprocess.run(  # noqa: S603
+         [  # noqa: S607
+-            "ffmpeg",
++            "@ffmpeg@",
+             "-y",
+             "-f",
+             "lavfi",
+@@ -1759,7 +1759,7 @@
+     # a single-sample impulse is the identity IR: convolving with it returns the input
+     subprocess.run(  # noqa: S603
+         [  # noqa: S607
+-            "ffmpeg",
++            "@ffmpeg@",
+             "-y",
+             "-f",
+             "lavfi",
+@@ -1775,7 +1775,7 @@
+     )
+     result = subprocess.run(  # noqa: S603
+         [  # noqa: S607
+-            "ffmpeg",
++            "@ffmpeg@",
+             "-hide_banner",
+             "-loglevel",
+             "error",
+@@ -1802,7 +1802,7 @@
+     out = tmp_path / "stereo.wav"
+     subprocess.run(  # noqa: S603
+         [  # noqa: S607
+-            "ffmpeg",
++            "@ffmpeg@",
+             "-y",
+             "-f",
+             "lavfi",
+@@ -1971,7 +1971,7 @@
+     assert info == FFMpegStreamInfo(
+         codec=ContentType.FLAC, sample_rate=96000, bit_depth=24, channels=2
+     )
+-    assert proc.args[0] == "ffprobe"
++    assert proc.args[0].endswith("/ffprobe")
+     read_args_start = proc.args.index(_INPUT_READ_ARGS[0])
+     assert proc.args[read_args_start : read_args_start + len(_INPUT_READ_ARGS)] == _INPUT_READ_ARGS
+     assert proc.args.index("-user_agent") < proc.args.index("-i")
+@@ -2049,7 +2049,7 @@
+     # a title tag shifts the data chunk off a whole 24-bit stereo frame
+     subprocess.run(  # noqa: S603
+         [  # noqa: S607
+-            "ffmpeg",
++            "@ffmpeg@",
+             "-y",
+             "-f",
+             "lavfi",
+diff --git a/tests/helpers/test_images.py b/tests/helpers/test_images.py
+--- a/tests/helpers/test_images.py
++++ b/tests/helpers/test_images.py
+@@ -844,7 +844,7 @@
+     """Create a short mp3 file with the given image embedded as cover art."""
+     subprocess.run(  # noqa: S603
+         [  # noqa: S607
+-            "ffmpeg",
++            "@ffmpeg@",
+             "-y",
+             "-hide_banner",
+             "-loglevel",
+diff --git a/tests/helpers/test_tags.py b/tests/helpers/test_tags.py
+--- a/tests/helpers/test_tags.py
++++ b/tests/helpers/test_tags.py
+@@ -153,7 +153,7 @@
+ 
+     assert result.duration == 201.25
+     decoder_args = factory.call_args.args[0]
+-    assert decoder_args[0] == "ffmpeg"
++    assert decoder_args[0].endswith("/ffmpeg")
+     assert decoder_args[decoder_args.index("-rw_timeout") + 1] == "10000000"
+     assert decoder_args.index("-rw_timeout") < decoder_args.index("-i")
+     processes[1].communicate.assert_awaited_once_with(timeout=tags.FFMPEG_DURATION_TIMEOUT)
+@@ -174,7 +174,7 @@
+     }
+ 
+     async def start_process(*args: str, **kwargs: Any) -> asyncio.subprocess.Process:
+-        hanging = args[0] == command
++        hanging = pathlib.Path(args[0]).name == command
+         code = "import time; time.sleep(60)" if hanging else f"print({json.dumps(raw)!r})"
+         child = await create_subprocess(sys.executable, "-c", code, **kwargs)
+         children.append(child)
+diff --git a/tests/providers/filesystem_local/test_checked_playback.py b/tests/providers/filesystem_local/test_checked_playback.py
+--- a/tests/providers/filesystem_local/test_checked_playback.py
++++ b/tests/providers/filesystem_local/test_checked_playback.py
+@@ -35,7 +35,7 @@
+ def _make_flac(path: Path, source: str, rate: int, channels: int, seconds: int = 1) -> None:
+     subprocess.run(  # noqa: S603
+         [  # noqa: S607
+-            "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
++            "@ffmpeg@", "-hide_banner", "-loglevel", "error", "-y",
+             "-f", "lavfi", "-i", f"{source}:d={seconds}",
+             "-ar", str(rate), "-ac", str(channels), str(path),
+         ],

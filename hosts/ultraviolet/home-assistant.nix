@@ -603,6 +603,7 @@ in {
       # Core functionality
       "default_config" # Includes most common integrations
       "bluetooth" # Core Bluetooth stack for proxies, iBeacons
+      "improv_ble" # Wi-Fi provisioning over Bluetooth (Voice PE and other ESPHome devices out of the box)
       "met" # Weather (required for onboarding)
       "radio_browser" # Radio stations
       "application_credentials" # OAuth credential management for self-hosted

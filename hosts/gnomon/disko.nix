@@ -1,4 +1,8 @@
-# gnomon disk layout — single 2TB NVMe, LUKS-encrypted btrfs with impermanence.
+# gnomon disk layout — single 4TB NVMe (SanDisk Optimus GX PRO 8100, M2A_CPU,
+# PCIe 5.0 x4), LUKS-encrypted btrfs with impermanence. Moved here from the
+# original 2TB Crucial P310 on 2026-12-07 by scripts/clone-gnomon.sh: a block
+# clone of the btrfs, so the filesystem still dates from the original install
+# but sits in a LUKS2 container with 4096-byte sectors on a 4K-LBA namespace.
 #
 # The `device` path is a sentinel that bootstrap.sh substitutes at install time
 # by reading the kit's manifest.env (which the prep step records based on what

@@ -54,6 +54,7 @@ in
       ./services/inbox-zero-alerts.nix
       ./services/download-proxies.nix
       ./services/flaresolverr.nix
+      ./services/voice-support.nix
       ./services/obsidian.nix
       ./services/nextdns-linkip.nix
       ./services/sound-stage.nix

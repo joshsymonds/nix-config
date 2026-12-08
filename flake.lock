@@ -2744,6 +2744,22 @@
         "type": "github"
       }
     },
+    "nixpkgs-home-assistant": {
+      "locked": {
+        "lastModified": 1796683417,
+        "narHash": "sha256-xADwo7mS6QviwJ7fjeWyb0zPImJPPnHufVvLEYZTjRY=",
+        "owner": "nixos",
+        "repo": "nixpkgs",
+        "rev": "daefd9a1a31c4c7c610d50c98511687e8bfce8dc",
+        "type": "github"
+      },
+      "original": {
+        "owner": "nixos",
+        "repo": "nixpkgs",
+        "rev": "daefd9a1a31c4c7c610d50c98511687e8bfce8dc",
+        "type": "github"
+      }
+    },
     "nixpkgs-inference": {
       "locked": {
         "lastModified": 1792502884,
@@ -3527,6 +3543,7 @@
         "nix-gaming-edge": "nix-gaming-edge",
         "nix-on-droid": "nix-on-droid",
         "nixpkgs": "nixpkgs_9",
+        "nixpkgs-home-assistant": "nixpkgs-home-assistant",
         "nixpkgs-inference": "nixpkgs-inference",
         "nixpkgs-open-webui": "nixpkgs-open-webui",
         "openai-plugins": "openai-plugins",

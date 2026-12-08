@@ -6,13 +6,14 @@
   pkgs,
   config,
   inputs,
+  haPkgs,
   ...
 }: {
   # The HA conversation agent bridging Assist to the daemon. Ships in the
   # mentat repo (ha/custom_components/mentat); merges with the components
   # declared in home-assistant.nix.
   services.home-assistant.customComponents = [
-    (pkgs.buildHomeAssistantComponent {
+    (haPkgs.buildHomeAssistantComponent {
       owner = "joshsymonds";
       domain = "mentat";
       version = "0.1.0";

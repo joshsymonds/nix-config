@@ -87,7 +87,8 @@
       work="''${XDG_CACHE_HOME:-$HOME/.cache}/voice-pe-firmware"
       mkdir -p "$work"
       # Refresh the config from the store, keeping ESPHome's build cache (.esphome) between runs.
-      rsync -a --delete --chmod=u+w --exclude .esphome ${configTree}/ "$work/"
+      # No owner/group: inside the FHS sandbox the store's group maps to an id rsync can't set.
+      rsync -rltp --delete --chmod=u+w --exclude .esphome ${configTree}/ "$work/"
       cd "$work"
 
       case "$1" in

@@ -6,7 +6,9 @@
 # ESPHome still downloads its toolchain, its framework, and the stock wake word models (pinned
 # release URLs in the base config), so the compile runs outside the Nix sandbox, in
 # ~/.cache/voice-pe-firmware. Run it from vermissian or gnomon, not ultraviolet (the first build
-# downloads and compiles the whole ESP-IDF toolchain):
+# downloads and compiles the whole ESP-IDF toolchain). ESPHome's downloaded ESP-IDF tools (cmake,
+# the Xtensa compilers, openocd) are generic Linux binaries, so the build runs in an FHS
+# environment that supplies their loader and libraries; no host needs nix-ld for it.
 #
 #   nix run .#voice-pe-firmware -- install        # every Voice PE in lib/network.nix
 #   nix run .#voice-pe-firmware -- install <ip>   # one unit
@@ -14,6 +16,7 @@
 # To update: bump `release` (and its hash), check ./voice-pe.yaml still merges onto the new
 # home-assistant-voice.yaml, bump the project version there, and run `voice-pe-firmware install`.
 {
+  buildFHSEnv,
   esphome,
   fetchFromGitHub,
   fetchurl,
@@ -71,9 +74,8 @@
 
   voiceIps = map (unit: unit.ip) (builtins.attrValues network.infra.voice);
 
-  voicePeFirmware = writeShellApplication {
-    name = "voice-pe-firmware";
-    runtimeInputs = [esphome rsync];
+  firmwareScript = writeShellApplication {
+    name = "voice-pe-firmware-inner";
     text = ''
       usage() {
         echo "usage: voice-pe-firmware build" >&2
@@ -110,4 +112,25 @@
     '';
   };
 in
-  voicePeFirmware
+  buildFHSEnv {
+    name = "voice-pe-firmware";
+    targetPkgs = pkgs:
+      with pkgs; [
+        esphome
+        rsync
+        # What ESP-IDF's prebuilt tools link against.
+        stdenv.cc.cc.lib
+        zlib
+        zstd
+        libusb1
+        systemdLibs
+        ncurses
+        libxml2
+        bzip2
+        xz
+        openssl
+        curl
+        python3
+      ];
+    runScript = "${firmwareScript}/bin/voice-pe-firmware-inner";
+  }

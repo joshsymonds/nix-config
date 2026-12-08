@@ -206,9 +206,16 @@ ensure_mounted() {
   mountpoint -q "$NEWROOT/persist" || abort "disko mount did not bring up $NEWROOT/persist"
 }
 
-# Firmware entries whose device path names a given partition GUID.
+# Firmware entries whose device path names a given partition GUID, the
+# systemd-boot one first: the firmware also keeps its own fallback-path entry
+# (EFI Hard Drive ...) for a disk, and refreshes it when the ESP changes.
 entries_for_partuuid() {
-  efibootmgr -v | awk -v u="$1" 'tolower($0) ~ "gpt," u { print substr($1, 5, 4) }'
+  efibootmgr -v | awk -v u="$1" '
+    tolower($0) ~ "gpt," u {
+      n = substr($1, 5, 4)
+      if (tolower($0) ~ /systemd-bootx64/) sd = sd n "\n"; else other = other n "\n"
+    }
+    END { printf "%s%s", sd, other }'
 }
 
 # Second half of the build stage: first copy, then nixos-install without a

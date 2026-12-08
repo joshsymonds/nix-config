@@ -1,4 +1,17 @@
-{lib, ...}: {
+{
+  lib,
+  pkgs,
+  inputs,
+  ...
+}: let
+  # Z-Wave JS UI comes from the same nixpkgs pin as ultraviolet's Home Assistant
+  # (hosts/ultraviolet/home-assistant.nix), so the Z-Wave JS Server it bundles always speaks
+  # the API schema that HA's zwave_js integration requires. HA 2026.12 needs schema 52, which
+  # the pinned main nixpkgs' 11.25.2 (server 3.11.0, schema 51) doesn't speak.
+  haPkgs = import inputs.nixpkgs-home-assistant {
+    system = pkgs.stdenv.hostPlatform.system;
+  };
+in {
   # Add zwave-js-ui user to dialout group for device access
   users.users.zwave-js-ui = {
     isSystemUser = true;
@@ -25,6 +38,7 @@
   # Z-Wave JS UI - native NixOS service
   services.zwave-js-ui = {
     enable = true;
+    package = haPkgs.zwave-js-ui;
     serialPort = "/dev/serial/by-id/usb-Nabu_Casa_ZWA-2_80B54EE5E010-if00";
 
     settings = {

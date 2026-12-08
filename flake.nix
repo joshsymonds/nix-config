@@ -693,9 +693,6 @@
             overlays = [self.outputs.overlays.default];
           };
         in {
-          valheim = import ./tests/valheim.nix {
-            pkgs = checkPkgs;
-          };
           formatting = config.checks.treefmt;
           codex-agent-roster = import ./tests/codex-agent-roster.nix {
             pkgs = checkPkgs;

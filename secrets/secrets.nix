@@ -102,7 +102,6 @@ in {
   "secrets/hosts/ultraviolet/savecraft-canary-fixture.age".publicKeys = keys.ultraviolet;
   "secrets/hosts/ultraviolet/savecraft-canary-access-client-id.age".publicKeys = keys.ultraviolet;
   "secrets/hosts/ultraviolet/savecraft-canary-access-client-secret.age".publicKeys = keys.ultraviolet;
-  "secrets/hosts/ultraviolet/valheim-password.age".publicKeys = keys.ultraviolet;
   "secrets/hosts/ultraviolet/playroom-path.age".publicKeys = keys.ultraviolet;
   "secrets/hosts/gnomon/protonvpn-privatekey.age".publicKeys = keys.gnomon;
   "secrets/hosts/gnomon/qbittorrent-webui-password.age".publicKeys = keys.gnomon;

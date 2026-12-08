@@ -35,8 +35,8 @@
     # Host-wide: don't let any unit burn the default 90s in the
     # journald-alive stop phase (where data is safest) and thereby feed
     # the post-journald stall. 45s is ample for ordinary services; units
-    # that need longer set their own TimeoutStopSec (valheim's 120s, the
-    # podman stacks' tighter caps), which wins over this default.
+    # that need longer set their own TimeoutStopSec (the podman stacks'
+    # tighter caps), which wins over this default.
     DefaultTimeoutStopSec = "45s";
   };
 

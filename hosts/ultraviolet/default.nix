@@ -60,7 +60,6 @@ in
       ./services/home-audio.nix
       ./services/playroom.nix
       ./services/savecraft-egress.nix
-      ./services/valheim.nix
       ./services/orrery-serve.nix
       ./services/orrery-gateway.nix
       ./services/orrery-alerts.nix

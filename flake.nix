@@ -20,6 +20,14 @@
     # so updating the UI does not pull the rest of the system forward.
     nixpkgs-open-webui.url = "github:nixos/nixpkgs/master";
 
+    # Home Assistant 2026.12.0 on a nixpkgs side channel. This is the nixpkgs
+    # master merge of home-assistant 2026.11.3 -> 2026.12.0 (PR 596878). Used on
+    # ultraviolet only, for Home Assistant and its components (home-assistant.nix
+    # and services/mentat.nix); every other package and host stays on `nixpkgs`.
+    # Pinned by rev because master already carries 2026.12.1 (checked via the
+    # GitHub API on 2026-12-08), so a plain branch ref would move HA past 2026.12.0.
+    nixpkgs-home-assistant.url = "github:nixos/nixpkgs/daefd9a1a31c4c7c610d50c98511687e8bfce8dc";
+
     # Official Codex plugin sources. Consumed as a plain source tree so
     # individual skills can be installed declaratively without mutable
     # `codex plugin add` state.

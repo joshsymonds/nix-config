@@ -1,8 +1,15 @@
 {
   pkgs,
   lib,
+  inputs,
   ...
 }: let
+  # Home Assistant 2026.12.0 and its components come from the nixpkgs-home-assistant
+  # side channel (see flake.nix); the rest of the host stays on the main nixpkgs.
+  haPkgs = import inputs.nixpkgs-home-assistant {
+    system = pkgs.stdenv.hostPlatform.system;
+    config.allowUnfree = true;
+  };
   # Create a package for the backup script
   ha-backup-script = pkgs.writeShellScriptBin "backup-ha" (
     builtins.readFile ./home-assistant/scripts/backup-ha.sh
@@ -570,9 +577,13 @@
     sha256 = "sha256-hUALGWg22QYCqZk1J4kMy2fJtbOOve4930LzNx+mPGQ=";
   };
 in {
+  # Exposes the side-channel package set to other ultraviolet modules
+  # (services/mentat.nix builds its HA component from it).
+  _module.args.haPkgs = haPkgs;
+
   services.home-assistant = {
     enable = true;
-    package = pkgs.home-assistant.overrideAttrs (old: {
+    package = haPkgs.home-assistant.overrideAttrs (old: {
       # ElevenLabs Scribe v3 (Nov 2026) isn't in the integration's hard-coded speech-to-text model
       # list yet, so the options form can't select it. The integration hands the chosen ID to
       # ElevenLabs' batch endpoint unchanged, so adding it to the list is the whole change.
@@ -606,7 +617,7 @@ in {
       ];
 
     # Custom components (like Nest Protect)
-    customComponents = with pkgs.home-assistant-custom-components; [
+    customComponents = with haPkgs.home-assistant-custom-components; [
       nest_protect
       # UIX, card-mod's successor: the dashboards' `card_mod:` styling runs on
       # it. It serves and registers its own frontend script (/uix/uix.js) once
@@ -666,6 +677,7 @@ in {
       # Voice and audio
       "piper" # Local text-to-speech (supports custom voices like GlaDOS)
       "wyoming" # Protocol for voice services integration
+      "voice_support" # Voice Support component (loaded only; no configuration here)
       "ibeacon" # Detect iBeacon button broadcasts
       "esphome"
       "elevenlabs" # Cloud speech-to-text and text-to-speech for the Mentat voice pipeline (key entered in the UI)

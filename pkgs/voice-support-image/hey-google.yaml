@@ -1,0 +1,60 @@
+# The hey_google entry, merged by ./default.nix under wake_words.hey_google of the upstream
+# wake.yaml. It is the entry's body: the keys sit where upstream's okay_nabu, hey_jarvis and
+# hey_mycroft keep theirs.
+#
+# The only accepted phrase is "hey google". "ok google" and "okay google" are not accepted, by the
+# owner's decision.
+#
+# Every word of the phrase is in the en_US-rhasspy lexicon (lexicon.db, from rhasspy-speech at
+# 9e6bcf3af07909f39f71674f62372508d00dd4a9): hey is h ˈeɪ and google is ɡ ˈu ɡ ə l. So there are no
+# pronunciation overrides for them, and thresholds are upstream's defaults.
+#
+# Where the confusables came from: chosen by hand, not measured. They are sound-alike "hey <word>"
+# phrases, neighbours of "google" (and some of "hey"), in the style of upstream's hey_jarvis list.
+# Each word was checked against that lexicon.db, and the candidates kept are the ones it can
+# pronounce. "googly" and "gargle" are not in the lexicon, so they have pronunciations below, in
+# the phone set of nonsilence_phones.txt and written like the lexicon's "giggly" and "goodly".
+#
+# Nothing here has been run against recordings. Whether these are the right rivals for "hey google"
+# is for the first live tests to show.
+
+model: en_US-rhasspy
+description: Hey Google
+names:
+  - hey google
+phrases:
+  - hey google
+confusables:
+  - hey bagel
+  - hey beagle
+  - hey bogey
+  - hey boggle
+  - hey bugle
+  - hey cool
+  - hey cooler
+  - hey doodle
+  - hey eagle
+  - hey gaggle
+  - hey gargle
+  - hey giggle
+  - hey gobble
+  - hey goggle
+  - hey goggles
+  - hey goo
+  - hey gooey
+  - hey googly
+  - hey gull
+  - hey gurgle
+  - hey guzzle
+  - hey hooray
+  - hey kool
+  - hey kugel
+  - hey noggle
+  - hey noodle
+  - hey ogle
+  - hey ogre
+  - hey poodle
+  - hey wiggle
+pronunciations:
+  googly: ɡ ˈu ɡ ə l i
+  gargle: ɡ ˈɑ ɹ ɡ ə l

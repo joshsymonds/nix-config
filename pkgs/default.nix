@@ -46,6 +46,8 @@
       gemini-web = pkgs.callPackage ./gemini-web {};
       # Voice PE firmware build + over-the-air install (run from vermissian or gnomon).
       voice-pe-firmware = pkgs.callPackage ./voice-pe-firmware {};
+      # Voice Support image with Hey Google, built and loaded into ultraviolet (run from vermissian or gnomon).
+      voice-support-image = pkgs.callPackage ./voice-support-image {};
     }
     else {};
 in

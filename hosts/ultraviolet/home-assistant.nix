@@ -569,20 +569,6 @@
     rev = "79d807f1bdbc46a8358869cd283ca85e93b20c9c";
     sha256 = "sha256-hUALGWg22QYCqZk1J4kMy2fJtbOOve4930LzNx+mPGQ=";
   };
-
-  # Community microWakeWord model for "Hey Google" (Tater Wake Words, MIT), served to the Voice PE
-  # satellites as a custom wake word (HA's esphome integration offers everything in
-  # <config>/custom_wake_words). Trained on synthetic speech; its false-wake rate in this house is
-  # what the trial is measuring.
-  wakeWordsRev = "9fdc1bf1fb42acb29f133e626a799932f0bafb03";
-  heyGoogleConfig = pkgs.fetchurl {
-    url = "https://raw.githubusercontent.com/TaterTotterson/Tater-Wake-Words/${wakeWordsRev}/microWakeWordsV6/hey_google.esphome.json";
-    hash = "sha256-MxYzaDgoSbTMsVWTGKpliJoGxys93JVGjD24yDduduE=";
-  };
-  heyGoogleModel = pkgs.fetchurl {
-    url = "https://raw.githubusercontent.com/TaterTotterson/Tater-Wake-Words/${wakeWordsRev}/microWakeWordsV6/hey_google.tflite";
-    hash = "sha256-4JXh34YwdTVQbaUP6OtV32jiPQsT8vCVrfLJpx8JVt8=";
-  };
 in {
   services.home-assistant = {
     enable = true;
@@ -1144,14 +1130,6 @@ in {
               cp -r ${blePassthrough}/custom_components/ble_passthrough /var/lib/hass/custom_components/
               find /var/lib/hass/custom_components/ble_passthrough -type f -exec chmod 644 {} \;
               find /var/lib/hass/custom_components/ble_passthrough -type d -exec chmod 755 {} \;
-
-              # Custom wake words, copied rather than symlinked: HA serves this directory to the
-              # satellites over HTTP and won't follow links out of it. HA reads it once per start.
-              # The id (file stem) is what the satellites' wake word select stores.
-              rm -rf /var/lib/hass/custom_wake_words
-              mkdir -p /var/lib/hass/custom_wake_words
-              install -m 0644 ${heyGoogleConfig} /var/lib/hass/custom_wake_words/hey_google.json
-              install -m 0644 ${heyGoogleModel} /var/lib/hass/custom_wake_words/hey_google.tflite
         '';
 
         # Ensure Home Assistant restarts when dashboard sources change,

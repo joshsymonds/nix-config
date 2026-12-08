@@ -16,6 +16,13 @@
     ../../modules/disko/btrfs-impermanence.nix
   ];
 
+  # Where disko's install scripts mount the target. Not /mnt: nine NFS shares
+  # are mounted under /mnt on this host, and disko's destroy step starts with
+  # `umount -R <root>`. `disko --flake` takes this from the config and ignores
+  # its --root-mountpoint flag. Install-time only; the booted system's mounts
+  # come from fileSystems.
+  disko.rootMountPoint = "/newroot";
+
   btrfs-impermanence = {
     enable = true;
     device = "/dev/disk/by-id/nvme-CT2000P310SSD8_25405384C3D7";

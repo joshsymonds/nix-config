@@ -57,8 +57,9 @@ DISKO_FILE="hosts/${HOSTNAME_TARGET}/disko.nix"
 # into /mnt/claude (NFS automount from blackbox). Mounting the target
 # here shadows that mount for the whole install, and every running
 # Claude session on the box loses its transcript/memory dir until /mnt
-# is unmounted again. A future run should pass disko --root-mountpoint
-# (and nixos-install --root) somewhere outside /mnt.
+# is unmounted again. A future run should set disko.rootMountPoint in
+# hosts/vermissian/disko.nix to a path outside /mnt (disko --flake ignores
+# --root-mountpoint) and point MNT / nixos-install --root at it.
 MNT="/mnt"
 CRYPTROOT="/dev/mapper/cryptroot"
 PLACEHOLDER="FILL-IN-4TB-SERIAL"

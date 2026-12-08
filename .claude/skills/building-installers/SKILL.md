@@ -47,7 +47,9 @@ preconditions and its stages.
 - **disko reads the LUKS passphrase from `/tmp/secret.key`** (the module's
   `luks.passwordFile`); it does not prompt.
 - **Don't mount the target at `/mnt`** on hosts with NFS mounts under `/mnt`
-  (ultraviolet, vermissian); use `--root-mountpoint` elsewhere.
+  (ultraviolet, vermissian). Set `disko.rootMountPoint` in the host config:
+  `disko --flake` builds its scripts from it and ignores `--root-mountpoint`,
+  and its destroy step starts with `umount -R` on that root.
 - **TPM2 enrollment comes last**, after Secure Boot is on with the final keys:
   `systemd-cryptenroll --tpm2-device=auto --tpm2-pcrs=7 <luks-partition>`.
 - **Build a host's closure on that host** (`modules/nix/own-builds.nix`).

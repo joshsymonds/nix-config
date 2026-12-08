@@ -6,6 +6,7 @@
 #
 # The P310 sits in the HX511's M-key slot, the Transcend in the B-key slot
 # (or the P310 in a Thunderbolt NVMe enclosure: the by-id path is the same).
+# disko mounts the target at /newroot via disko.rootMountPoint in disko.nix.
 # Run from the root of the nix-config checkout on the ultraviolet-p310 branch,
 # as root (sudo). Three stages:
 #
@@ -93,6 +94,10 @@ KEYFILE="$(nix_eval btrfs-impermanence.luks.passwordFile | jq -r .)"
 [ "${#PERSIST_DIRS[@]}" -gt 0 ] || abort "no persistDirectories from the flake"
 [ "${#PERSIST_FILES[@]}" -gt 0 ] || abort "no persistFiles from the flake"
 [[ "$KEYFILE" == /run/* ]] || abort "luks.passwordFile ($KEYFILE) is not on tmpfs /run"
+# disko --flake builds its scripts from disko.rootMountPoint and ignores
+# --root-mountpoint; its destroy step runs `umount -R` on that root.
+DISKO_ROOT="$(nix_eval disko.rootMountPoint | jq -r .)"
+[ "$DISKO_ROOT" = "$NEWROOT" ] || abort "disko.rootMountPoint is $DISKO_ROOT, not $NEWROOT; set it in $DISKO_FILE"
 
 # Disk the running system booted from.
 root_disk() { echo "/dev/$(lsblk -no PKNAME "$(findmnt -no SOURCE /boot)")"; }
@@ -181,7 +186,7 @@ ensure_mounted() {
       cryptsetup open --allow-discards "$TARGET_ROOT" "$MAPPER"
     fi
   fi
-  disko --mode mount --root-mountpoint "$NEWROOT" --flake ".#${HOST}"
+  disko --mode mount --flake ".#${HOST}"
   mountpoint -q "$NEWROOT/persist" || abort "disko mount did not bring up $NEWROOT/persist"
 }
 
@@ -210,7 +215,7 @@ if [ "$MODE" = dry-run ] || [ "$MODE" = build ]; then
 
   if [ "$MODE" = dry-run ]; then
     log "disko --dry-run (prints the partitioning script, runs nothing)"
-    disko --mode destroy,format,mount --dry-run --root-mountpoint "$NEWROOT" --flake ".#${HOST}"
+    disko --mode destroy,format,mount --dry-run --flake ".#${HOST}"
     green "Dry run complete."
     exit 0
   fi
@@ -243,7 +248,7 @@ if [ "$MODE" = dry-run ] || [ "$MODE" = build ]; then
   udevadm settle || true
 
   log "disko -> $NEWROOT"
-  disko --mode destroy,format,mount --yes-wipe-all-disks --root-mountpoint "$NEWROOT" --flake ".#${HOST}"
+  disko --mode destroy,format,mount --yes-wipe-all-disks --flake ".#${HOST}"
   rm -f "$KEYFILE"
   mountpoint -q "$NEWROOT/persist" || abort "disko finished but $NEWROOT/persist is not mounted"
   grep -q 'sector: 4096 \[bytes\]' <<<"$(cryptsetup luksDump "$TARGET_ROOT")" || abort "LUKS did not come out at 4096-byte sectors"

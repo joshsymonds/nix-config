@@ -31,6 +31,8 @@
 #                         TPM2 (PCR 7), trims the space dd filled.
 #
 # <new-disk> is the new drive's /dev/disk/by-id/nvme-... path (no -partN).
+# prep reads the new LUKS passphrase from the terminal, or from the first
+# line of $LUKS_PASSPHRASE_FILE when set (keep that file on tmpfs).
 # Find it after seating the drive with: ls -l /dev/disk/by-id/ | grep nvme
 #
 # Partition labels: gnomon's config finds its LUKS partition and ESP by GPT
@@ -197,7 +199,23 @@ cmd_prep() {
   mkfs.vfat -F 32 "$NEW_ESP_PART"
 
   log "LUKS2, ${LUKS_SECTOR}-byte sectors — set the passphrase for the new drive"
-  cryptsetup luksFormat -q --type luks2 --sector-size "$LUKS_SECTOR" --verify-passphrase "$NEW_ROOT_PART"
+  if [ -n "${LUKS_PASSPHRASE_FILE:-}" ]; then
+    # Non-interactive: the first line of the file is the passphrase. It goes
+    # in on stdin with no --key-file, so cryptsetup stops at the newline,
+    # exactly as it does for a passphrase typed at the boot prompt.
+    [ -s "$LUKS_PASSPHRASE_FILE" ] || abort "LUKS_PASSPHRASE_FILE $LUKS_PASSPHRASE_FILE is missing or empty"
+    [ "$(wc -l <"$LUKS_PASSPHRASE_FILE")" -le 1 ] || abort "LUKS_PASSPHRASE_FILE has more than one line"
+    local pw=""
+    IFS= read -r pw <"$LUKS_PASSPHRASE_FILE" || true
+    [ -n "$pw" ] || abort "LUKS_PASSPHRASE_FILE's first line is empty"
+    printf '%s\n' "$pw" | cryptsetup luksFormat -q --type luks2 --sector-size "$LUKS_SECTOR" "$NEW_ROOT_PART"
+    printf '%s\n' "$pw" | cryptsetup open --test-passphrase "$NEW_ROOT_PART" \
+      || abort "the new container does not open with the passphrase from $LUKS_PASSPHRASE_FILE"
+    pw=""
+    green "Passphrase from $LUKS_PASSPHRASE_FILE set and verified."
+  else
+    cryptsetup luksFormat -q --type luks2 --sector-size "$LUKS_SECTOR" --verify-passphrase "$NEW_ROOT_PART"
+  fi
   grep -q "sector: ${LUKS_SECTOR} \[bytes\]" <<<"$(cryptsetup luksDump "$NEW_ROOT_PART")" \
     || abort "new LUKS header does not report ${LUKS_SECTOR}-byte sectors"
 

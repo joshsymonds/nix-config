@@ -61,7 +61,7 @@ case "${1:-}" in
 esac
 
 # ── Tooling ─────────────────────────────────────────────────────────────
-NEEDED=(disko sbctl btrfs cryptsetup rsync nixos-install nvme jq efibootmgr)
+NEEDED=(disko sbctl btrfs cryptsetup rsync nixos-install nvme jq efibootmgr git)
 missing=()
 for t in "${NEEDED[@]}"; do command -v "$t" >/dev/null 2>&1 || missing+=("$t"); done
 if [ "${#missing[@]}" -gt 0 ]; then
@@ -70,7 +70,7 @@ if [ "${#missing[@]}" -gt 0 ]; then
   exec env FLASH_ULTRAVIOLET_IN_SHELL=1 nix shell \
     nixpkgs#disko nixpkgs#sbctl nixpkgs#btrfs-progs nixpkgs#cryptsetup \
     nixpkgs#rsync nixpkgs#nixos-install-tools nixpkgs#nvme-cli nixpkgs#jq \
-    nixpkgs#efibootmgr \
+    nixpkgs#efibootmgr nixpkgs#git \
     --command bash "$(readlink -f "$0")" "$@"
 fi
 

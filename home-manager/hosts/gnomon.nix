@@ -222,7 +222,7 @@
     - AMD Ryzen 7 9800X3D — 8 cores (SMT off → 8 threads), Zen 5 + 96 MB V-Cache
     - 64 GB RAM
     - NVIDIA RTX 5070 Ti, 16 GB VRAM, CUDA 12.0 (Blackwell sm_120)
-    - ~1.9 TB encrypted NVMe root
+    - 4 TB NVMe (SanDisk Optimus GX PRO 8100, PCIe 5.0 x4): LUKS2 + btrfs, impermanent root (state under /persist)
     - niri + DankMaterialShell desktop, Wayland, lanzaboote-signed boot
 
     ## Role

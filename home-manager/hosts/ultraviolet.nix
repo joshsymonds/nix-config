@@ -79,7 +79,7 @@
     - Intel i3-12300HL — 8 cores (P+E hybrid) / 12 threads
     - 64 GB RAM
     - Intel UHD integrated graphics
-    - ~224 GB SSD root, headless
+    - 2 TB NVMe (Crucial P310): LUKS2 + btrfs, impermanent root (state under /persist), headless
 
     ## Role
     Headless home server — the household's "always on" box. If this is down,

@@ -5,18 +5,29 @@
 # component from that same tag (upstream tracks its dev branch), and the wake word models by hash.
 # ESPHome still downloads its toolchain, its framework, and the stock wake word models (pinned
 # release URLs in the base config), so the compile runs outside the Nix sandbox, in
-# ~/.cache/voice-pe-firmware.
+# ~/.cache/voice-pe-firmware. Run it from vermissian or gnomon, not ultraviolet (the first build
+# downloads and compiles the whole ESP-IDF toolchain):
+#
+#   nix run .#voice-pe-firmware -- install        # every Voice PE in lib/network.nix
+#   nix run .#voice-pe-firmware -- install <ip>   # one unit
 #
 # To update: bump `release` (and its hash), check ./voice-pe.yaml still merges onto the new
 # home-assistant-voice.yaml, bump the project version there, and run `voice-pe-firmware install`.
-{pkgs, ...}: let
-  network = import ../../../lib/network.nix;
+{
+  esphome,
+  fetchFromGitHub,
+  fetchurl,
+  rsync,
+  runCommand,
+  writeShellApplication,
+}: let
+  network = import ../../lib/network.nix;
 
   # 26.11.0 builds its voice components from an unreleased ESPHome commit (wake word audio, first
   # in ESPHome 2026.12) that nixpkgs' ESPHome can't compile. Nothing here could use that feature
   # yet anyway: it needs HA 2026.12 and is disabled whenever a custom wake word is active.
   release = "26.9.0";
-  firmwareSrc = pkgs.fetchFromGitHub {
+  firmwareSrc = fetchFromGitHub {
     owner = "esphome";
     repo = "home-assistant-voice-pe";
     rev = release;
@@ -26,16 +37,16 @@
   # "Hey Google" (Tater Wake Words, MIT). HA can serve custom wake words, but the Voice PE only
   # enables models compiled into its firmware, so it ships here.
   wakeWordsRev = "9fdc1bf1fb42acb29f133e626a799932f0bafb03";
-  heyGoogleConfig = pkgs.fetchurl {
+  heyGoogleConfig = fetchurl {
     url = "https://raw.githubusercontent.com/TaterTotterson/Tater-Wake-Words/${wakeWordsRev}/microWakeWordsV6/hey_google.esphome.json";
     hash = "sha256-MxYzaDgoSbTMsVWTGKpliJoGxys93JVGjD24yDduduE=";
   };
-  heyGoogleModel = pkgs.fetchurl {
+  heyGoogleModel = fetchurl {
     url = "https://raw.githubusercontent.com/TaterTotterson/Tater-Wake-Words/${wakeWordsRev}/microWakeWordsV6/hey_google.tflite";
     hash = "sha256-4JXh34YwdTVQbaUP6OtV32jiPQsT8vCVrfLJpx8JVt8=";
   };
 
-  configTree = pkgs.runCommand "voice-pe-config-${release}" {} ''
+  configTree = runCommand "voice-pe-config-${release}" {} ''
     mkdir -p $out/wake_words
     cp ${firmwareSrc}/home-assistant-voice.yaml $out/
     chmod u+w $out/home-assistant-voice.yaml
@@ -60,9 +71,9 @@
 
   voiceIps = map (unit: unit.ip) (builtins.attrValues network.infra.voice);
 
-  voicePeFirmware = pkgs.writeShellApplication {
+  voicePeFirmware = writeShellApplication {
     name = "voice-pe-firmware";
-    runtimeInputs = [pkgs.esphome pkgs.rsync];
+    runtimeInputs = [esphome rsync];
     text = ''
       usage() {
         echo "usage: voice-pe-firmware build" >&2
@@ -98,6 +109,5 @@
       esac
     '';
   };
-in {
-  environment.systemPackages = [voicePeFirmware];
-}
+in
+  voicePeFirmware

@@ -26,7 +26,6 @@ in
 
       # Home Assistant for home automation
       ./home-assistant.nix
-      ./voice-pe
 
       # Wyoming Whisper STT service for Home Assistant voice
 

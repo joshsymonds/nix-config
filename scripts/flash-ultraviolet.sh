@@ -27,6 +27,8 @@
 #               first in BootOrder and drops the Transcend from it, enrolls
 #               the sbctl keys when the firmware is in Setup Mode, and once
 #               Secure Boot is on enrolls TPM2 (PCR 7).
+#   --resume    Finish a build stage that stopped after the sbctl keys
+#               (copy + nixos-install --no-bootloader); re-mounts if needed.
 #   --dry-run   Preflight + disko's plan, nothing executed.
 #
 # Unattended driving: every prompt also takes input without a terminal. The
@@ -57,6 +59,7 @@ case "${1:-}" in
   --final) MODE="final" ;;
   --finish) MODE="finish" ;;
   --dry-run) MODE="dry-run" ;;
+  --resume) MODE="resume" ;;
   -h|--help) sed -n '2,/^set -euo pipefail/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; exit 0 ;;
   *) abort "unknown argument: $1 (try --help)" ;;
 esac
@@ -144,6 +147,19 @@ unbind_persist() {
 }
 
 # ── Data copy ───────────────────────────────────────────────────────────
+# rsync exit 24 = source files vanished mid-copy: expected while services
+# and sessions run (and still possible in --final: user sessions stay up).
+# Every other non-zero exit stops the script.
+rs() {
+  local rc=0
+  rsync "$@" || rc=$?
+  if [ "$rc" = 24 ]; then
+    yellow "rsync: some source files vanished during the copy (expected on a live system)"
+    return 0
+  fi
+  return "$rc"
+}
+
 # -x keeps rsync on the root filesystem: it skips rpc_pipefs under
 # /var/lib/nfs and running containers' overlay mounts. /var/lib/sbctl only
 # exists on the target (staged keys), so it is excluded, which also
@@ -159,12 +175,12 @@ copy_data() {
     [ "$d" = /var/lib ] && extra=(--exclude=/sbctl/)
     log "rsync $d -> $NEWROOT/persist$d"
     mkdir -p "$NEWROOT/persist$d"
-    rsync -aHAX -x --numeric-ids --info=progress2 "${del[@]}" "${extra[@]}" "$d/" "$NEWROOT/persist$d/"
+    rs -aHAX -x --numeric-ids --info=progress2 "${del[@]}" "${extra[@]}" "$d/" "$NEWROOT/persist$d/"
   done
   log "rsync /home -> $NEWROOT/home"
-  rsync -aHAX -x --numeric-ids --info=progress2 "${del[@]}" /home/ "$NEWROOT/home/"
+  rs -aHAX -x --numeric-ids --info=progress2 "${del[@]}" /home/ "$NEWROOT/home/"
   log "rsync /var/log -> $NEWROOT/var/log"
-  rsync -aHAX -x --numeric-ids "${del[@]}" /var/log/ "$NEWROOT/var/log/"
+  rs -aHAX -x --numeric-ids "${del[@]}" /var/log/ "$NEWROOT/var/log/"
   log "persisted files"
   for f in "${PERSIST_FILES[@]}"; do
     [ -e "$f" ] || { yellow "skip $f (absent on this system)"; continue; }
@@ -193,6 +209,34 @@ ensure_mounted() {
 # Firmware entries whose device path names a given partition GUID.
 entries_for_partuuid() {
   efibootmgr -v | awk -v u="$1" 'tolower($0) ~ "gpt," u { print substr($1, 5, 4) }'
+}
+
+# Second half of the build stage: first copy, then nixos-install without a
+# bootloader, persist dirs bind-mounted so the install-time activation sees
+# the real /var/lib and /etc/age. Shared by the build stage and --resume.
+build_tail() {
+  copy_data
+
+  log "nixos-install (no bootloader yet) with persist dirs bind-mounted"
+  trap 'unbind_persist' EXIT
+  bind_persist
+  nixos-install --flake ".#${HOST}" --root "$NEWROOT" --no-root-passwd --no-channel-copy --no-bootloader
+  unbind_persist
+  trap - EXIT
+
+  green "
+═══════════════════════════════════════════════════════════════════════
+  Built: $HOST on $TARGET (mounted at $NEWROOT; no boot entry yet)
+═══════════════════════════════════════════════════════════════════════
+
+Services are still running from the Transcend. When ready to cut over
+(monitor + keyboard attached):
+
+  sudo ./scripts/flash-ultraviolet.sh --final
+
+Safe to leave it here for a while, and to reboot: --final re-mounts.
+"
+  exit 0
 }
 
 # ═══ dry-run / build ════════════════════════════════════════════════════
@@ -272,28 +316,21 @@ if [ "$MODE" = dry-run ] || [ "$MODE" = build ]; then
   mv /var/lib/sbctl "$SBSTASH"
   yellow "sbctl keys moved off the running system to $SBSTASH (the copy is on the P310)"
 
-  copy_data
-
-  log "nixos-install (no bootloader yet) with persist dirs bind-mounted"
-  trap 'unbind_persist; rm -f "$KEYFILE"' EXIT
-  bind_persist
-  nixos-install --flake ".#${HOST}" --root "$NEWROOT" --no-root-passwd --no-channel-copy --no-bootloader
-  unbind_persist
+  rm -f "$KEYFILE"
   trap - EXIT
+  build_tail
+fi
 
-  green "
-═══════════════════════════════════════════════════════════════════════
-  Built: $HOST on $TARGET (mounted at $NEWROOT; no boot entry yet)
-═══════════════════════════════════════════════════════════════════════
-
-Services are still running from the Transcend. When ready to cut over
-(monitor + keyboard attached):
-
-  sudo ./scripts/flash-ultraviolet.sh --final
-
-Safe to leave it here for a while, and to reboot: --final re-mounts.
-"
-  exit 0
+# ═══ resume (finish a build stage that stopped after the sbctl keys) ════
+if [ "$MODE" = resume ]; then
+  [ "$(root_disk)" != "$TARGET_DEV" ] || abort "running from $TARGET_DEV; nothing to resume"
+  ensure_mounted
+  [ -d "$NEWROOT/persist/var/lib/sbctl/keys" ] || abort "no staged sbctl keys on the target; run the full build stage instead"
+  TOP="$(mktemp -d /run/btrfs-top.XXXXXX)"
+  mount -t btrfs -o subvol=/ "/dev/mapper/$MAPPER" "$TOP"
+  grep -q ' path @root-blank$' <<<"$(btrfs subvolume list "$TOP")" || { umount "$TOP"; abort "@root-blank missing; run the full build stage instead"; }
+  umount "$TOP"; rmdir "$TOP"
+  build_tail
 fi
 
 # ═══ final ══════════════════════════════════════════════════════════════

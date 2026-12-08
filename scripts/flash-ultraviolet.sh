@@ -28,6 +28,11 @@
 #               Secure Boot is on enrolls TPM2 (PCR 7).
 #   --dry-run   Preflight + disko's plan, nothing executed.
 #
+# Unattended driving: every prompt also takes input without a terminal. The
+# "type ultraviolet" confirmations read stdin, and LUKS_PASSPHRASE_FILE (first
+# line = the new disk's passphrase; keep it on tmpfs) replaces the passphrase
+# prompts in the build stage, --final's re-open and --finish's TPM2 enrollment.
+#
 # Persisted paths come from the flake (btrfs-impermanence.persistDirectories
 # and persistFiles), so this copies exactly what the new system binds back.
 set -euo pipefail
@@ -107,6 +112,16 @@ confirm() {
   [ "$typed" = "$HOST" ] || abort "not confirmed (got '$typed')"
 }
 
+# First line of $LUKS_PASSPHRASE_FILE, without its newline.
+passphrase_from_file() {
+  local pw=""
+  [ -s "$LUKS_PASSPHRASE_FILE" ] || abort "LUKS_PASSPHRASE_FILE $LUKS_PASSPHRASE_FILE is missing or empty"
+  [ "$(wc -l <"$LUKS_PASSPHRASE_FILE")" -le 1 ] || abort "LUKS_PASSPHRASE_FILE has more than one line"
+  IFS= read -r pw <"$LUKS_PASSPHRASE_FILE" || true
+  [ -n "$pw" ] || abort "LUKS_PASSPHRASE_FILE: first line is empty"
+  printf '%s' "$pw"
+}
+
 # ── Persist-dir bind mounts for nixos-install's chroot ──────────────────
 bind_persist() {
   local d
@@ -158,7 +173,14 @@ copy_data() {
 ensure_mounted() {
   if mountpoint -q "$NEWROOT"; then return 0; fi
   log "Mounting $TARGET under $NEWROOT (LUKS passphrase for the new disk)"
-  cryptsetup status "$MAPPER" >/dev/null 2>&1 || cryptsetup open --allow-discards "$TARGET_ROOT" "$MAPPER"
+  if ! cryptsetup status "$MAPPER" >/dev/null 2>&1; then
+    if [ -n "${LUKS_PASSPHRASE_FILE:-}" ]; then
+      # stdin without --key-file: the newline ends it, as at the boot prompt.
+      printf '%s\n' "$(passphrase_from_file)" | cryptsetup open --allow-discards "$TARGET_ROOT" "$MAPPER"
+    else
+      cryptsetup open --allow-discards "$TARGET_ROOT" "$MAPPER"
+    fi
+  fi
   disko --mode mount --root-mountpoint "$NEWROOT" --flake ".#${HOST}"
   mountpoint -q "$NEWROOT/persist" || abort "disko mount did not bring up $NEWROOT/persist"
 }
@@ -199,14 +221,20 @@ if [ "$MODE" = dry-run ] || [ "$MODE" = build ]; then
   yellow "The running system on $(root_disk) is not touched."
   confirm
 
-  # Passphrase straight to tmpfs; removed as soon as disko has used it.
-  (
-    umask 077
-    read -rsp "New LUKS passphrase for $HOST: " p1; echo
-    read -rsp "Again: " p2; echo
-    [ -n "$p1" ] && [ "$p1" = "$p2" ] || { red "passphrases empty or different"; exit 1; }
-    printf '%s' "$p1" >"$KEYFILE"
-  ) || abort "no passphrase set"
+  # Passphrase straight to tmpfs, no trailing newline (disko hands the file to
+  # cryptsetup as --key-file, which keeps every byte); removed as soon as disko
+  # has used it.
+  if [ -n "${LUKS_PASSPHRASE_FILE:-}" ]; then
+    (umask 077; passphrase_from_file >"$KEYFILE") || abort "no passphrase set"
+  else
+    (
+      umask 077
+      read -rsp "New LUKS passphrase for $HOST: " p1; echo
+      read -rsp "Again: " p2; echo
+      [ -n "$p1" ] && [ "$p1" = "$p2" ] || { red "passphrases empty or different"; exit 1; }
+      printf '%s' "$p1" >"$KEYFILE"
+    ) || abort "no passphrase set"
+  fi
   trap 'rm -f "$KEYFILE"' EXIT
 
   log "nvme format --ses=1 (user-data erase: gnomon's old LUKS container goes)"
@@ -219,6 +247,11 @@ if [ "$MODE" = dry-run ] || [ "$MODE" = build ]; then
   rm -f "$KEYFILE"
   mountpoint -q "$NEWROOT/persist" || abort "disko finished but $NEWROOT/persist is not mounted"
   grep -q 'sector: 4096 \[bytes\]' <<<"$(cryptsetup luksDump "$TARGET_ROOT")" || abort "LUKS did not come out at 4096-byte sectors"
+  if [ -n "${LUKS_PASSPHRASE_FILE:-}" ]; then
+    printf '%s\n' "$(passphrase_from_file)" | cryptsetup open --test-passphrase "$TARGET_ROOT" \
+      || abort "the new LUKS container does not open with the passphrase as typed at boot"
+    green "Passphrase verified the way the boot prompt will read it."
+  fi
 
   log "@root-blank snapshot"
   TOP="$(mktemp -d /run/btrfs-top.XXXXXX)"
@@ -267,7 +300,7 @@ if [ "$MODE" = final ]; then
   bold "Cutover: stop services, final sync, bootloader, one-shot boot of the P310."
   confirm
 
-  KEEP_RE='^(systemd-.*|dbus.*|getty@.*|serial-getty@.*|autovt@.*|console-getty.*|sshd.*|user@.*|user-runtime-dir@.*|nix-daemon.*|polkit.*|nscd.*|kmod-static-nodes.*|dhcpcd.*|firewall.*|nftables.*)\.(service|socket)$'
+  KEEP_RE='^(systemd-.*|dbus.*|getty@.*|serial-getty@.*|autovt@.*|console-getty.*|sshd.*|user@.*|user-runtime-dir@.*|nix-daemon.*|polkit.*|nscd.*|kmod-static-nodes.*|dhcpcd.*|firewall.*|nftables.*|flash-ultraviolet.*)\.(service|socket)$'
   STOPPED="/root/flash-ultraviolet-stopped-$(date +%Y%m%d-%H%M%S).txt"
   {
     systemctl list-units --type=timer --state=active --no-legend --plain | awk '{print $1}'
@@ -361,7 +394,11 @@ if grep -q 'systemd-tpm2' <<<"$(cryptsetup luksDump "$PART")"; then
   green "TPM2 already enrolled."
 else
   log "TPM2 enrollment, PCR 7 (asks for the LUKS passphrase)"
-  systemd-cryptenroll --tpm2-device=auto --tpm2-pcrs=7 "$PART"
+  if [ -n "${LUKS_PASSPHRASE_FILE:-}" ]; then
+    PASSWORD="$(passphrase_from_file)" systemd-cryptenroll --tpm2-device=auto --tpm2-pcrs=7 "$PART"
+  else
+    systemd-cryptenroll --tpm2-device=auto --tpm2-pcrs=7 "$PART"
+  fi
 fi
 systemd-cryptenroll "$PART"
 

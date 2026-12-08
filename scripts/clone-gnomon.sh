@@ -21,6 +21,7 @@
 #                         GPT with TEMPORARY partlabels, ESP, LUKS2 (asks for
 #                         the passphrase), age-encrypted identity backup
 #                         copied to ultraviolet.
+#      backup             Re-run just prep's identity backup.
 #   2. clone <new-disk>   From a NixOS live USB (Secure Boot off). Opens the
 #                         P310 read-only, dd's the decrypted filesystem onto
 #                         the new container, grows it, scrubs it, copies the
@@ -31,8 +32,9 @@
 #                         TPM2 (PCR 7), trims the space dd filled.
 #
 # <new-disk> is the new drive's /dev/disk/by-id/nvme-... path (no -partN).
-# prep reads the new LUKS passphrase from the terminal, or from the first
-# line of $LUKS_PASSPHRASE_FILE when set (keep that file on tmpfs).
+# Passphrases come from the terminal, or from the first line of a file when
+# set (keep those files on tmpfs): $LUKS_PASSPHRASE_FILE for the new drive
+# (prep, clone), $OLD_LUKS_PASSPHRASE_FILE for the P310 (clone).
 # Find it after seating the drive with: ls -l /dev/disk/by-id/ | grep nvme
 #
 # Partition labels: gnomon's config finds its LUKS partition and ESP by GPT
@@ -135,6 +137,44 @@ wait_for() {
   return 1
 }
 
+# Print the passphrase held on the first (only) line of a file, newline-
+# terminated. Fed to cryptsetup on stdin with no --key-file, the newline ends
+# it exactly as it ends a passphrase typed at the boot prompt.
+passphrase_from_file() {
+  local f="$1" pw=""
+  [ -s "$f" ] || abort "passphrase file $f is missing or empty"
+  [ "$(wc -l <"$f")" -le 1 ] || abort "passphrase file $f has more than one line"
+  IFS= read -r pw <"$f" || true
+  [ -n "$pw" ] || abort "passphrase file $f: first line is empty"
+  printf '%s\n' "$pw"
+}
+
+# Host keys, agekey, machine-id and sbctl keys as an age-encrypted tarball
+# (recipients: the user keys in secrets/keys.nix), streamed to ultraviolet
+# over ssh as the invoking user. No plaintext and no temp file on disk:
+# a root write into a user-owned /tmp file is refused (protected_regular).
+identity_backup() {
+  [ -n "${SUDO_USER:-}" ] || abort "run via sudo from your user account (the backup is copied with your ssh key)"
+  log "Identity backup (host keys, agekey, machine-id, sbctl keys) -> ${BACKUP_HOST}:~/${BACKUP_DIR}/"
+  local recipients=() r dest
+  while IFS= read -r r; do recipients+=(-r "$r"); done \
+    < <(sudo -u "$SUDO_USER" nix eval --json --file secrets/keys.nix joshsymonds | jq -r '.[]')
+  [ "${#recipients[@]}" -gt 0 ] || abort "no age recipients from secrets/keys.nix"
+  dest="${BACKUP_DIR}/gnomon-identity-$(date +%Y%m%d-%H%M%S).tar.age"
+  tar -C /persist -cf - etc/ssh etc/age etc/machine-id var/lib/sbctl \
+    | age "${recipients[@]}" \
+    | sudo -u "$SUDO_USER" ssh "$BACKUP_HOST" \
+        "mkdir -p ~/${BACKUP_DIR} && chmod 700 ~/${BACKUP_DIR} && umask 077 && cat > ~/${dest}"
+  green "Backed up to ${BACKUP_HOST}:~/${dest}"
+}
+
+cmd_backup() {
+  require_root
+  [ "$(hostname)" = gnomon ] || abort "backup runs on gnomon"
+  [ -f flake.nix ] && [ -f secrets/keys.nix ] || abort "run from the nix-config checkout root"
+  identity_backup
+}
+
 # ── stage 1: prep ───────────────────────────────────────────────────────
 cmd_prep() {
   require_root
@@ -200,14 +240,8 @@ cmd_prep() {
 
   log "LUKS2, ${LUKS_SECTOR}-byte sectors — set the passphrase for the new drive"
   if [ -n "${LUKS_PASSPHRASE_FILE:-}" ]; then
-    # Non-interactive: the first line of the file is the passphrase. It goes
-    # in on stdin with no --key-file, so cryptsetup stops at the newline,
-    # exactly as it does for a passphrase typed at the boot prompt.
-    [ -s "$LUKS_PASSPHRASE_FILE" ] || abort "LUKS_PASSPHRASE_FILE $LUKS_PASSPHRASE_FILE is missing or empty"
-    [ "$(wc -l <"$LUKS_PASSPHRASE_FILE")" -le 1 ] || abort "LUKS_PASSPHRASE_FILE has more than one line"
-    local pw=""
-    IFS= read -r pw <"$LUKS_PASSPHRASE_FILE" || true
-    [ -n "$pw" ] || abort "LUKS_PASSPHRASE_FILE's first line is empty"
+    local pw
+    pw="$(passphrase_from_file "$LUKS_PASSPHRASE_FILE")"
     printf '%s\n' "$pw" | cryptsetup luksFormat -q --type luks2 --sector-size "$LUKS_SECTOR" "$NEW_ROOT_PART"
     printf '%s\n' "$pw" | cryptsetup open --test-passphrase "$NEW_ROOT_PART" \
       || abort "the new container does not open with the passphrase from $LUKS_PASSPHRASE_FILE"
@@ -219,16 +253,7 @@ cmd_prep() {
   grep -q "sector: ${LUKS_SECTOR} \[bytes\]" <<<"$(cryptsetup luksDump "$NEW_ROOT_PART")" \
     || abort "new LUKS header does not report ${LUKS_SECTOR}-byte sectors"
 
-  log "Identity backup (host keys, agekey, machine-id, sbctl keys) -> ${BACKUP_HOST}:~/${BACKUP_DIR}/"
-  local recipients=() r out
-  while IFS= read -r r; do recipients+=(-r "$r"); done \
-    < <(sudo -u "$SUDO_USER" nix eval --json --file secrets/keys.nix joshsymonds | jq -r '.[]')
-  [ "${#recipients[@]}" -gt 0 ] || abort "no age recipients from secrets/keys.nix"
-  out="$(sudo -u "$SUDO_USER" mktemp --suffix=.tar.age)"
-  tar -C /persist -cf - etc/ssh etc/age etc/machine-id var/lib/sbctl | age "${recipients[@]}" >"$out"
-  sudo -u "$SUDO_USER" ssh "$BACKUP_HOST" "mkdir -p ~/${BACKUP_DIR} && chmod 700 ~/${BACKUP_DIR}"
-  sudo -u "$SUDO_USER" scp -q "$out" "${BACKUP_HOST}:${BACKUP_DIR}/gnomon-identity-$(date +%Y%m%d-%H%M%S).tar.age"
-  rm -f "$out"
+  identity_backup
 
   green "
 ═══════════════════════════════════════════════════════════════════════
@@ -275,8 +300,16 @@ cmd_clone() {
   confirm
 
   log "Open the P310 read-only (old passphrase), then the new drive (new passphrase)"
-  cryptsetup open --readonly "$OLD_ROOT_PART" cryptold
-  cryptsetup open --allow-discards "$NEW_ROOT_PART" cryptnew
+  if [ -n "${OLD_LUKS_PASSPHRASE_FILE:-}" ]; then
+    passphrase_from_file "$OLD_LUKS_PASSPHRASE_FILE" | cryptsetup open --readonly "$OLD_ROOT_PART" cryptold
+  else
+    cryptsetup open --readonly "$OLD_ROOT_PART" cryptold
+  fi
+  if [ -n "${LUKS_PASSPHRASE_FILE:-}" ]; then
+    passphrase_from_file "$LUKS_PASSPHRASE_FILE" | cryptsetup open --allow-discards "$NEW_ROOT_PART" cryptnew
+  else
+    cryptsetup open --allow-discards "$NEW_ROOT_PART" cryptnew
+  fi
 
   local old_bytes new_bytes
   old_bytes="$(blockdev --getsize64 /dev/mapper/cryptold)"
@@ -409,6 +442,7 @@ Next:
 
 case "${1:-}" in
   prep)   shift; ensure_tools prep "$@"; cmd_prep "${1:-}" ;;
+  backup) shift; ensure_tools backup "$@"; cmd_backup ;;
   clone)  shift; ensure_tools clone "$@"; cmd_clone "${1:-}" ;;
   enroll) shift; ensure_tools enroll "$@"; cmd_enroll ;;
   -h|--help|help) usage 0 ;;

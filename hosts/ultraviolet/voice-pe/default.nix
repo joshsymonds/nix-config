@@ -1,0 +1,103 @@
+# Custom firmware for the Home Assistant Voice PE satellites (./voice-pe.yaml), and
+# `voice-pe-firmware`, which builds it with nixpkgs' ESPHome and installs it over Wi-Fi.
+#
+# The build tree is pinned here: Nabu Casa's release config and sounds at a tag, the voice_kit
+# component from that same tag (upstream tracks its dev branch), and the wake word models by hash.
+# ESPHome still downloads its toolchain, its framework, and the stock wake word models (pinned
+# release URLs in the base config), so the compile runs outside the Nix sandbox, in
+# ~/.cache/voice-pe-firmware.
+#
+# To update: bump `release` (and its hash), check ./voice-pe.yaml still merges onto the new
+# home-assistant-voice.yaml, bump the project version there, and run `voice-pe-firmware install`.
+{pkgs, ...}: let
+  network = import ../../../lib/network.nix;
+
+  # 26.11.0 builds its voice components from an unreleased ESPHome commit (wake word audio, first
+  # in ESPHome 2026.12) that nixpkgs' ESPHome can't compile. Nothing here could use that feature
+  # yet anyway: it needs HA 2026.12 and is disabled whenever a custom wake word is active.
+  release = "26.9.0";
+  firmwareSrc = pkgs.fetchFromGitHub {
+    owner = "esphome";
+    repo = "home-assistant-voice-pe";
+    rev = release;
+    hash = "sha256-KokV7zk8t2OAXgqTYt1ePV8KBJNpjgfhuH2eijJ97v8=";
+  };
+
+  # "Hey Google" (Tater Wake Words, MIT). HA can serve custom wake words, but the Voice PE only
+  # enables models compiled into its firmware, so it ships here.
+  wakeWordsRev = "9fdc1bf1fb42acb29f133e626a799932f0bafb03";
+  heyGoogleConfig = pkgs.fetchurl {
+    url = "https://raw.githubusercontent.com/TaterTotterson/Tater-Wake-Words/${wakeWordsRev}/microWakeWordsV6/hey_google.esphome.json";
+    hash = "sha256-MxYzaDgoSbTMsVWTGKpliJoGxys93JVGjD24yDduduE=";
+  };
+  heyGoogleModel = pkgs.fetchurl {
+    url = "https://raw.githubusercontent.com/TaterTotterson/Tater-Wake-Words/${wakeWordsRev}/microWakeWordsV6/hey_google.tflite";
+    hash = "sha256-4JXh34YwdTVQbaUP6OtV32jiPQsT8vCVrfLJpx8JVt8=";
+  };
+
+  configTree = pkgs.runCommand "voice-pe-config-${release}" {} ''
+    mkdir -p $out/wake_words
+    cp ${firmwareSrc}/home-assistant-voice.yaml $out/
+    chmod u+w $out/home-assistant-voice.yaml
+    substituteInPlace $out/home-assistant-voice.yaml --replace-fail \
+      '  - source:
+          type: git
+          url: https://github.com/esphome/home-assistant-voice-pe
+          ref: dev
+        components:
+          - voice_kit
+        refresh: 0s' \
+      '  - source:
+          type: local
+          path: ${firmwareSrc}/esphome/components
+        components:
+          - voice_kit'
+    cp -r ${firmwareSrc}/sounds $out/sounds
+    cp ${heyGoogleConfig} $out/wake_words/hey_google.json
+    cp ${heyGoogleModel} $out/wake_words/hey_google.tflite
+    cp ${./voice-pe.yaml} $out/voice-pe.yaml
+  '';
+
+  voiceIps = map (unit: unit.ip) (builtins.attrValues network.infra.voice);
+
+  voicePeFirmware = pkgs.writeShellApplication {
+    name = "voice-pe-firmware";
+    runtimeInputs = [pkgs.esphome pkgs.rsync];
+    text = ''
+      usage() {
+        echo "usage: voice-pe-firmware build" >&2
+        echo "       voice-pe-firmware install [ip ...]   (default: every Voice PE in lib/network.nix)" >&2
+        exit 2
+      }
+      [ $# -ge 1 ] || usage
+
+      work="''${XDG_CACHE_HOME:-$HOME/.cache}/voice-pe-firmware"
+      mkdir -p "$work"
+      # Refresh the config from the store, keeping ESPHome's build cache (.esphome) between runs.
+      rsync -a --delete --chmod=u+w --exclude .esphome ${configTree}/ "$work/"
+      cd "$work"
+
+      case "$1" in
+        build)
+          esphome compile voice-pe.yaml
+          ;;
+        install)
+          shift
+          if [ $# -eq 0 ]; then
+            set -- ${toString voiceIps}
+          fi
+          esphome compile voice-pe.yaml
+          for ip in "$@"; do
+            echo "== installing on $ip"
+            esphome upload --device "$ip" voice-pe.yaml
+          done
+          ;;
+        *)
+          usage
+          ;;
+      esac
+    '';
+  };
+in {
+  environment.systemPackages = [voicePeFirmware];
+}

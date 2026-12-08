@@ -1,0 +1,80 @@
+# Firmware for every Home Assistant Voice PE in the house: Nabu Casa's release config
+# (home-assistant-voice.yaml, pinned and copied in next to this file by ./default.nix) plus the
+# changes below. Device names come from the MAC (name_add_mac_suffix in the base config), so one
+# build serves every unit. Build and install with `voice-pe-firmware`.
+#
+# This replaces the stock factory wrapper (home-assistant-voice.factory.yaml). Kept from it: the
+# Bluetooth/serial Wi-Fi provisioning. Dropped: Nabu Casa's HTTP update check and beta switch,
+# which would offer to overwrite this build with stock, and the dashboard import pointer.
+
+substitutions:
+  # The base config fetches its sounds from the firmware repo's dev branch at build time. Use the
+  # copies from the pinned release instead.
+  jack_connected_sound_file: sounds/jack_connected.flac
+  jack_disconnected_sound_file: sounds/jack_disconnected.flac
+  mute_switch_on_sound_file: sounds/mute_switch_on.flac
+  mute_switch_off_sound_file: sounds/mute_switch_off.flac
+  timer_finished_sound_file: sounds/timer_finished.flac
+  wake_word_triggered_sound_file: sounds/wake_word_triggered.flac
+  center_button_press_sound_file: sounds/center_button_press.flac
+  center_button_double_press_sound_file: sounds/center_button_double_press.flac
+  center_button_triple_press_sound_file: sounds/center_button_triple_press.flac
+  center_button_long_press_sound_file: sounds/center_button_long_press.flac
+  factory_reset_initiated_sound_file: sounds/factory_reset_initiated.mp3
+  factory_reset_cancelled_sound_file: sounds/factory_reset_cancelled.mp3
+  factory_reset_confirmed_sound_file: sounds/factory_reset_confirmed.mp3
+  easter_egg_tick_sound_file: sounds/easter_egg_tick.mp3
+  easter_egg_tada_sound_file: sounds/easter_egg_tada.mp3
+  error_cloud_expired_sound_file: sounds/error_cloud_expired.mp3
+
+packages:
+  # From the factory wrapper: Bluetooth provisioning and the voice assistant can't share the radio,
+  # so the voice assistant waits for Bluetooth to switch off after Wi-Fi connects. This inline
+  # package has to come before the base config so its on_client_connected actions run first.
+  va_connected_wait_for_ble:
+    voice_assistant:
+      on_client_connected:
+        - wait_until:
+            not: ble.enabled
+        - delay: 2s
+    wifi:
+      on_disconnect:
+        - ble.enable:
+  base: !include home-assistant-voice.yaml
+
+esphome:
+  project:
+    name: joshsymonds.voice-pe
+    version: "26.9.0-1"
+
+# Wi-Fi provisioning over Bluetooth (HA's improv_ble) and USB serial, as on stock. Credentials
+# live in the device's flash, not here.
+wifi:
+  on_connect:
+    - delay: 5s  # Gives time for improv results to be transmitted
+    - ble.disable:
+    - script.execute: control_leds
+
+improv_serial:
+
+esp32_ble:
+  name: ha-voice-pe
+
+improv_ble:
+  authorizer: center_button
+  on_start:
+    - lambda: id(improv_ble_in_progress) = true;
+    - script.execute: control_leds
+  on_provisioned:
+    - lambda: id(improv_ble_in_progress) = false;
+    - script.execute: control_leds
+  on_stop:
+    - lambda: id(improv_ble_in_progress) = false;
+    - script.execute: control_leds
+
+micro_wake_word:
+  models:
+    # "Hey Google": community microWakeWord model (Tater Wake Words, MIT), trained on synthetic
+    # speech. Selectable in HA like the built-in wake words.
+    - model: wake_words/hey_google.json
+      id: hey_google

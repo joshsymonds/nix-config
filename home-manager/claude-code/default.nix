@@ -219,6 +219,14 @@
           # 0, and a step caller must wait in the foreground for its step.
           CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS = "0";
         };
+      # Auto-compact as a session nears 400k tokens rather than near the 1M
+      # window. From 2026-12-01 to 12-08 the requests over 400k were 11% of
+      # Opus requests and 25% of Fable's but 45% and 55% of their list cost,
+      # in 45 long sessions: each request re-reads the whole context. A
+      # setting, not CLAUDE_CODE_AUTO_COMPACT_WINDOW, so a running session
+      # can take it from settings.json; the env var would also override the
+      # /autocompact dialog.
+      autoCompactWindow = 400000;
     }
     # The /model picker lineup, replacing Claude Code's own. Its built-in
     # Fable row gives way to a server-supplied one, and on 2026-11-09 the

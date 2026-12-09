@@ -253,12 +253,18 @@ in {
       # cacheUrl is "http://host:port/cachename"; split into endpoint + cache.
       cacheName = lib.last (lib.splitString "/" cfg.publisher.cacheUrl);
       endpoint = lib.removeSuffix "/${cacheName}" cfg.publisher.cacheUrl;
+      pushFilter = import ./attic-push-filter.nix {inherit pkgs;};
 
       hookScript = pkgs.writeShellScript "upload-to-attic" ''
         set -eu
 
         # nix invokes the hook even when no outputs were produced (e.g. fixed-output failures).
         [ -n "''${OUT_PATHS:-}" ] || exit 0
+
+        # Drop paths never worth caching (see attic-push-filter.nix).
+        # $OUT_PATHS is intentionally word-split.
+        OUT_PATHS=$(${pushFilter} $OUT_PATHS | ${pkgs.coreutils}/bin/tr '\n' ' ')
+        [ -n "''${OUT_PATHS// /}" ] || exit 0
 
         if [ ! -r ${lib.escapeShellArg cfg.publisher.tokenFile} ]; then
           echo "atticd-push: token file unreadable: ${cfg.publisher.tokenFile}" >&2

@@ -719,6 +719,7 @@
           gemini-web = import ./tests/gemini-web.nix {pkgs = checkPkgs;};
           transcript-sync = import ./tests/transcript-sync.nix {pkgs = checkPkgs;};
           orrery-store-backup = import ./tests/orrery-store-backup.nix {pkgs = checkPkgs;};
+          attic-push-filter = import ./tests/attic-push-filter.nix {pkgs = checkPkgs;};
           orrery-alerts = import ./tests/orrery-alerts.nix {
             pkgs = checkPkgs;
             controller = self.nixosConfigurations.ultraviolet.config;

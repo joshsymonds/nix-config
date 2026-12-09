@@ -40,7 +40,8 @@ in
       || fail "db path is not the orrery store"
     yq -e '.dbs[0].truncate-page-n == -1' "$cfg" >/dev/null \
       || fail "truncate-page-n is not -1, so TRUNCATE checkpoints are not disabled"
-    yq -e '.dbs[0].monitor-interval == "1h"' "$cfg" >/dev/null || fail "monitor-interval is not 1h"
+    yq -e '.dbs[0].monitor-interval == "1m"' "$cfg" >/dev/null || fail "monitor-interval is not 1m"
+    yq -e '.l0-retention-check-interval == "1h"' "$cfg" >/dev/null || fail "l0-retention-check-interval is not 1h"
     yq -e '.dbs[0].replica.sync-interval == "1h"' "$cfg" >/dev/null || fail "replica sync-interval is not 1h"
     yq -e '(.levels | length) == 1' "$cfg" >/dev/null || fail "levels does not hold exactly one compaction level"
     yq -e '.levels[0].interval == "24h"' "$cfg" >/dev/null || fail "the compaction level is not 24h"

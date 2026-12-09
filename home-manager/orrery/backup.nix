@@ -39,19 +39,23 @@
   # Litestream's default, not off.
   #
   # Every local sync of the WAL (monitor-interval) becomes one level-0 file on
-  # the replica, whatever the sync-interval, so both are hourly: at the 1s
-  # defaults the replica took a file a second and kept the NAS disks seeking.
-  # Litestream holds a read transaction between syncs, so the WAL grows for up
-  # to an hour before it is checkpointed. One daily compaction level replaces
-  # the default 30s/5m/1h levels, which would each copy every hourly file.
+  # the replica, whatever the sync-interval. At the 1s defaults the replica took
+  # a file a second and kept the NAS disks seeking. The WAL syncs every minute
+  # and the replica uploads hourly, so the NAS sees one burst of about 60 files
+  # an hour. monitor-interval stays short because Litestream only takes its
+  # read lock on the first sync: until then orreryd can restart the WAL, which
+  # forces a full snapshot, and between syncs the WAL cannot be checkpointed.
+  # One daily compaction level replaces the default 30s/5m/1h levels, which
+  # would each rewrite the hourly uploads.
   litestreamConfig = (pkgs.formats.yaml {}).generate "orrery-litestream.yml" {
     snapshot.retention = "336h";
     levels = [{interval = "24h";}];
+    l0-retention-check-interval = "1h";
     dbs = [
       {
         path = "$HOME/.local/state/orrery/orrery.db";
         truncate-page-n = -1;
-        monitor-interval = "1h";
+        monitor-interval = "1m";
         replica = {
           type = "file";
           path = "/mnt/claude/${hostname}/orrery-litestream";

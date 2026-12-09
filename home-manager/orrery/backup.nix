@@ -34,18 +34,28 @@
       rsync --archive --no-owner --no-group --ignore-existing --exclude='.blob-*' "$source/" "$dest/"
     '';
   };
-  # Continuous replication of the store to the NAS as a Litestream file replica.
+  # Hourly replication of the store to the NAS as a Litestream file replica.
   # A negative truncate-page-n skips TRUNCATE checkpoints; 0 would mean
   # Litestream's default, not off.
+  #
+  # Every local sync of the WAL (monitor-interval) becomes one level-0 file on
+  # the replica, whatever the sync-interval, so both are hourly: at the 1s
+  # defaults the replica took a file a second and kept the NAS disks seeking.
+  # Litestream holds a read transaction between syncs, so the WAL grows for up
+  # to an hour before it is checkpointed. One daily compaction level replaces
+  # the default 30s/5m/1h levels, which would each copy every hourly file.
   litestreamConfig = (pkgs.formats.yaml {}).generate "orrery-litestream.yml" {
     snapshot.retention = "336h";
+    levels = [{interval = "24h";}];
     dbs = [
       {
         path = "$HOME/.local/state/orrery/orrery.db";
         truncate-page-n = -1;
+        monitor-interval = "1h";
         replica = {
           type = "file";
           path = "/mnt/claude/${hostname}/orrery-litestream";
+          sync-interval = "1h";
         };
       }
     ];

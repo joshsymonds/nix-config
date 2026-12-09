@@ -214,15 +214,21 @@ case "$2" in
     # refuses a launch with no placement, in the region's own directory.
     # quota-<spot|on-demand> refuses every launch of that market in that region,
     # placed or not, with the market's quota error.
+    # no-capacity-<type>-<zone> refuses a placed launch of that type alone in that
+    # zone with the capacity error.
     zone=
     market=on-demand
+    prev=
+    rtype=
     for a in "$@"; do
       case "$a" in
         AvailabilityZone=*) zone=${a#AvailabilityZone=} ;;
         --instance-market-options) market=spot ;;
       esac
+      if [ "$prev" = --instance-type ]; then rtype=$a; fi
+      prev=$a
     done
-    if [ -n "$zone" ] && [ -e "$rdir/no-capacity-$zone" ]; then
+    if [ -n "$zone" ] && { [ -e "$rdir/no-capacity-$zone" ] || [ -e "$rdir/no-capacity-$rtype-$zone" ]; }; then
       echo "An error occurred (InsufficientInstanceCapacity) when calling the RunInstances operation: We currently do not have sufficient capacity in the Availability Zone you requested ($zone)." >&2
       exit 1
     fi
@@ -476,7 +482,7 @@ echo snap-0feed00000000001
 COLDSTUB
 
 cat >"$STUB_FIXTURES/classes.json" <<'FIXTURE'
-{"commonframe-gate":{"instanceType":"c8a.4xlarge","diskGb":80,"spot":true,"idleMinutes":60,"maxHours":24},"muniment-runner":{"instanceType":"m8a.2xlarge","diskGb":200,"spot":false,"idleMinutes":30,"maxHours":12,"cache":true},"reboot-probe":{"instanceType":"c8a.large","diskGb":40,"spot":false,"idleMinutes":30,"maxHours":12,"reboot":true}}
+{"commonframe-gate":{"instanceType":"c8a.4xlarge","diskGb":80,"spot":true,"idleMinutes":60,"maxHours":24},"muniment-runner":{"instanceType":"m8a.2xlarge","diskGb":200,"spot":false,"idleMinutes":30,"maxHours":12,"cache":true},"reboot-probe":{"instanceType":"c8a.large","diskGb":40,"spot":false,"idleMinutes":30,"maxHours":12,"reboot":true},"wide-gate":{"instanceType":"c8a.4xlarge","diskGb":80,"spot":true,"idleMinutes":10,"maxHours":24,"spotFallbackTypes":["c7a.4xlarge","r9z.4xlarge"]}}
 FIXTURE
 
 # The boot ids a box reports before and after its reboot.
@@ -487,7 +493,7 @@ printf '%s\n' "$BOOT_AFTER" >"$STUB_FIXTURES/boot-id-after"
 
 # The default vCPU count of each type the cases launch, read by the launcher's
 # pre-flight in the first region offering the type.
-for spec in c8a.4xlarge:16 c8a.large:2 c8a.8xlarge:32 m8a.2xlarge:8 m8a.large:2 g4dn.xlarge:4 g6.xlarge:4; do
+for spec in c7a.4xlarge:16 c8a.4xlarge:16 c8a.large:2 c8a.8xlarge:32 m8a.2xlarge:8 m8a.large:2 g4dn.xlarge:4 g6.xlarge:4; do
   itype=${spec%:*}
   printf '{"InstanceTypes":[{"InstanceType":"%s","VCpuInfo":{"DefaultVCpus":%s}}]}\n' "$itype" "${spec#*:}" >"$STUB_FIXTURES/instance-types-$itype.json"
 done
@@ -593,7 +599,16 @@ FIXTURE
 
 # eu-west-1 offers none of the classes' and ad-hoc types above, so every existing
 # case keeps its call list; it offers g4dn.xlarge in three zones, unsorted.
-for itype in c8a.4xlarge c8a.large m8a.2xlarge m8a.large g6.xlarge p5.48xlarge; do
+# wide-gate's fallback c7a.4xlarge is offered in Oregon only, in two zones, and its
+# fallback r9z.4xlarge in neither region.
+cat >"$STUB_FIXTURES/offerings-c7a.4xlarge.json" <<'FIXTURE'
+{"InstanceTypeOfferings":[
+{"InstanceType":"c7a.4xlarge","Location":"us-west-2b","LocationType":"availability-zone"},
+{"InstanceType":"c7a.4xlarge","Location":"us-west-2a","LocationType":"availability-zone"}
+]}
+FIXTURE
+echo '{"InstanceTypeOfferings":[]}' >"$STUB_FIXTURES/offerings-r9z.4xlarge.json"
+for itype in c7a.4xlarge r9z.4xlarge c8a.4xlarge c8a.large m8a.2xlarge m8a.large g6.xlarge p5.48xlarge; do
   echo '{"InstanceTypeOfferings":[]}' >"$STUB_FIXTURES/eu-west-1/offerings-$itype.json"
 done
 cat >"$STUB_FIXTURES/eu-west-1/offerings-g4dn.xlarge.json" <<'FIXTURE'
@@ -1642,6 +1657,45 @@ expect_placements "up commonframe-gate --spot-only placing first try" "zone us-w
 expect_run_count "up commonframe-gate --spot-only placing first try" 1
 expect_userdata "up commonframe-gate --spot-only placing first try" "$name"
 expect_no_fixed "terminate-instances" "up commonframe-gate --spot-only placing first try terminates nothing"
+clear_faults
+
+# A class with spot fallback types tries its own type's spot zones first, then each
+# fallback type's, in the class's order. A fallback no region offers is skipped
+# with a note, and a fallback type passes the vCPU cap before its first attempt.
+: >"$STUB_FIXTURES/no-capacity-c8a.4xlarge-us-west-2a"
+: >"$STUB_FIXTURES/no-capacity-c8a.4xlarge-us-west-2b"
+: >"$STUB_FIXTURES/no-capacity-c8a.4xlarge-us-west-2c"
+run up wide-gate --spot-only
+expect_status 0 "up wide-gate --spot-only with its own type out of spot capacity"
+expect_out '^market spot us-west-2a c7a\.4xlarge$' "up wide-gate on a fallback type names the type in its market line"
+expect_out '^wide-gate-[a-z0-9]{3} ready$' "up wide-gate on a fallback type prints the ready line"
+expect_placements "up wide-gate on a fallback type" \
+  "zone us-west-2a spot" "zone us-west-2b spot" "zone us-west-2c spot" "zone us-west-2a spot"
+expect_run_count "up wide-gate on a fallback type" 4
+[ "$(grep '^aws ec2 run-instances ' "$STUB_LOG" | grep -o -- '--instance-type [^ ]*' | cut -d' ' -f2 | tr '\n' ' ')" = \
+  "c8a.4xlarge c8a.4xlarge c8a.4xlarge c7a.4xlarge " ] ||
+  fail "up wide-gate on a fallback type: run-instances types are not three c8a.4xlarge then c7a.4xlarge"
+expect_err 'no spot capacity for c8a\.4xlarge in us-west-2c$' "up wide-gate names the class type's last full zone"
+expect_err 'no region offers the spot fallback type r9z\.4xlarge; skipping it' "up wide-gate notes the fallback no region offers"
+expect_log 'describe-instance-types --output json --instance-types c7a\.4xlarge' "up wide-gate checks the vCPU cap for the fallback type"
+expect_no_fixed "terminate-instances" "up wide-gate on a fallback type terminates nothing"
+clear_faults
+
+# Every type out of spot capacity: the launch fails and names the fallbacks.
+for z in us-west-2a us-west-2b us-west-2c; do : >"$STUB_FIXTURES/no-capacity-$z"; done
+run up wide-gate --spot-only
+expect_nonzero "up wide-gate --spot-only with every type out of spot capacity"
+expect_run_count "up wide-gate --spot-only with every type out of spot capacity" 5
+expect_err 'no region could launch c8a\.4xlarge or its fallback types \(c7a\.4xlarge r9z\.4xlarge\) as spot; nothing was launched' "up wide-gate with every type full names its fallbacks"
+expect_no_out '^market ' "up wide-gate with every type full prints no market line"
+clear_faults
+
+# --type names the one type a class's box runs on, so no fallback type is looked up.
+run up wide-gate --type c8a.8xlarge --spot-only
+expect_status 0 "up wide-gate --type c8a.8xlarge --spot-only"
+expect_out '^market spot us-west-2a$' "up wide-gate --type launches its own type"
+expect_no_log 'Values=(c7a|r9z)\.4xlarge' "up wide-gate --type looks up no fallback type"
+expect_no_fixed "--instance-type c7a.4xlarge" "up wide-gate --type launches no fallback type"
 clear_faults
 
 # up --spot-only on a spot-false class is refused before any AWS, Tailscale, ssh or

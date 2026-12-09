@@ -142,6 +142,14 @@ region_spot_price() {
   printf '%s\n' "${prices[@]}" | sort -n | head -n 1
 }
 
+# offered_zones <region> <type>: prints the zones of region offering type, sorted,
+# one per line, and nothing when it offers none.
+offered_zones() {
+  ec2_in "$1" describe-instance-type-offerings --output json --location-type availability-zone \
+    --filters "Name=instance-type,Values=$2" |
+    jq -r '[.InstanceTypeOfferings[].Location] | sort | .[]'
+}
+
 # rank_spot_regions <type> <region>...: prints the regions highest spot placement
 # score first, from one score lookup in us-west-2. A score tie goes to the region
 # with the lower spot price, read only for the tied regions; a price tie keeps the
@@ -553,7 +561,8 @@ check_vcpu_cap() {
 # ad-hoc box implies --spot.
 cmd_up() {
   local class="" type="" disk="" spot=no spot_only=no timeout
-  local classes row itype disk_gb spot_req max_hours reboot_req cache_req fleet_class prefix
+  local classes row itype disk_gb spot_req max_hours reboot_req cache_req fleet_class prefix fallbacks=""
+  local atype
   local known_dir deadline suffix name toplevel base_path id=""
   local boot_before boot_after switch_status failed_units
   local zone_list zone r kind aregion attempt reply run_status market_line
@@ -615,12 +624,15 @@ cmd_up() {
   if [ -n "$class" ]; then
     classes=$(nix eval --json "$flake#ec2Classes") || die "cannot evaluate ec2Classes in $flake"
     row=$(jq -r --arg c "$class" '
-      if has($c) then .[$c] | [.instanceType, .diskGb, (if .spot then "yes" else "no" end), .maxHours, (if .reboot then "yes" else "no" end), (if .cache then "yes" else "no" end)] | @tsv
+      if has($c) then .[$c] | [.instanceType, .diskGb, (if .spot then "yes" else "no" end), .maxHours, (if .reboot then "yes" else "no" end), (if .cache then "yes" else "no" end), ((.spotFallbackTypes // []) | join(" "))] | @tsv
       else empty end' <<<"$classes") || die "cannot read the class data"
     [ -n "$row" ] || die "unknown class: $class (see: ec2 help)"
-    IFS=$'\t' read -r itype disk_gb spot_req max_hours reboot_req cache_req <<<"$row"
+    IFS=$'\t' read -r itype disk_gb spot_req max_hours reboot_req cache_req fallbacks <<<"$row"
+    # --type names the one type the box runs on, so it replaces the class's
+    # spot fallback types too.
     if [ -n "$type" ]; then
       itype=$type
+      fallbacks=""
     fi
     if [ "$spot_only" = yes ] && [ "$spot_req" != yes ]; then
       die "$class is not a spot class; --spot-only needs one"
@@ -660,32 +672,55 @@ cmd_up() {
 
   # The walk runs over the regions in order. A spot launch tries the regions
   # offering the type in spot placement score order, each one's zones in sorted
-  # order, as spot. Then, for every launch, the regions offering the type are
-  # ranked by on-demand price, cheapest first, and each one's zones as on-demand,
-  # placed, then its one on-demand attempt with no placement. A region offering
-  # no zone for the type gets no attempt. A spot-only launch makes the spot attempts
-  # alone.
-  local ranked spot_ranked
-  local -a offering=() od_regions=() spot_regions=()
-  local -A region_zones=() quota_skip=()
+  # order, as spot; then, for a class with spot fallback types, the same for each
+  # fallback type in the class's order. Then, for every launch, the regions
+  # offering the type are ranked by on-demand price, cheapest first, and each one's
+  # zones as on-demand, placed, then its one on-demand attempt with no placement.
+  # On-demand runs the class's own type only. A region offering no zone for a type
+  # gets no attempt of it, and a fallback type no region offers is skipped with a
+  # note. A spot-only launch makes the spot attempts alone.
+  local ranked spot_ranked fallback
+  local -a offering=() od_regions=() spot_regions=() fb_offering=()
+  local -A region_zones=() quota_skip=() fb_zones=() cap_checked=()
   for r in "${regions[@]}"; do
-    zone_list=$(ec2_in "$r" describe-instance-type-offerings --output json --location-type availability-zone \
-      --filters "Name=instance-type,Values=$itype" |
-      jq -r '[.InstanceTypeOfferings[].Location] | sort | .[]') ||
-      die "cannot list the zones offering $itype in $r"
+    zone_list=$(offered_zones "$r" "$itype") || die "cannot list the zones offering $itype in $r"
     [ -n "$zone_list" ] || continue
     offering+=("$r")
     region_zones[$r]=$zone_list
   done
   [ ${#offering[@]} -gt 0 ] || die "no region offers $itype"
   check_vcpu_cap "$itype" "${offering[0]}"
+  cap_checked[$itype]=yes
   if [ "$spot_req" = yes ]; then
     spot_ranked=$(rank_spot_regions "$itype" "${offering[@]}") || die "cannot order the regions offering $itype for spot"
     readarray -t spot_regions <<<"$spot_ranked"
     for r in "${spot_regions[@]}"; do
       readarray -t zones <<<"${region_zones[$r]}"
       for zone in "${zones[@]}"; do
-        spot_attempts+=("spot $r $zone")
+        spot_attempts+=("spot $itype $r $zone")
+      done
+    done
+    for fallback in $fallbacks; do
+      fb_offering=()
+      fb_zones=()
+      for r in "${regions[@]}"; do
+        zone_list=$(offered_zones "$r" "$fallback") || die "cannot list the zones offering $fallback in $r"
+        [ -n "$zone_list" ] || continue
+        fb_offering+=("$r")
+        fb_zones[$r]=$zone_list
+      done
+      if [ ${#fb_offering[@]} -eq 0 ]; then
+        echo "ec2: no region offers the spot fallback type $fallback; skipping it" >&2
+        continue
+      fi
+      spot_ranked=$(rank_spot_regions "$fallback" "${fb_offering[@]}") ||
+        die "cannot order the regions offering $fallback for spot"
+      readarray -t spot_regions <<<"$spot_ranked"
+      for r in "${spot_regions[@]}"; do
+        readarray -t zones <<<"${fb_zones[$r]}"
+        for zone in "${zones[@]}"; do
+          spot_attempts+=("spot $fallback $r $zone")
+        done
       done
     done
   fi
@@ -695,20 +730,25 @@ cmd_up() {
     for r in "${od_regions[@]}"; do
       readarray -t zones <<<"${region_zones[$r]}"
       for zone in "${zones[@]}"; do
-        od_attempts+=("on-demand $r $zone")
+        od_attempts+=("on-demand $itype $r $zone")
       done
-      od_attempts+=("on-demand $r")
+      od_attempts+=("on-demand $itype $r")
     done
   fi
   attempts=("${spot_attempts[@]}" "${od_attempts[@]}")
 
   runerr=$(mktemp) || die "cannot create a temp file"
   for attempt in "${attempts[@]}"; do
-    read -r kind aregion zone <<<"$attempt"
+    read -r kind atype aregion zone <<<"$attempt"
     # A market that hit its quota in a region is skipped there for the rest of
     # the walk, placed and unplaced alike.
     if [ -n "${quota_skip[$kind:$aregion]:-}" ]; then
       continue
+    fi
+    # A spot fallback type passes the warden's vCPU cap before its first attempt.
+    if [ -z "${cap_checked[$atype]:-}" ]; then
+      check_vcpu_cap "$atype" "$aregion"
+      cap_checked[$atype]=yes
     fi
     # The region's base AMI and security group are found, or built, the first time
     # the walk reaches the region. A launch gets its name, Tailscale key and
@@ -734,6 +774,9 @@ cmd_up() {
     if [ "$kind" = spot ]; then
       market=(--instance-market-options 'MarketType=spot,SpotOptions={SpotInstanceType=one-time,InstanceInterruptionBehavior=terminate}')
       market_line="market spot $zone"
+      if [ "$atype" != "$itype" ]; then
+        market_line="$market_line $atype"
+      fi
     else
       market_line="market on-demand"
     fi
@@ -747,7 +790,7 @@ cmd_up() {
     set_note_traps
     run_status=0
     reply=$(trap '' HUP INT TERM; ec2_in "$aregion" run-instances --output text --query 'Instances[0].InstanceId' \
-      --image-id "${region_ami[$aregion]}" --instance-type "$itype" --count 1 \
+      --image-id "${region_ami[$aregion]}" --instance-type "$atype" --count 1 \
       --block-device-mappings "DeviceName=/dev/xvda,Ebs={VolumeSize=$disk_gb,VolumeType=gp3,DeleteOnTermination=true}" \
       --network-interfaces "DeviceIndex=0,AssociatePublicIpAddress=true,Groups=${region_sg[$aregion]}" \
       --metadata-options 'HttpTokens=required,HttpPutResponseHopLimit=1,HttpEndpoint=enabled' \
@@ -789,7 +832,7 @@ cmd_up() {
     if grep -q InsufficientInstanceCapacity "$runerr"; then
       client_token=""
       client_region=""
-      echo "ec2: no $kind capacity for $itype in ${zone:-$aregion}" >&2
+      echo "ec2: no $kind capacity for $atype in ${zone:-$aregion}" >&2
       exit_if_signalled
       continue
     fi
@@ -807,7 +850,7 @@ cmd_up() {
     if grep -q -E 'MaxSpotInstanceCountExceeded|VcpuLimitExceeded' "$runerr"; then
       client_token=""
       client_region=""
-      echo "ec2: $kind quota reached for $itype in $aregion; skipping its $kind attempts there" >&2
+      echo "ec2: $kind quota reached for $atype in $aregion; skipping its $kind attempts there" >&2
       quota_skip[$kind:$aregion]=yes
       exit_if_signalled
       continue
@@ -820,6 +863,9 @@ cmd_up() {
   runerr=""
   if [ -z "$id" ]; then
     if [ "$spot_only" = yes ]; then
+      if [ -n "$fallbacks" ]; then
+        die "no region could launch $itype or its fallback types ($fallbacks) as spot; nothing was launched"
+      fi
       die "no region could launch $itype as spot; nothing was launched"
     fi
     die "no region could launch $itype; nothing was launched"
@@ -923,7 +969,7 @@ after the box ends.
 
 USAGE
   printf 'Classes (from %s):\n' "$flake"
-  jq -r 'to_entries[] | "  \(.key)  \(.value.instanceType)  disk \(.value.diskGb) GB  spot \(if .value.spot then "yes" else "no" end)  idle \(.value.idleMinutes) min  max \(.value.maxHours) h"' <<<"$classes"
+  jq -r 'to_entries[] | "  \(.key)  \(.value.instanceType)\(if (.value.spotFallbackTypes // []) == [] then "" else " (spot fallback \(.value.spotFallbackTypes | join(", ")))" end)  disk \(.value.diskGb) GB  spot \(if .value.spot then "yes" else "no" end)  idle \(.value.idleMinutes) min  max \(.value.maxHours) h"' <<<"$classes"
 }
 
 # An interrupt exits nonzero, so on_exit terminates a launched instance.

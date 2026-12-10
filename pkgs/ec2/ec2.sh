@@ -789,7 +789,10 @@ cmd_up() {
     signalled=""
     set_note_traps
     run_status=0
-    reply=$(trap '' HUP INT TERM; ec2_in "$aregion" run-instances --output text --query 'Instances[0].InstanceId' \
+    # One attempt per call: the CLI's own retries resend a capacity refusal
+    # (InsufficientInstanceCapacity) twice more under the same token, which only
+    # delays the walk to the next zone, type or region.
+    reply=$(trap '' HUP INT TERM; AWS_MAX_ATTEMPTS=1 ec2_in "$aregion" run-instances --output text --query 'Instances[0].InstanceId' \
       --image-id "${region_ami[$aregion]}" --instance-type "$atype" --count 1 \
       --block-device-mappings "DeviceName=/dev/xvda,Ebs={VolumeSize=$disk_gb,VolumeType=gp3,DeleteOnTermination=true}" \
       --network-interfaces "DeviceIndex=0,AssociatePublicIpAddress=true,Groups=${region_sg[$aregion]}" \

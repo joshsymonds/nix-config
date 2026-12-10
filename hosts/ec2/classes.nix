@@ -19,10 +19,12 @@
   };
 
   orrery-gate = {
-    instanceType = "c8a.16xlarge";
-    # Tried as spot, in this order, when c8a.16xlarge has no spot capacity in any
-    # zone; the box never falls back to on-demand.
-    spotFallbackTypes = ["c7a.16xlarge" "c8i.16xlarge"];
+    # 64 real AMD cores in each type. m8a.16xlarge first: c8a.16xlarge spot was
+    # reclaimed a median 11 minutes after launch in December 2026, so it is tried
+    # last. The others are tried as spot, in this order, when the one before has no
+    # spot capacity in any zone; the box never falls back to on-demand.
+    instanceType = "m8a.16xlarge";
+    spotFallbackTypes = ["r8a.16xlarge" "c7a.16xlarge" "m7a.16xlarge" "r7a.16xlarge" "c8a.16xlarge"];
     diskGb = 200;
     spot = true;
     cache = true;

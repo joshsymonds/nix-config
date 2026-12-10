@@ -1,7 +1,7 @@
 resource "aws_budgets_budget" "fleet" {
   name         = "ec2-fleet"
   budget_type  = "COST"
-  limit_amount = "600"
+  limit_amount = "1200"
   limit_unit   = "USD"
   time_unit    = "MONTHLY"
 

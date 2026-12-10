@@ -3,6 +3,9 @@ locals {
     "c8a.medium", "c8a.large", "c8a.xlarge", "c8a.2xlarge", "c8a.4xlarge", "c8a.8xlarge", "c8a.12xlarge", "c8a.16xlarge",
     "m8a.medium", "m8a.large", "m8a.xlarge", "m8a.2xlarge", "m8a.4xlarge", "m8a.8xlarge", "m8a.12xlarge", "m8a.16xlarge",
     "r8a.medium", "r8a.large", "r8a.xlarge", "r8a.2xlarge", "r8a.4xlarge", "r8a.8xlarge", "r8a.12xlarge", "r8a.16xlarge",
+    # The orrery-gate box's other 64-vCPU x86 spot pools: c8a.16xlarge spot is scarce and reclaimed within minutes, so
+    # the box is tried across these too. The Intel types are allowed but not in the class (32 cores with hyperthreads).
+    "c7a.16xlarge", "m7a.16xlarge", "r7a.16xlarge", "c8i.16xlarge", "c7i.16xlarge",
     "g4dn.xlarge", "g4dn.2xlarge", "g4dn.4xlarge", "g6.xlarge", "g6.2xlarge",
   ]
 }

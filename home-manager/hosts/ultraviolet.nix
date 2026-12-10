@@ -1,8 +1,34 @@
 {
   config,
+  lib,
   pkgs,
   ...
-}: {
+}: let
+  # The agent each orreryd epic role runs under: haiku-medium implements,
+  # sonnet-high-ro verifies and judges, opus plans and releases.
+  orreryRoleAgents = {
+    planner = "opus-high-ro";
+    implementer = "haiku-medium";
+    verifier = "sonnet-high-ro";
+    judge = "sonnet-high-ro";
+    release = "opus-high";
+    integrator = "opus-high";
+    orchestrator = "opus-high-ro";
+    attempt = "opus-high";
+    test_runner = "sonnet-low";
+    scout = "haiku-high-ro";
+    steelman = "fable-high-ro";
+  };
+
+  # Orrery's role file (contract orrery-0668c87/orrery-roles): every profile agent
+  # by its own name, each epic role above as its agent's role, and `director`
+  # with nothing set, which leaves a Director conversation's argv as it is.
+  inherit (import ../claude-code/role-agents.nix {inherit lib pkgs;}) profileRoles;
+  orreryRoleDefinitions =
+    profileRoles
+    // lib.mapAttrs (_: agent: profileRoles.${agent}) orreryRoleAgents
+    // {director.harness = "claude";};
+in {
   imports = [
     ../headless-x86_64-linux.nix
     ../claude-code/transcripts.nix
@@ -49,21 +75,15 @@
     inetutils
   ];
 
-  # The agent each orreryd epic role runs under: haiku-medium implements,
-  # sonnet-high-ro verifies and judges, opus plans and releases.
-  programs.orrery.roles = {
-    planner = "opus-high-ro";
-    implementer = "haiku-medium";
-    verifier = "sonnet-high-ro";
-    judge = "sonnet-high-ro";
-    release = "opus-high";
-    integrator = "opus-high";
-    orchestrator = "opus-high-ro";
-    attempt = "opus-high";
-    test_runner = "sonnet-low";
-    scout = "haiku-high-ro";
-    steelman = "fable-high-ro";
-  };
+  # Both role files are written here, not through programs.orrery.roles, while
+  # orrery-roles releases (its D1): the orreryd before it reads roles.toml, the
+  # one after reads role-definitions.toml, and the release retypes that option.
+  # Once orrery-roles' after-release check passes, the definitions move onto the
+  # retyped option and roles.toml goes.
+  xdg.configFile."orrery/roles.toml".source =
+    (pkgs.formats.toml {}).generate "orrery-roles.toml" orreryRoleAgents;
+  xdg.configFile."orrery/role-definitions.toml".source =
+    (pkgs.formats.toml {}).generate "orrery-role-definitions.toml" orreryRoleDefinitions;
 
   programs.git.settings.user.signingkey = "0x374165B74CF6A70C";
 

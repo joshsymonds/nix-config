@@ -125,22 +125,20 @@
   # dispatch: phone notifications, cloud routines, scheduled prompts, design
   # projects, and host-rendered findings that would bypass the dispatcher.
   # Every profile except the Orchestrator's writing variant is a leaf.
-  leafDenylistTools = "Agent, SendMessage, ListAgents, TaskStop, Skill, EnterWorktree, ExitWorktree, PushNotification, RemoteTrigger, CronCreate, CronDelete, CronList, DesignSync, ReportFindings";
+  # A writing leaf keeps its editing tools and loses only these.
+  leafDenylist = ["Agent" "SendMessage" "ListAgents" "TaskStop" "Skill" "EnterWorktree" "ExitWorktree" "PushNotification" "RemoteTrigger" "CronCreate" "CronDelete" "CronList" "DesignSync" "ReportFindings"];
 
   # The read-only denylist. `disallowedTools` is resolved before any `tools`
   # allowlist (Claude Code sub-agents reference), so this removes the
   # mutating tools outright: file edits, every MCP server (shimmer reaches
   # Jira, GitLab, Todoist, Monarch — all write-capable), and the leaf tools
   # above, whose Agent entry stops sub-dispatch of a writing agent.
-  profileAgentDenylist = "disallowedTools: Edit, Write, NotebookEdit, mcp__*, ${leafDenylistTools}";
-
-  # A writing leaf keeps its editing tools and loses only the leaf tools.
-  leafAgentDenylist = "disallowedTools: ${leafDenylistTools}";
+  profileAgentDeny = ["Edit" "Write" "NotebookEdit" "mcp__*"] ++ leafDenylist;
 
   # The Orchestrator's writing variant is the one Claude Code profile that
   # dispatches and stops children. It sends no messages (see its directive).
   orchestratorProfile = "opus-high";
-  orchestratorAgentDenylist = "disallowedTools: SendMessage, ListAgents";
+  orchestratorAgentDeny = ["SendMessage" "ListAgents"];
 
   # The Director spawns the Orchestrator as a named teammate, so its final
   # message is already delivered to the Director when it finishes. Mid-effort
@@ -192,12 +190,15 @@
     "require one of these, stop and report instead of running it."
   ];
 
-  # The description is quoted because it contains a colon; an unquoted YAML
-  # plain scalar cannot carry ": ".
-  mkProfileAgent = profile: readonly: let
+  # A profile agent's parts: the model id, effort, disallowedTools and body that
+  # both its Claude Code subagent file and its Orrery role carry, so the two
+  # cannot drift apart.
+  profileAgentParts = profile: readonly: let
     spec = roleProfiles.${profile};
+    orchestrator = !readonly && profile == orchestratorProfile;
+  in {
     inherit (spec) effort;
-    agentName = profileAgentName profile readonly;
+    inherit orchestrator;
     # The model id the Claude Code agent sends. It carries [1m] for the reason
     # attainModel does in default.nix: behind patchbay's base URL Claude Code
     # takes Claude 5 models for 200k, and a child opens ~150k deep, so a bare
@@ -205,36 +206,61 @@
     # suffix is stripped client-side and adds the context-1m beta.
     model = "${spec.claudeModel}[1m]";
     description = spec.claudeModel;
-    orchestrator = !readonly && profile == orchestratorProfile;
+    deny =
+      if readonly
+      then profileAgentDeny
+      else if orchestrator
+      then orchestratorAgentDeny
+      else leafDenylist;
+    body =
+      if readonly
+      then readonlyDirective
+      else if orchestrator
+      then orchestratorDirective
+      else ["You are a model-profile agent. Follow the contract and brief given in your prompt exactly."];
+  };
+
+  # The description is quoted because it contains a colon; an unquoted YAML
+  # plain scalar cannot carry ": ".
+  mkProfileAgent = profile: readonly: let
+    parts = profileAgentParts profile readonly;
+    agentName = profileAgentName profile readonly;
   in
     pkgs.writeText "role-agent-${agentName}.md" (lib.concatStringsSep "\n" (
       [
         "---"
         "name: ${agentName}"
-        ''description: "Model profile: ${description} at ${effort} effort via patchbay${lib.optionalString readonly ", read-only advisory variant"}"''
-        "model: ${model}"
-        "effort: ${effort}"
-      ]
-      ++ (
-        if readonly
-        then [profileAgentDenylist]
-        else if orchestrator
-        then [orchestratorAgentDenylist]
-        else [leafAgentDenylist]
-      )
-      ++ [
+        ''description: "Model profile: ${parts.description} at ${parts.effort} effort via patchbay${lib.optionalString readonly ", read-only advisory variant"}"''
+        "model: ${parts.model}"
+        "effort: ${parts.effort}"
+        "disallowedTools: ${lib.concatStringsSep ", " parts.deny}"
         "---"
         ""
       ]
-      ++ (
-        if readonly
-        then readonlyDirective
-        else if orchestrator
-        then orchestratorDirective
-        else ["You are a model-profile agent. Follow the contract and brief given in your prompt exactly."]
-      )
+      ++ parts.body
       ++ [""]
     ));
+
+  # The same profile agent as an Orrery role (contract orrery-0668c87/orrery-roles):
+  # the agent file's model, effort and body as prompt, no allow list, and its
+  # disallowedTools as the deny list.
+  mkProfileRole = profile: readonly: let
+    parts = profileAgentParts profile readonly;
+  in {
+    harness = "claude";
+    inherit (parts) model effort;
+    prompt = lib.concatStringsSep "\n" parts.body;
+    tools.deny = parts.deny;
+  };
+
+  # Every profile agent, writing and -ro, as Orrery roles keyed by agent name.
+  profileRoles = lib.listToAttrs (lib.concatMap (
+    profile:
+      map (readonly: {
+        name = profileAgentName profile readonly;
+        value = mkProfileRole profile readonly;
+      }) [false true]
+  ) (lib.attrNames roleProfiles));
 
   # Both variants of every profile, as linkFarm entries.
   profileAgentEntries = lib.concatMap (

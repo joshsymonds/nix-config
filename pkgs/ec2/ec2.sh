@@ -11,23 +11,39 @@ warden_vcpu_cap=128
 
 # launched is the instance cmd_up started and has not finished deploying;
 # launched_region is the region it runs in; userdata is the temp file holding
-# the auth key until run-instances reads it; runerr is the temp file holding the
-# stderr of run-instances. client_token is the --client-token of the run-instances
-# call that failed without a known refusal, and client_region the region it ran in;
-# lookup_interval is the seconds between the lookups for that token.
+# the auth key until the launch is placed; ltdata is the temp file holding the
+# launch template data, and so the auth key, until create-launch-template reads it;
+# runerr is the temp file holding the stderr of a launch call. template is the
+# launch template made for a create-fleet call and not yet deleted, and
+# template_region the region it is in.
 launched=""
 launched_region=""
 userdata=""
+ltdata=""
 runerr=""
-client_token=""
-client_region=""
+template=""
+template_region=""
+# lookup_region, lookup_what and lookup_filters name the box a launch call may have
+# started when it failed without a known answer (arm_lookup); lookup_interval is
+# the seconds between the lookups for it.
+lookup_region=""
+lookup_what=""
+lookup_filters=()
 lookup_interval=""
-# signalled is the exit status of a HUP, INT or TERM noted while run-instances runs.
+# signalled is the exit status of a HUP, INT or TERM noted while a launch call runs.
 signalled=""
 # base_ami is the AMI ensure_base_ami found or built; region_ami and region_sg
-# hold each region's base AMI and security group once the walk reaches it.
+# hold each region's base AMI and security group once the launch reaches it;
+# subnet_of, zone_of and subnets_read hold each region's default subnets
+# (resolve_subnets).
 base_ami=""
-declare -A region_ami=() region_sg=()
+declare -A region_ami=() region_sg=() subnet_of=() zone_of=() subnets_read=()
+# fleet_capacity_codes are the create-fleet error codes that mean a spot pool could
+# not be placed for want of capacity, a quota or a constraint of its zone, so the
+# launch goes on to the next region: capacity refusals (InsufficientInstanceCapacity,
+# UnfulfillableCapacity), a type the zone cannot take now (Unsupported), a subnet out
+# of addresses, and the spot, vCPU and fleet quotas.
+fleet_capacity_codes=" InsufficientInstanceCapacity UnfulfillableCapacity Unsupported InsufficientFreeAddressesInSubnet MaxSpotInstanceCountExceeded VcpuLimitExceeded MaxFleetCountExceeded "
 
 die() {
   echo "ec2: $*" >&2
@@ -127,15 +143,40 @@ rank_regions() {
   printf '%s\n' "${priced[@]}" | sort -s -n | cut -d' ' -f2
 }
 
-# region_spot_price <type> <region>: prints the lowest current spot $/hr among the
-# region's offering zones, from region_zones. Fails when any zone's price cannot
-# be read.
+# zone_spot_price <region> <zone> <type>...: prints the lowest newest Linux spot $/hr
+# among the types in the zone, from one price history lookup. Prints n/a when any
+# type has no price there.
+zone_spot_price() {
+  local r=$1 zone=$2
+  shift 2
+  ec2_in "$r" describe-spot-price-history --output json --instance-types "$@" \
+    --availability-zone "$zone" --product-descriptions 'Linux/UNIX' |
+    jq -r --argjson n $# '
+      .SpotPriceHistory | group_by(.InstanceType)
+      | if length == $n then map(max_by(.Timestamp)) | min_by(.SpotPrice | tonumber) | .SpotPrice
+        else "n/a" end'
+}
+
+# region_spot_price <region> <type>...: prints the lowest current spot $/hr among the
+# region's spot pools of the types, each type in each zone type_zones lists for it in
+# the region. Fails when any pool's price cannot be read.
 region_spot_price() {
-  local itype=$1 r=$2 zone p
-  local -a zones=() prices=()
-  readarray -t zones <<<"${region_zones[$r]}"
-  for zone in "${zones[@]}"; do
-    p=$(spot_price "$r" "$itype" "$zone") || return 1
+  local r=$1 t zone p
+  local -a zones=() zone_types=() prices=()
+  local -A by_zone=()
+  shift
+  for t in "$@"; do
+    readarray -t zones <<<"${type_zones["$t $r"]:-}"
+    for zone in "${zones[@]}"; do
+      if [ -n "$zone" ]; then
+        by_zone[$zone]+="$t "
+      fi
+    done
+  done
+  [ ${#by_zone[@]} -gt 0 ] || return 1
+  for zone in "${!by_zone[@]}"; do
+    read -r -a zone_types <<<"${by_zone[$zone]}"
+    p=$(zone_spot_price "$r" "$zone" "${zone_types[@]}") || return 1
     [[ $p =~ ^[0-9]+(\.[0-9]+)?$ ]] || return 1
     prices+=("$p")
   done
@@ -150,26 +191,28 @@ offered_zones() {
     jq -r '[.InstanceTypeOfferings[].Location] | sort | .[]'
 }
 
-# rank_spot_regions <type> <region>...: prints the regions highest spot placement
-# score first, from one score lookup in us-west-2. A score tie goes to the region
-# with the lower spot price, read only for the tied regions; a price tie keeps the
+# rank_spot_regions <types> <region>...: prints the regions highest spot placement
+# score first, from one score lookup in us-west-2 over all the types, given as one
+# space-separated word. A score tie goes to the region with the lower spot price
+# among its pools of the types, read only for the tied regions; a price tie keeps the
 # order given. A failed or incomplete score lookup, or an unreadable price, warns
 # once on stderr and prints the regions in the order given.
 rank_spot_regions() {
-  local itype=$1 r s p scores
-  local -a scored=() keyed=()
+  local types=$1 r s p scores entry
+  local -a tlist=() scored=() keyed=()
   local -A count=()
   shift
+  read -r -a tlist <<<"$types"
   [ $# -gt 1 ] || {
     printf '%s\n' "$@"
     return 0
   }
   scores=$(ec2_in us-west-2 get-spot-placement-scores --output json \
-    --region-names "$@" --instance-types "$itype" --target-capacity 1) || scores=
+    --region-names "$@" --instance-types "${tlist[@]}" --target-capacity 1) || scores=
   for r in "$@"; do
     s=$(jq -r --arg r "$r" '[.SpotPlacementScores[] | select(.Region == $r) | .Score | numbers] | first // empty' <<<"$scores") || s=
     [[ $s =~ ^[0-9]+$ ]] || {
-      echo "ec2: cannot rank regions by spot placement score for $itype; trying them in fixed order" >&2
+      echo "ec2: cannot rank regions by spot placement score for $types; trying them in fixed order" >&2
       printf '%s\n' "$@"
       return 0
     }
@@ -181,9 +224,9 @@ rank_spot_regions() {
     r=${entry#* }
     p=0
     if [ "${count[$s]}" -gt 1 ]; then
-      p=$(region_spot_price "$itype" "$r") || p=
+      p=$(region_spot_price "$r" "${tlist[@]}") || p=
       [[ $p =~ ^[0-9]+(\.[0-9]+)?$ ]] || {
-        echo "ec2: cannot break the spot score tie for $itype by price; trying them in fixed order" >&2
+        echo "ec2: cannot break the spot score tie for $types by price; trying them in fixed order" >&2
         printf '%s\n' "$@"
         return 0
       }
@@ -320,20 +363,36 @@ cmd_console() {
   fi
 }
 
-# lookup_client_token <region> <token>: finds the instances run-instances started
-# under the client token in the region and terminates them. A failed call may
-# still be landing its box, so it looks up to six times, lookup_interval seconds
-# apart, and stops at the first match.
-lookup_client_token() {
-  local r=$1 tok=$2 i described ids
+# arm_lookup <region> <what> <filter>...: records, before a launch call, how on_exit
+# finds the box the call may start if it fails without a known answer: its region,
+# the describe-instances filters that match only that box, and what names them.
+arm_lookup() {
+  lookup_region=$1
+  lookup_what=$2
+  shift 2
+  lookup_filters=("$@")
+}
+
+# disarm_lookup: the launch call's outcome is known, so on_exit looks nothing up.
+disarm_lookup() {
+  lookup_region=""
+  lookup_what=""
+  lookup_filters=()
+}
+
+# lookup_box: finds the instances matching lookup_filters in lookup_region and
+# terminates them. A failed call may still be landing its box, so it looks up to
+# six times, lookup_interval seconds apart, and stops at the first match.
+lookup_box() {
+  local i described ids
   local -a found=()
   for i in 1 2 3 4 5 6; do
-    described=$(ec2_in "$r" describe-instances --output json --filters "Name=client-token,Values=$tok") || described=
+    described=$(ec2_in "$lookup_region" describe-instances --output json --filters "${lookup_filters[@]}") || described=
     ids=$(jq -r '[.Reservations[].Instances[] | select(.State.Name != "terminated") | .InstanceId] | join(" ")' <<<"$described") || ids=
     if [ -n "$ids" ]; then
       read -r -a found <<<"$ids"
-      if ec2_in "$r" terminate-instances --instance-ids "${found[@]}" >/dev/null; then
-        echo "ec2: terminating ${found[*]}, started under client token $tok in $r" >&2 || :
+      if ec2_in "$lookup_region" terminate-instances --instance-ids "${found[@]}" >/dev/null; then
+        echo "ec2: terminating ${found[*]}, started under $lookup_what in $lookup_region" >&2 || :
       else
         echo "ec2: could not terminate ${found[*]}; terminate it by hand" >&2 || :
       fi
@@ -343,32 +402,41 @@ lookup_client_token() {
       sleep "$lookup_interval"
     fi
   done
-  echo "ec2: no instance was found for client token $tok in $r; check for a new fleet=ec2 box" >&2 || :
+  echo "ec2: no instance was found for $lookup_what in $lookup_region; check for a new fleet=ec2 box" >&2 || :
 }
 
-# on_exit: when the launcher exits nonzero after run-instances, terminates the
-# launched instance, or looks up the box of a failed run-instances call by its
-# client token, and removes the auth-key temp file.
+# on_exit: when the launcher exits nonzero after a launch call, terminates the
+# launched instance, or looks up the box of a failed launch call. On every exit it
+# deletes a launch template not yet deleted and removes the temp files.
 on_exit() {
   local status=$?
+  local -a ids=()
   if [ "$status" -ne 0 ] && [ -n "$launched" ]; then
     # A closed stderr must not stop the terminate.
     echo "ec2: launch failed; terminating $launched" >&2 || :
-    if ! ec2_in "$launched_region" terminate-instances --instance-ids "$launched" >/dev/null; then
+    read -r -a ids <<<"$launched"
+    if ! ec2_in "$launched_region" terminate-instances --instance-ids "${ids[@]}" >/dev/null; then
       echo "ec2: could not terminate $launched; terminate it by hand" >&2 || :
     fi
-  elif [ "$status" -ne 0 ] && [ -n "$client_token" ]; then
-    lookup_client_token "$client_region" "$client_token"
+  fi
+  if [ -n "$template" ]; then
+    delete_template
   fi
   if [ -n "$userdata" ]; then
     rm -f -- "$userdata"
   fi
+  if [ -n "$ltdata" ]; then
+    rm -f -- "$ltdata"
+  fi
   if [ -n "$runerr" ]; then
     rm -f -- "$runerr"
   fi
+  if [ "$status" -ne 0 ] && [ -z "$launched" ] && [ ${#lookup_filters[@]} -gt 0 ]; then
+    lookup_box
+  fi
 }
 
-# set_note_traps: while run-instances runs, HUP, INT and TERM only note the signal
+# set_note_traps: while a launch call runs, HUP, INT and TERM only note the signal
 # in signalled; exit_if_signalled acts on it once the call's outcome is recorded.
 set_note_traps() {
   trap 'signalled=129' HUP
@@ -383,7 +451,7 @@ set_exit_traps() {
   trap 'exit 143' TERM
 }
 
-# exit_if_signalled: exits with the status of a signal noted during run-instances.
+# exit_if_signalled: exits with the status of a signal noted during a launch call.
 exit_if_signalled() {
   if [ -n "$signalled" ]; then
     exit "$signalled"
@@ -525,16 +593,76 @@ create_userdata() {
     die "cannot write the user-data file"
 }
 
-# check_vcpu_cap <type> <region>: dies when a box of the type, launched in the region,
-# would take the fleet past the warden's vCPU cap. The fleet is every fleet box in a
-# live state in each region, counted as cores times threads as the warden counts it.
-# The type's default vCPU count is read in the region.
+# ensure_userdata: when the launch has no user-data, picks a fresh name and makes its
+# user-data with create_userdata. It sets cmd_up's name from cmd_up's prefix.
+ensure_userdata() {
+  local suffix
+  if [ -n "$userdata" ]; then
+    return 0
+  fi
+  suffix=$(shuf -r -n 3 -e {a..z} {0..9} | tr -d '\n') || die "cannot pick a random name"
+  name="$prefix-$suffix"
+  create_userdata "$name"
+}
+
+# new_token: prints a fresh random client token.
+new_token() {
+  od -An -N16 -tx1 /dev/urandom | tr -d ' \n'
+}
+
+# resolve_subnets <region>: finds the default subnet of each zone of the region, the one
+# the default VPC holds there, into subnet_of ("<region> <zone>") and zone_of
+# ("<region> <subnet id>"). A zone without one gets neither.
+resolve_subnets() {
+  local r=$1 described rows zone subnet
+  described=$(ec2_in "$r" describe-subnets --output json --filters 'Name=default-for-az,Values=true') ||
+    die "describe-subnets failed in $r"
+  rows=$(jq -r '.Subnets[] | select(.DefaultForAz == true) | "\(.AvailabilityZone) \(.SubnetId)"' <<<"$described") ||
+    die "cannot read the subnets in $r"
+  while read -r zone subnet; do
+    [ -n "$zone" ] && [ -n "$subnet" ] || continue
+    subnet_of["$r $zone"]=$subnet
+    zone_of["$r $subnet"]=$zone
+  done <<<"$rows"
+  subnets_read[$r]=yes
+}
+
+# delete_template: deletes the launch template named in template, in template_region,
+# and forgets it once the call has returned. A template already gone counts as deleted.
+# A template that cannot be deleted is named on stderr, and the launch goes on: the
+# auth key in its user-data is single-use and expires within ten minutes.
+delete_template() {
+  local err
+  if ! err=$(ec2_in "$template_region" delete-launch-template --launch-template-name "$template" 2>&1 >/dev/null); then
+    if [[ $err != *"(InvalidLaunchTemplateName.NotFoundException)"* ]]; then
+      printf '%s\n' "$err" >&2 || :
+      echo "ec2: could not delete launch template $template in $template_region; delete it by hand" >&2 || :
+    fi
+  fi
+  template=""
+  template_region=""
+}
+
+# check_vcpu_cap <type> <region> [<type> <region>]...: dies when a box of the largest
+# of the types would take the fleet past the warden's vCPU cap. Each type's default
+# vCPU count is read in the region named after it; the largest is the first type with
+# the highest count. The fleet is every fleet box in a live state in each region,
+# counted as cores times threads as the warden counts it.
 check_vcpu_cap() {
-  local itype=$1 region=$2 described box r vcpu fleet=0
-  described=$(ec2_in "$region" describe-instance-types --output json --instance-types "$itype") ||
-    die "cannot describe $itype in $region"
-  box=$(jq -r '.InstanceTypes[0].VCpuInfo.DefaultVCpus' <<<"$described") &&
-    [[ $box =~ ^[1-9][0-9]*$ ]] || die "cannot read the vCPU count of $itype in $region"
+  local itype="" box=0 t region n described r vcpu fleet=0
+  while [ $# -ge 2 ]; do
+    t=$1
+    region=$2
+    shift 2
+    described=$(ec2_in "$region" describe-instance-types --output json --instance-types "$t") ||
+      die "cannot describe $t in $region"
+    n=$(jq -r '.InstanceTypes[0].VCpuInfo.DefaultVCpus' <<<"$described") &&
+      [[ $n =~ ^[1-9][0-9]*$ ]] || die "cannot read the vCPU count of $t in $region"
+    if [ "$n" -gt "$box" ]; then
+      itype=$t
+      box=$n
+    fi
+  done
   for r in "${regions[@]}"; do
     described=$(ec2_in "$r" describe-instances --output json \
       --filters 'Name=tag:fleet,Values=ec2' \
@@ -554,20 +682,209 @@ check_vcpu_cap() {
   fi
 }
 
+# spot_fleet <region>: asks EC2 Fleet for one spot box in the region with an instant
+# fleet request, offering every spot type of the launch in every zone of the region that
+# offers it, the pools allocated price-capacity-optimized. The request launches from a
+# launch template made for it, which is deleted once the request has returned. Sets id
+# and market_line once the box is running. Returns with id empty when every pool refused
+# for want of spot capacity, when no pool has a subnet, or when the box did not reach
+# running and was terminated. Any other failure ends the launch. It reads cmd_up's launch
+# settings: itype, spot_types, type_zones, disk_gb, cache_req, fleet_class, max_hours,
+# base_path and prefix.
+spot_fleet() {
+  local r=$1 t zone subnet tok lt_tok lt_id configs reply fleet_status ids_line codes code
+  local out_type out_subnet out_zone instance_tags volume_tags all_capacity=yes
+  local -a zones=() pools=() pool_types=() ids=()
+  local -A skipped=() typed=()
+  if [ -z "${region_sg[$r]:-}" ]; then
+    resolve_region "$r" "${base_path##*/}"
+  fi
+  if [ -z "${subnets_read[$r]:-}" ]; then
+    resolve_subnets "$r"
+  fi
+  # A pool is named by its type and its zone's default subnet (SubnetId), not by
+  # AvailabilityZone. The launch template's network interface carries the security group
+  # and the public address but no subnet, so the fleet has to be told where to place that
+  # interface; a subnet names the zone and the default VPC the security group lives in.
+  # AWS's instant-fleet examples name every pool by SubnetId, and launch templates with
+  # such a network interface are launched that way by Karpenter.
+  for t in "${spot_types[@]}"; do
+    readarray -t zones <<<"${type_zones["$t $r"]:-}"
+    for zone in "${zones[@]}"; do
+      [ -n "$zone" ] || continue
+      subnet=${subnet_of["$r $zone"]:-}
+      if [ -z "$subnet" ]; then
+        if [ -z "${skipped[$zone]:-}" ]; then
+          echo "ec2: $zone has no default subnet; skipping its spot pools" >&2
+          skipped[$zone]=yes
+        fi
+        continue
+      fi
+      pools+=("$t $subnet")
+      if [ -z "${typed[$t]:-}" ]; then
+        pool_types+=("$t")
+        typed[$t]=yes
+      fi
+    done
+  done
+  if [ ${#pools[@]} -eq 0 ]; then
+    echo "ec2: no spot pool in $r has a default subnet; skipping $r" >&2
+    return 0
+  fi
+  ensure_userdata
+
+  # The request's client token is also the box's fleet-launch tag, so a request that
+  # fails without an answer can be looked up by it. The launch template's name comes
+  # from the box's name and the token, and is recorded with its region before the
+  # template is made, so on_exit deletes it whatever happens next.
+  tok=$(new_token) || die "cannot make a client token"
+  lt_tok=$(new_token) || die "cannot make a client token"
+  template="ec2-fleet-$name-${tok:0:8}"
+  template_region=$r
+  instance_tags="{Key=Name,Value=$name},{Key=fleet,Value=ec2},{Key=fleet-class,Value=$fleet_class},{Key=fleet-max-hours,Value=$max_hours},{Key=fleet-launch,Value=$tok}"
+  volume_tags="{Key=fleet,Value=ec2},{Key=Name,Value=$name}"
+  # The template data holds the user-data, and so the auth key, base64-encoded as the
+  # API requires. It goes to jq on stdin and to aws as a file, never on a command line.
+  ltdata=$(mktemp) || die "cannot create a temp file"
+  base64 -w 0 -- "$userdata" | jq -c -n --rawfile ud /dev/stdin \
+    --arg ami "${region_ami[$r]}" --arg sg "${region_sg[$r]}" --argjson disk "$disk_gb" \
+    --arg name "$name" --arg class "$fleet_class" --arg hours "$max_hours" --arg launch "$tok" \
+    --arg cache "$cache_req" '
+    {
+      ImageId: $ami,
+      BlockDeviceMappings: [{DeviceName: "/dev/xvda", Ebs: {VolumeSize: $disk, VolumeType: "gp3", DeleteOnTermination: true}}],
+      NetworkInterfaces: [{DeviceIndex: 0, AssociatePublicIpAddress: true, Groups: [$sg]}],
+      MetadataOptions: {HttpTokens: "required", HttpPutResponseHopLimit: 1, HttpEndpoint: "enabled"},
+      InstanceInitiatedShutdownBehavior: "terminate",
+      TagSpecifications: [
+        {ResourceType: "instance", Tags: [{Key: "Name", Value: $name}, {Key: "fleet", Value: "ec2"}, {Key: "fleet-class", Value: $class}, {Key: "fleet-max-hours", Value: $hours}, {Key: "fleet-launch", Value: $launch}]},
+        {ResourceType: "volume", Tags: [{Key: "fleet", Value: "ec2"}, {Key: "Name", Value: $name}]}
+      ]
+    }
+    + (if $cache == "yes" then {IamInstanceProfile: {Name: "ec2-fleet-cache"}} else {} end)
+    + {UserData: $ud}' >"$ltdata" || die "cannot write the launch template data"
+  # Each call runs in a subshell that ignores HUP, INT and TERM, so aws finishes what it
+  # started. A signal that arrives meanwhile is noted, and acted on once the call's
+  # outcome is recorded.
+  signalled=""
+  set_note_traps
+  fleet_status=0
+  lt_id=$(trap '' HUP INT TERM; ec2_in "$r" create-launch-template --output text --query LaunchTemplate.LaunchTemplateId \
+    --launch-template-name "$template" --client-token "$lt_tok" --launch-template-data "file://$ltdata" \
+    --tag-specifications "ResourceType=launch-template,Tags=[{Key=fleet,Value=ec2},{Key=Name,Value=$name}]" \
+    2>"$runerr") || fleet_status=$?
+  set_exit_traps
+  rm -f -- "$ltdata"
+  ltdata=""
+  if [ "$fleet_status" -ne 0 ] || [[ $lt_id != lt-* ]]; then
+    cat -- "$runerr" >&2
+    exit_if_signalled
+    die "create-launch-template failed in $r"
+  fi
+  exit_if_signalled
+
+  configs=$(printf '%s\n' "${pools[@]}" | jq -R -s -c --arg lt "$lt_id" '
+    [{LaunchTemplateSpecification: {LaunchTemplateId: $lt, Version: "1"},
+      Overrides: [split("\n")[] | select(length > 0) | split(" ") | {InstanceType: .[0], SubnetId: .[1]}]}]') ||
+    die "cannot write the fleet's launch template configs"
+  # The instance and volume tags go on the request as well as in the template: IAM reads
+  # aws:RequestTag from the request, which is what the launcher's policy conditions on.
+  arm_lookup "$r" "fleet-launch tag $tok" "Name=tag:Name,Values=$name" "Name=tag:fleet-launch,Values=$tok"
+  signalled=""
+  set_note_traps
+  fleet_status=0
+  reply=$(trap '' HUP INT TERM; ec2_in "$r" create-fleet --output json --type instant --client-token "$tok" \
+    --target-capacity-specification TotalTargetCapacity=1,DefaultTargetCapacityType=spot \
+    --spot-options AllocationStrategy=price-capacity-optimized,InstanceInterruptionBehavior=terminate \
+    --launch-template-configs "$configs" \
+    --tag-specifications "ResourceType=fleet,Tags=[{Key=fleet,Value=ec2},{Key=Name,Value=$name}]" \
+    "ResourceType=instance,Tags=[$instance_tags]" "ResourceType=volume,Tags=[$volume_tags]" \
+    2>"$runerr") || fleet_status=$?
+  set_exit_traps
+  if [ "$fleet_status" -ne 0 ]; then
+    # The request may still have started a box: the lookup stays armed for on_exit.
+    delete_template
+    cat -- "$runerr" >&2
+    exit_if_signalled
+    die "create-fleet failed in $r"
+  fi
+  ids_line=$(jq -r '[.Instances[]?.InstanceIds[]?] | join(" ")' <<<"$reply") || ids_line=""
+  if [ -n "$ids_line" ]; then
+    # The region is recorded first, so on_exit never sees an id without its region.
+    launched_region=$r
+    launched=$ids_line
+    disarm_lookup
+    delete_template
+    cat -- "$runerr" >&2
+    exit_if_signalled
+    read -r -a ids <<<"$ids_line"
+    [ ${#ids[@]} -eq 1 ] || die "create-fleet launched ${#ids[@]} instances in $r; want one"
+    id=${ids[0]}
+    out_type=$(jq -r '.Instances[0].InstanceType // .Instances[0].LaunchTemplateAndOverrides.Overrides.InstanceType // empty' <<<"$reply") || out_type=""
+    out_subnet=$(jq -r '.Instances[0].LaunchTemplateAndOverrides.Overrides.SubnetId // empty' <<<"$reply") || out_subnet=""
+    out_zone=${zone_of["$r $out_subnet"]:-$r}
+    market_line="market spot $out_zone"
+    if [ -n "$out_type" ] && [ "$out_type" != "$itype" ]; then
+      market_line="$market_line $out_type"
+    fi
+    if ec2_in "$r" wait instance-running --instance-ids "$id"; then
+      return 0
+    fi
+    # A box that does not reach running is terminated in its region. It is forgotten as
+    # the launched box only once that terminate has returned, so a signal or failure
+    # during the terminate leaves on_exit to end it. The launch goes on to the next
+    # region with a fresh name, key and user-data.
+    ec2_in "$r" terminate-instances --instance-ids "$id" >/dev/null ||
+      die "could not terminate $id; terminate it by hand"
+    launched=""
+    launched_region=""
+    echo "ec2: $id did not reach running in $r; terminated it" >&2
+    id=""
+    market_line=""
+    rm -f -- "$userdata"
+    userdata=""
+    return 0
+  fi
+  codes=$(jq -r '[.Errors[]? | .ErrorCode // "unknown"] | unique | join(" ")' <<<"$reply") || codes=""
+  if [ -z "$codes" ]; then
+    delete_template
+    cat -- "$runerr" >&2
+    exit_if_signalled
+    die "create-fleet in $r launched nothing and named no error; check for a new fleet=ec2 box"
+  fi
+  # The answer lists every pool that failed, so nothing was launched.
+  disarm_lookup
+  delete_template
+  for code in $codes; do
+    if [[ $fleet_capacity_codes != *" $code "* ]]; then
+      all_capacity=no
+    fi
+  done
+  if [ "$all_capacity" = yes ]; then
+    echo "ec2: no spot capacity for ${pool_types[*]} in $r (${codes// /, })" >&2
+    exit_if_signalled
+    return 0
+  fi
+  cat -- "$runerr" >&2
+  jq -r '.Errors[]? | "\(.ErrorCode // "unknown"): \(.ErrorMessage // "")"' <<<"$reply" | sort -u >&2 || :
+  exit_if_signalled
+  die "create-fleet failed in $r"
+}
+
 # cmd_up <class> [--type <t>] [--override-input <input> <flake-url>]... | --type <t>
 # --disk <gb> [--spot] [--spot-only]: launches a box, waits for ssh on the tailnet, and
 # for a class deploys its toplevel built with each input override. --type runs a class's
 # box on that type instead of the class's own. --spot-only makes spot attempts only; an
 # ad-hoc box implies --spot.
 cmd_up() {
-  local class="" type="" disk="" spot=no spot_only=no timeout
+  local class="" type="" disk="" spot=no spot_only=no timeout poll_interval
   local classes row itype disk_gb spot_req max_hours reboot_req cache_req fleet_class prefix fallbacks=""
-  local atype
-  local known_dir deadline suffix name toplevel base_path id=""
+  local known_dir deadline name="" toplevel base_path id="" market_line=""
   local boot_before boot_after switch_status failed_units
-  local zone_list zone r kind aregion attempt reply run_status market_line
-  local -a ssh_opts=() reboot_opts=() zones=() attempts=() spot_attempts=() od_attempts=()
-  local -a place=() market=() overrides=()
+  local zone_list zone r t first ranked aregion attempt reply run_status tok
+  local -a ssh_opts=() reboot_opts=() overrides=() offering=() spot_types=() spot_regions=()
+  local -a cap_args=() od_regions=() zones=() attempts=() place=() profile=()
+  local -A type_zones=() quota_skip=()
   while [ $# -gt 0 ]; do
     case "$1" in
       --type)
@@ -620,6 +937,10 @@ cmd_up() {
   [[ $timeout =~ ^[0-9]+$ ]] || die "EC2_FLEET_READY_TIMEOUT must be whole seconds"
   lookup_interval=${EC2_FLEET_LOOKUP_INTERVAL:-5}
   [[ $lookup_interval =~ ^[0-9]+$ ]] || die "EC2_FLEET_LOOKUP_INTERVAL must be whole seconds"
+  # poll_interval is the seconds between the ssh readiness probes and between the boot id
+  # reads after a reboot.
+  poll_interval=${EC2_FLEET_POLL_INTERVAL:-5}
+  [[ $poll_interval =~ ^[0-9]+$ ]] || die "EC2_FLEET_POLL_INTERVAL must be whole seconds"
 
   if [ -n "$class" ]; then
     classes=$(nix eval --json "$flake#ec2Classes") || die "cannot evaluate ec2Classes in $flake"
@@ -670,198 +991,177 @@ cmd_up() {
     die "nix build failed for ec2-base"
   [ -n "$base_path" ] || die "nix build printed no toplevel for ec2-base"
 
-  # The walk runs over the regions in order. A spot launch tries the regions
-  # offering the type in spot placement score order, each one's zones in sorted
-  # order, as spot; then, for a class with spot fallback types, the same for each
-  # fallback type in the class's order. Then, for every launch, the regions
-  # offering the type are ranked by on-demand price, cheapest first, and each one's
-  # zones as on-demand, placed, then its one on-demand attempt with no placement.
-  # On-demand runs the class's own type only. A region offering no zone for a type
-  # gets no attempt of it, and a fallback type no region offers is skipped with a
-  # note. A spot-only launch makes the spot attempts alone.
-  local ranked spot_ranked fallback
-  local -a offering=() od_regions=() spot_regions=() fb_offering=()
-  local -A region_zones=() quota_skip=() fb_zones=() cap_checked=()
+  # The zones offering each type in each region go into type_zones ("<type> <region>"):
+  # the class's own type, and for a spot launch each spot fallback type. A fallback type
+  # no region offers is skipped with a note. The launch must pass the warden's vCPU cap
+  # with the largest of its types, each described in the first region offering it.
   for r in "${regions[@]}"; do
     zone_list=$(offered_zones "$r" "$itype") || die "cannot list the zones offering $itype in $r"
     [ -n "$zone_list" ] || continue
     offering+=("$r")
-    region_zones[$r]=$zone_list
+    type_zones["$itype $r"]=$zone_list
   done
   [ ${#offering[@]} -gt 0 ] || die "no region offers $itype"
-  check_vcpu_cap "$itype" "${offering[0]}"
-  cap_checked[$itype]=yes
+  cap_args=("$itype" "${offering[0]}")
   if [ "$spot_req" = yes ]; then
-    spot_ranked=$(rank_spot_regions "$itype" "${offering[@]}") || die "cannot order the regions offering $itype for spot"
-    readarray -t spot_regions <<<"$spot_ranked"
-    for r in "${spot_regions[@]}"; do
-      readarray -t zones <<<"${region_zones[$r]}"
-      for zone in "${zones[@]}"; do
-        spot_attempts+=("spot $itype $r $zone")
-      done
-    done
-    for fallback in $fallbacks; do
-      fb_offering=()
-      fb_zones=()
+    spot_types=("$itype")
+    for t in $fallbacks; do
+      first=""
       for r in "${regions[@]}"; do
-        zone_list=$(offered_zones "$r" "$fallback") || die "cannot list the zones offering $fallback in $r"
+        zone_list=$(offered_zones "$r" "$t") || die "cannot list the zones offering $t in $r"
         [ -n "$zone_list" ] || continue
-        fb_offering+=("$r")
-        fb_zones[$r]=$zone_list
+        type_zones["$t $r"]=$zone_list
+        first=${first:-$r}
       done
-      if [ ${#fb_offering[@]} -eq 0 ]; then
-        echo "ec2: no region offers the spot fallback type $fallback; skipping it" >&2
+      if [ -z "$first" ]; then
+        echo "ec2: no region offers the spot fallback type $t; skipping it" >&2
         continue
       fi
-      spot_ranked=$(rank_spot_regions "$fallback" "${fb_offering[@]}") ||
-        die "cannot order the regions offering $fallback for spot"
-      readarray -t spot_regions <<<"$spot_ranked"
-      for r in "${spot_regions[@]}"; do
-        readarray -t zones <<<"${fb_zones[$r]}"
-        for zone in "${zones[@]}"; do
-          spot_attempts+=("spot $fallback $r $zone")
-        done
-      done
+      spot_types+=("$t")
+      cap_args+=("$t" "$first")
     done
   fi
-  if [ "$spot_only" != yes ]; then
+  check_vcpu_cap "${cap_args[@]}"
+
+  runerr=$(mktemp) || die "cannot create a temp file"
+
+  # Spot: one instant EC2 Fleet request per region, over the regions offering any of the
+  # spot types, highest spot placement score first. A region that launches no box passes
+  # the launch on to the next. The region's base AMI and security group are found, or
+  # built, the first time the launch reaches the region. A launch gets its name,
+  # Tailscale key and user-data at its first request, and again after a box fails its
+  # running wait.
+  if [ "$spot_req" = yes ]; then
+    for r in "${regions[@]}"; do
+      for t in "${spot_types[@]}"; do
+        if [ -n "${type_zones["$t $r"]:-}" ]; then
+          spot_regions+=("$r")
+          break
+        fi
+      done
+    done
+    ranked=$(rank_spot_regions "${spot_types[*]}" "${spot_regions[@]}") || die "cannot order the regions for spot"
+    readarray -t spot_regions <<<"$ranked"
+    for r in "${spot_regions[@]}"; do
+      spot_fleet "$r"
+      if [ -n "$id" ]; then
+        break
+      fi
+    done
+  fi
+
+  # On-demand, unless the launch is spot only or spot launched a box: the class's own type
+  # with run-instances, over the regions offering it, cheapest on-demand price first,
+  # each one's zones in sorted order, placed, then its one attempt with no placement.
+  if [ -z "$id" ] && [ "$spot_only" != yes ]; then
     ranked=$(rank_regions "$itype" "${offering[@]}") || die "cannot order the regions offering $itype"
     readarray -t od_regions <<<"$ranked"
     for r in "${od_regions[@]}"; do
-      readarray -t zones <<<"${region_zones[$r]}"
+      readarray -t zones <<<"${type_zones["$itype $r"]}"
       for zone in "${zones[@]}"; do
-        od_attempts+=("on-demand $itype $r $zone")
+        attempts+=("$r $zone")
       done
-      od_attempts+=("on-demand $itype $r")
+      attempts+=("$r")
     done
-  fi
-  attempts=("${spot_attempts[@]}" "${od_attempts[@]}")
-
-  runerr=$(mktemp) || die "cannot create a temp file"
-  for attempt in "${attempts[@]}"; do
-    read -r kind atype aregion zone <<<"$attempt"
-    # A market that hit its quota in a region is skipped there for the rest of
-    # the walk, placed and unplaced alike.
-    if [ -n "${quota_skip[$kind:$aregion]:-}" ]; then
-      continue
-    fi
-    # A spot fallback type passes the warden's vCPU cap before its first attempt.
-    if [ -z "${cap_checked[$atype]:-}" ]; then
-      check_vcpu_cap "$atype" "$aregion"
-      cap_checked[$atype]=yes
-    fi
-    # The region's base AMI and security group are found, or built, the first time
-    # the walk reaches the region. A launch gets its name, Tailscale key and
-    # user-data when it has none: at the first region, and again after a box fails
-    # its running wait.
-    if [ -z "${region_sg[$aregion]:-}" ]; then
-      resolve_region "$aregion" "${base_path##*/}"
-    fi
-    if [ -z "$userdata" ]; then
-      suffix=$(shuf -r -n 3 -e {a..z} {0..9} | tr -d '\n') || die "cannot pick a random name"
-      name="$prefix-$suffix"
-      create_userdata "$name"
-    fi
-    place=()
-    market=()
-    profile=()
-    if [ "$cache_req" = yes ]; then
-      profile=(--iam-instance-profile Name=ec2-fleet-cache)
-    fi
-    if [ -n "$zone" ]; then
-      place=(--placement "AvailabilityZone=$zone")
-    fi
-    if [ "$kind" = spot ]; then
-      market=(--instance-market-options 'MarketType=spot,SpotOptions={SpotInstanceType=one-time,InstanceInterruptionBehavior=terminate}')
-      market_line="market spot $zone"
-      if [ "$atype" != "$itype" ]; then
-        market_line="$market_line $atype"
+    for attempt in "${attempts[@]}"; do
+      read -r aregion zone <<<"$attempt"
+      # A region where on-demand hit its quota is skipped for the rest of the walk,
+      # placed and unplaced alike.
+      if [ -n "${quota_skip[$aregion]:-}" ]; then
+        continue
       fi
-    else
-      market_line="market on-demand"
-    fi
-    # Each call carries a fresh client token, recorded with its region before the
-    # call, so a call that fails without a known refusal can be looked up by it.
-    client_token=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n') || die "cannot make a client token"
-    client_region=$aregion
-    # The call runs in a subshell that ignores HUP, INT and TERM, so aws keeps the box
-    # it starts. A signal that arrives meanwhile is noted, and acted on below.
-    signalled=""
-    set_note_traps
-    run_status=0
-    # One attempt per call: the CLI's own retries resend a capacity refusal
-    # (InsufficientInstanceCapacity) twice more under the same token, which only
-    # delays the walk to the next zone, type or region.
-    reply=$(trap '' HUP INT TERM; AWS_MAX_ATTEMPTS=1 ec2_in "$aregion" run-instances --output text --query 'Instances[0].InstanceId' \
-      --image-id "${region_ami[$aregion]}" --instance-type "$atype" --count 1 \
-      --block-device-mappings "DeviceName=/dev/xvda,Ebs={VolumeSize=$disk_gb,VolumeType=gp3,DeleteOnTermination=true}" \
-      --network-interfaces "DeviceIndex=0,AssociatePublicIpAddress=true,Groups=${region_sg[$aregion]}" \
-      --metadata-options 'HttpTokens=required,HttpPutResponseHopLimit=1,HttpEndpoint=enabled' \
-      --instance-initiated-shutdown-behavior terminate \
-      --client-token "$client_token" \
-      --tag-specifications "ResourceType=instance,Tags=[{Key=Name,Value=$name},{Key=fleet,Value=ec2},{Key=fleet-class,Value=$fleet_class},{Key=fleet-max-hours,Value=$max_hours}]" \
+      if [ -z "${region_sg[$aregion]:-}" ]; then
+        resolve_region "$aregion" "${base_path##*/}"
+      fi
+      ensure_userdata
+      place=()
+      profile=()
+      if [ "$cache_req" = yes ]; then
+        profile=(--iam-instance-profile Name=ec2-fleet-cache)
+      fi
+      if [ -n "$zone" ]; then
+        place=(--placement "AvailabilityZone=$zone")
+      fi
+      # Each call carries a fresh client token, recorded with its region before the
+      # call, so a call that fails without a known refusal can be looked up by it.
+      tok=$(new_token) || die "cannot make a client token"
+      arm_lookup "$aregion" "client token $tok" "Name=client-token,Values=$tok"
+      # The call runs in a subshell that ignores HUP, INT and TERM, so aws keeps the box
+      # it starts. A signal that arrives meanwhile is noted, and acted on below.
+      signalled=""
+      set_note_traps
+      run_status=0
+      # One attempt per call: the CLI's own retries resend a capacity refusal
+      # (InsufficientInstanceCapacity) twice more under the same token, which only
+      # delays the walk to the next zone or region.
+      reply=$(trap '' HUP INT TERM; AWS_MAX_ATTEMPTS=1 ec2_in "$aregion" run-instances --output text --query 'Instances[0].InstanceId' \
+        --image-id "${region_ami[$aregion]}" --instance-type "$itype" --count 1 \
+        --block-device-mappings "DeviceName=/dev/xvda,Ebs={VolumeSize=$disk_gb,VolumeType=gp3,DeleteOnTermination=true}" \
+        --network-interfaces "DeviceIndex=0,AssociatePublicIpAddress=true,Groups=${region_sg[$aregion]}" \
+        --metadata-options 'HttpTokens=required,HttpPutResponseHopLimit=1,HttpEndpoint=enabled' \
+        --instance-initiated-shutdown-behavior terminate \
+        --client-token "$tok" \
+        --tag-specifications "ResourceType=instance,Tags=[{Key=Name,Value=$name},{Key=fleet,Value=ec2},{Key=fleet-class,Value=$fleet_class},{Key=fleet-max-hours,Value=$max_hours}]" \
         "ResourceType=volume,Tags=[{Key=fleet,Value=ec2},{Key=Name,Value=$name}]" \
-      --user-data "file://$userdata" "${place[@]}" "${market[@]}" "${profile[@]}" 2>"$runerr") || run_status=$?
-    set_exit_traps
-    if [ "$run_status" -eq 0 ]; then
-      id=$reply
-      # The region is recorded first, so on_exit never sees an id without its region.
-      launched_region=$aregion
-      launched=$id
+        --user-data "file://$userdata" "${place[@]}" "${profile[@]}" 2>"$runerr") || run_status=$?
+      set_exit_traps
+      if [ "$run_status" -eq 0 ]; then
+        id=$reply
+        # The region is recorded first, so on_exit never sees an id without its region.
+        launched_region=$aregion
+        launched=$id
+        cat -- "$runerr" >&2
+        exit_if_signalled
+        [ -n "$id" ] || die "run-instances returned no instance id; check for a new fleet=ec2 box"
+        disarm_lookup
+        if ec2_in "$aregion" wait instance-running --instance-ids "$id"; then
+          market_line="market on-demand"
+          break
+        fi
+        # A box that does not reach running is terminated in its region. It is forgotten
+        # as the launched box only once that terminate has returned, so a signal or
+        # failure during the terminate leaves on_exit to end it. The walk goes on with a
+        # fresh name, key and user-data.
+        ec2_in "$aregion" terminate-instances --instance-ids "$id" >/dev/null ||
+          die "could not terminate $id; terminate it by hand"
+        launched=""
+        launched_region=""
+        echo "ec2: $id did not reach running in $aregion; terminated it" >&2
+        id=""
+        rm -f -- "$userdata"
+        userdata=""
+        continue
+      fi
+      # A known refusal launched nothing, so its lookup is disarmed. Any other failure
+      # keeps it armed for on_exit.
+      if grep -q InsufficientInstanceCapacity "$runerr"; then
+        disarm_lookup
+        echo "ec2: no on-demand capacity for $itype in ${zone:-$aregion}" >&2
+        exit_if_signalled
+        continue
+      fi
+      # A RequestLimitExceeded that names an availability zone is throttling of
+      # that zone; one that names none is account-level and stops the launch.
+      if [ -n "$zone" ] && grep -E -q 'RequestLimitExceeded.*availability zone [a-z0-9-]+' "$runerr"; then
+        disarm_lookup
+        echo "ec2: on-demand launch throttled in $zone" >&2
+        exit_if_signalled
+        continue
+      fi
+      # An on-demand vCPU quota refusal skips the region's on-demand attempts, and the
+      # walk goes on.
+      if grep -q VcpuLimitExceeded "$runerr"; then
+        disarm_lookup
+        echo "ec2: on-demand quota reached for $itype in $aregion; skipping its on-demand attempts there" >&2
+        quota_skip[$aregion]=yes
+        exit_if_signalled
+        continue
+      fi
       cat -- "$runerr" >&2
       exit_if_signalled
-      [ -n "$id" ] || die "run-instances returned no instance id; check for a new fleet=ec2 box"
-      client_token=""
-      client_region=""
-      if ec2_in "$aregion" wait instance-running --instance-ids "$id"; then
-        break
-      fi
-      # A box that does not reach running is terminated in its region. It is forgotten
-      # as the launched box only once that terminate has returned, so a signal or
-      # failure during the terminate leaves on_exit to end it. The walk goes on with a
-      # fresh name, key and user-data.
-      ec2_in "$aregion" terminate-instances --instance-ids "$id" >/dev/null ||
-        die "could not terminate $id; terminate it by hand"
-      launched=""
-      launched_region=""
-      echo "ec2: $id did not reach running in $aregion; terminated it" >&2
-      id=""
-      rm -f -- "$userdata"
-      userdata=""
-      continue
-    fi
-    # A known refusal launched nothing, so its client token is cleared. Any other
-    # failure keeps the token for on_exit to look up.
-    if grep -q InsufficientInstanceCapacity "$runerr"; then
-      client_token=""
-      client_region=""
-      echo "ec2: no $kind capacity for $atype in ${zone:-$aregion}" >&2
-      exit_if_signalled
-      continue
-    fi
-    # A RequestLimitExceeded that names an availability zone is throttling of
-    # that zone; one that names none is account-level and stops the launch.
-    if [ -n "$zone" ] && grep -E -q 'RequestLimitExceeded.*availability zone [a-z0-9-]+' "$runerr"; then
-      client_token=""
-      client_region=""
-      echo "ec2: $kind launch throttled in $zone" >&2
-      exit_if_signalled
-      continue
-    fi
-    # A spot or on-demand quota refusal names the market's quota; the market's
-    # attempts in this region are skipped, and the walk goes on.
-    if grep -q -E 'MaxSpotInstanceCountExceeded|VcpuLimitExceeded' "$runerr"; then
-      client_token=""
-      client_region=""
-      echo "ec2: $kind quota reached for $atype in $aregion; skipping its $kind attempts there" >&2
-      quota_skip[$kind:$aregion]=yes
-      exit_if_signalled
-      continue
-    fi
-    cat -- "$runerr" >&2
-    exit_if_signalled
-    die "run-instances failed"
-  done
+      die "run-instances failed"
+    done
+  fi
   rm -f -- "$runerr"
   runerr=""
   if [ -z "$id" ]; then
@@ -880,7 +1180,7 @@ cmd_up() {
   deadline=$(($(date +%s) + timeout))
   until ssh "${ssh_opts[@]}" "joshsymonds@$name" true 2>/dev/null; do
     [ "$(date +%s)" -lt "$deadline" ] || die "ssh to $name did not answer within ${timeout}s"
-    sleep 5
+    sleep "$poll_interval"
   done
 
   if [ -n "$class" ]; then
@@ -904,7 +1204,7 @@ cmd_up() {
       until boot_after=$(ssh "${reboot_opts[@]}" "joshsymonds@$name" cat /proc/sys/kernel/random/boot_id 2>/dev/null) &&
         [ -n "$boot_after" ] && [ "$boot_after" != "$boot_before" ]; do
         [ "$(date +%s)" -lt "$deadline" ] || die "$name did not report a new boot id within ${timeout}s"
-        sleep 5
+        sleep "$poll_interval"
       done
     else
       switch_status=0
@@ -952,6 +1252,14 @@ Flags:
   --override-input <input> <flake-url>
                 build a class box's toplevel with a flake input overridden;
                 repeat the flag for each input (classes only)
+
+Spot: a spot launch makes one EC2 Fleet request (type instant, allocation
+price-capacity-optimized) for one box in each region in turn, offering the
+type and a class's spot fallback types in every zone of the region that offers
+them. Regions go in AWS spot placement score order, a tie to the cheaper spot
+price. A region with no spot capacity in any of its pools passes the launch to
+the next. Without --spot-only, a launch no region could place as spot goes on
+to on-demand with the class's own type, cheapest region first, zone by zone.
 
 Self-termination: a box powers off and terminates when it has been idle past
 its idleMinutes (default 60) or up past its maxHours (default 24). A box counts

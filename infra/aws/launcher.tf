@@ -58,11 +58,18 @@ data "aws_iam_policy_document" "launcher" {
     }
   }
 
-  # Launch: instances must carry fleet=ec2 and an allowlisted type.
+  # Launch: instances must carry fleet=ec2 and an allowlisted type, whether run-instances
+  # starts them (on-demand) or an instant EC2 Fleet request does (spot). CreateFleet is
+  # authorized against the instance, volume, image, subnet and launch-template resources
+  # of the request (Service Authorization Reference, Amazon EC2, CreateFleet), and EC2
+  # Fleet launches its instances with RunInstances as the caller, so each launch
+  # statement allows both actions, as Karpenter's controller policy does. The instance's
+  # tags ride on the request as well as in its launch template, so aws:RequestTag sees
+  # them for either action.
   statement {
-    sid       = "RunInstancesInstance"
+    sid       = "LaunchInstance"
     effect    = "Allow"
-    actions   = ["ec2:RunInstances"]
+    actions   = ["ec2:RunInstances", "ec2:CreateFleet"]
     resources = [for r in local.fleet_regions : "arn:aws:ec2:${r}:${data.aws_caller_identity.current.account_id}:instance/*"]
 
     condition {
@@ -79,9 +86,9 @@ data "aws_iam_policy_document" "launcher" {
   }
 
   statement {
-    sid       = "RunInstancesVolume"
+    sid       = "LaunchVolume"
     effect    = "Allow"
-    actions   = ["ec2:RunInstances"]
+    actions   = ["ec2:RunInstances", "ec2:CreateFleet"]
     resources = [for r in local.fleet_regions : "arn:aws:ec2:${r}:${data.aws_caller_identity.current.account_id}:volume/*"]
 
     condition {
@@ -92,16 +99,16 @@ data "aws_iam_policy_document" "launcher" {
   }
 
   statement {
-    sid       = "RunInstancesSecurityGroup"
+    sid       = "LaunchSecurityGroup"
     effect    = "Allow"
-    actions   = ["ec2:RunInstances"]
+    actions   = ["ec2:RunInstances", "ec2:CreateFleet"]
     resources = [for sg in aws_security_group.fleet : sg.arn]
   }
 
   statement {
-    sid       = "RunInstancesOwnImage"
+    sid       = "LaunchOwnImage"
     effect    = "Allow"
-    actions   = ["ec2:RunInstances"]
+    actions   = ["ec2:RunInstances", "ec2:CreateFleet"]
     resources = [for r in local.fleet_regions : "arn:aws:ec2:${r}::image/*"]
 
     condition {
@@ -111,17 +118,80 @@ data "aws_iam_policy_document" "launcher" {
     }
   }
 
+  # The launcher never tags a spot instance request, so EC2 does not evaluate the
+  # spot-instances-request resource and it needs no statement ("Example policies to control
+  # access to the Amazon EC2 API", Work with Spot Instances).
   statement {
-    sid     = "RunInstancesNetwork"
+    sid     = "LaunchNetwork"
     effect  = "Allow"
-    actions = ["ec2:RunInstances"]
+    actions = ["ec2:RunInstances", "ec2:CreateFleet"]
     resources = flatten([for r in local.fleet_regions : [
       "arn:aws:ec2:${r}:${data.aws_caller_identity.current.account_id}:subnet/*",
       "arn:aws:ec2:${r}:${data.aws_caller_identity.current.account_id}:network-interface/*",
     ]])
   }
 
-  # Tagging, only as part of creating a resource.
+  # The EC2 Fleet request itself, tagged fleet=ec2 (the fleet resource of CreateFleet
+  # takes aws:RequestTag).
+  statement {
+    sid       = "CreateFleetRequest"
+    effect    = "Allow"
+    actions   = ["ec2:CreateFleet"]
+    resources = [for r in local.fleet_regions : "arn:aws:ec2:${r}:${data.aws_caller_identity.current.account_id}:fleet/*"]
+
+    condition {
+      test     = "StringEquals"
+      variable = "aws:RequestTag/fleet"
+      values   = ["ec2"]
+    }
+  }
+
+  # A spot launch makes a launch template for its one fleet request and deletes it once the
+  # request returns. The template is made only tagged fleet=ec2, and only a fleet=ec2
+  # template can be launched from or deleted (Amazon EC2 User Guide, "IAM permissions
+  # required for Amazon EC2 launch templates", and the launch template examples in
+  # "Example policies to control access to the Amazon EC2 API").
+  statement {
+    sid       = "CreateFleetLaunchTemplate"
+    effect    = "Allow"
+    actions   = ["ec2:CreateLaunchTemplate"]
+    resources = [for r in local.fleet_regions : "arn:aws:ec2:${r}:${data.aws_caller_identity.current.account_id}:launch-template/*"]
+
+    condition {
+      test     = "StringEquals"
+      variable = "aws:RequestTag/fleet"
+      values   = ["ec2"]
+    }
+  }
+
+  statement {
+    sid       = "LaunchFromFleetLaunchTemplate"
+    effect    = "Allow"
+    actions   = ["ec2:RunInstances", "ec2:CreateFleet"]
+    resources = [for r in local.fleet_regions : "arn:aws:ec2:${r}:${data.aws_caller_identity.current.account_id}:launch-template/*"]
+
+    condition {
+      test     = "StringEquals"
+      variable = "ec2:ResourceTag/fleet"
+      values   = ["ec2"]
+    }
+  }
+
+  statement {
+    sid       = "DeleteFleetLaunchTemplate"
+    effect    = "Allow"
+    actions   = ["ec2:DeleteLaunchTemplate"]
+    resources = [for r in local.fleet_regions : "arn:aws:ec2:${r}:${data.aws_caller_identity.current.account_id}:launch-template/*"]
+
+    condition {
+      test     = "StringEquals"
+      variable = "ec2:ResourceTag/fleet"
+      values   = ["ec2"]
+    }
+  }
+
+  # Tagging, only as part of creating a resource: the instances and volumes of a launch,
+  # an EC2 Fleet request, a launch template, and a base image.
   statement {
     sid     = "CreateTagsOnCreate"
     effect  = "Allow"
@@ -135,7 +205,7 @@ data "aws_iam_policy_document" "launcher" {
     condition {
       test     = "StringEquals"
       variable = "ec2:CreateAction"
-      values   = ["RunInstances", "RegisterImage"]
+      values   = ["RunInstances", "CreateFleet", "CreateLaunchTemplate", "RegisterImage"]
     }
   }
 
@@ -260,4 +330,15 @@ resource "aws_iam_user_policy_attachment" "launcher" {
 
 resource "aws_iam_access_key" "launcher" {
   user = aws_iam_user.launcher.name
+}
+
+# EC2 Fleet's service-linked role, AWSServiceRoleForEC2Fleet (Amazon EC2 User Guide, "EC2
+# Fleet prerequisites"). The guide says an instant fleet, the only kind the launcher makes,
+# does not require it; it is made here because the launcher cannot create roles, so any
+# fleet request that does need it finds it in place. In an account that already has the
+# role, import it first:
+#   tofu import aws_iam_service_linked_role.ec2_fleet \
+#     arn:aws:iam::<account>:role/aws-service-role/ec2fleet.amazonaws.com/AWSServiceRoleForEC2Fleet
+resource "aws_iam_service_linked_role" "ec2_fleet" {
+  aws_service_name = "ec2fleet.amazonaws.com"
 }

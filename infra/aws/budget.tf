@@ -30,11 +30,12 @@ resource "aws_budgets_budget" "fleet" {
   }
 }
 
-# Deny policy the budget action attaches to the launcher at 100% of budget.
+# Deny policy the budget action attaches to the launcher at 100% of budget. CreateFleet
+# is denied with RunInstances, so a spot launch, which goes through EC2 Fleet, stops too.
 data "aws_iam_policy_document" "launcher_deny" {
   statement {
     effect    = "Deny"
-    actions   = ["ec2:RunInstances", "ebs:StartSnapshot"]
+    actions   = ["ec2:RunInstances", "ec2:CreateFleet", "ebs:StartSnapshot"]
     resources = ["*"]
   }
 }

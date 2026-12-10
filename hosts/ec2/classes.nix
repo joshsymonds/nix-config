@@ -5,8 +5,11 @@
 # switch-to-configuration boot, reboots the box, and waits for a new boot id
 # instead of switching in place. cache = true (absent means false) enables the
 # fleet S3 cache mount on the box (ec2Fleet.s3Cache.enable). spotFallbackTypes
-# (absent means none) are the types a spot launch tries, in order, once the
-# class's own type has no spot capacity in any zone.
+# (absent means none) are the types a spot launch offers beside the class's own:
+# each region's one EC2 Fleet request offers every one of these types in every
+# zone of the region offering it, and the fleet's price-capacity-optimized
+# allocation picks the pool, so the list's order does not matter. An on-demand
+# launch uses the class's own type alone.
 {
   commonframe-gate = {
     instanceType = "c8a.4xlarge";
@@ -19,10 +22,10 @@
   };
 
   orrery-gate = {
-    # 64 real AMD cores in each type. m8a.16xlarge first: c8a.16xlarge spot was
-    # reclaimed a median 11 minutes after launch in December 2026, so it is tried
-    # last. The others are tried as spot, in this order, when the one before has no
-    # spot capacity in any zone; the box never falls back to on-demand.
+    # 64 real AMD cores in each type, all offered together in each spot request;
+    # EC2 Fleet picks the pool with the deepest capacity for its price. c8a.16xlarge
+    # spot was reclaimed a median 11 minutes after launch in December 2026. The box
+    # never falls back to on-demand.
     instanceType = "m8a.16xlarge";
     spotFallbackTypes = ["r8a.16xlarge" "c7a.16xlarge" "m7a.16xlarge" "r7a.16xlarge" "c8a.16xlarge"];
     diskGb = 200;

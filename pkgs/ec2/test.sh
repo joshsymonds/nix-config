@@ -24,6 +24,7 @@ export STUB_LOG STUB_REGION_LOG STUB_FIXTURES
 export PATH="$work/bin:$PATH"
 export EC2_FLEET_FLAKE=/fixture/flake
 export EC2_FLEET_LOOKUP_INTERVAL=0
+export EC2_FLEET_POLL_INTERVAL=0
 export XDG_STATE_HOME="$work/state"
 export TMPDIR="$work/tmp"
 # The region is named only by the launcher's own calls, so a call that forgets
@@ -35,11 +36,11 @@ mkdir -p "$work/bin" "$STUB_FIXTURES/eu-west-1" "$TMPDIR"
 
 failures=0
 STATUS=0
-probe_signal=
-run_signal=
-terminate_signal=
+hold_step=
+hold_signal=
 signal_group=
 expect_rebuild=no
+expect_template_left=no
 
 fail() {
   echo "FAIL: $*" >&2
@@ -47,12 +48,22 @@ fail() {
 }
 
 # write_stub <name> reads the stub body from stdin and prefixes it with a
-# line that logs the tool name and argv to $STUB_LOG.
+# line that logs the tool name and argv to $STUB_LOG, and with the hold function.
+# hold <step> does nothing without a hold-<step> fixture. With one, it tells the test
+# the step is running, by a line to the reached FIFO, and waits for the test's
+# release line on the release FIFO, so a signal can arrive while the step runs.
 write_stub() {
   local name=$1
   {
     echo '#!/bin/sh'
     echo "printf '%s %s\\n' '$name' \"\$*\" >> \"\$STUB_LOG\""
+    cat <<'HOLD'
+hold() {
+  [ -e "$STUB_FIXTURES/hold-$1" ] || return 0
+  echo "$1" >"$STUB_FIXTURES/reached"
+  read -r _ <"$STUB_FIXTURES/release"
+}
+HOLD
     cat
   } >"$work/bin/$name"
   chmod +x "$work/bin/$name"
@@ -113,16 +124,25 @@ printf '%s %s\n' "$AWS_REGION" "$*" >>"$STUB_REGION_LOG"
 case "$2" in
   describe-instances)
     # A client-token filter answers only with the boxes recorded under that token
-    # in this region; any other describe answers with the fixture fleet.
+    # in this region, and a fleet-launch tag filter only with the boxes recorded
+    # under that tag; any other describe answers with the fixture fleet.
     token=
+    launch=
     for a in "$@"; do
       case "$a" in
         Name=client-token,Values=*) token=${a#Name=client-token,Values=} ;;
+        Name=tag:fleet-launch,Values=*) launch=${a#Name=tag:fleet-launch,Values=} ;;
       esac
     done
     if [ -n "$token" ]; then
       if [ -e "$rdir/by-token/$token.json" ]; then
         cat "$rdir/by-token/$token.json"
+      else
+        echo '{"Reservations":[]}'
+      fi
+    elif [ -n "$launch" ]; then
+      if [ -e "$rdir/by-launch/$launch.json" ]; then
+        cat "$rdir/by-launch/$launch.json"
       else
         echo '{"Reservations":[]}'
       fi
@@ -141,13 +161,29 @@ case "$2" in
     cat "$STUB_FIXTURES/instance-types-$itype.json"
     ;;
   describe-spot-price-history)
-    prev=
-    itype=
+    # Each named type's history is its spot-<type> fixture in the region, each entry
+    # marked with its type.
+    types=
+    in_types=no
     for a in "$@"; do
-      if [ "$prev" = --instance-types ]; then itype=$a; fi
-      prev=$a
+      case "$a" in
+        --instance-types)
+          in_types=yes
+          continue
+          ;;
+        --*) in_types=no ;;
+      esac
+      if [ "$in_types" = yes ]; then types="$types $a"; fi
     done
-    cat "$rdir/spot-$itype.json"
+    for t in $types; do
+      [ -e "$rdir/spot-$t.json" ] || {
+        echo "stub aws: no spot price fixture for $t" >&2
+        exit 1
+      }
+    done
+    for t in $types; do
+      jq -c --arg t "$t" '.SpotPriceHistory[] | .InstanceType //= $t' "$rdir/spot-$t.json"
+    done | jq -s '{SpotPriceHistory: .}'
     ;;
   describe-instance-type-offerings)
     itype=
@@ -159,13 +195,118 @@ case "$2" in
     cat "$rdir/offerings-$itype.json"
     ;;
   get-spot-placement-scores)
-    prev=
-    itype=
+    # The answer is the scores-<types> fixture, the types joined by +.
+    key=
+    in_types=no
     for a in "$@"; do
-      if [ "$prev" = --instance-types ]; then itype=$a; fi
+      case "$a" in
+        --instance-types)
+          in_types=yes
+          continue
+          ;;
+        --*) in_types=no ;;
+      esac
+      if [ "$in_types" = yes ]; then key="${key:+$key+}$a"; fi
+    done
+    cat "$rdir/scores-$key.json"
+    ;;
+  describe-subnets) cat "$rdir/subnets.json" ;;
+  create-launch-template)
+    hold create-launch-template
+    prev=
+    lt_name=
+    data=
+    for a in "$@"; do
+      if [ "$prev" = --launch-template-name ]; then lt_name=$a; fi
+      if [ "$prev" = --launch-template-data ]; then data=${a#file://}; fi
       prev=$a
     done
-    cat "$rdir/scores-$itype.json"
+    # The template's user-data, decoded, is kept as user-data.<launch call number>.seen
+    # (run-instances and create-launch-template calls counted together); user-data.seen
+    # holds the latest copy. lt-data.log gets one line per call: the region, the
+    # template name and the template data without its user-data.
+    n=$(grep -c -E '^aws ec2 (run-instances|create-launch-template) ' "$STUB_LOG")
+    jq -r .UserData "$data" | base64 -d >"$STUB_FIXTURES/user-data.$n.seen" || exit 1
+    cp "$STUB_FIXTURES/user-data.$n.seen" "$STUB_FIXTURES/user-data.seen" || exit 1
+    stat -c %a "$data" >"$STUB_FIXTURES/user-data.mode"
+    printf '%s %s %s\n' "$AWS_REGION" "$lt_name" "$(jq -c 'del(.UserData)' "$data")" >>"$STUB_FIXTURES/lt-data.log"
+    mkdir -p "$rdir/templates" || exit 1
+    : >"$rdir/templates/$lt_name"
+    # lt-timeout makes the call fail after the template was made.
+    if [ -e "$rdir/lt-timeout" ]; then
+      echo "An error occurred (RequestTimeout) when calling the CreateLaunchTemplate operation: Request timed out." >&2
+      exit 255
+    fi
+    case "$AWS_REGION" in
+      us-west-2) echo lt-0oregon000000001 ;;
+      eu-west-1) echo lt-0ireland00000001 ;;
+    esac
+    ;;
+  delete-launch-template)
+    prev=
+    lt_name=
+    for a in "$@"; do
+      if [ "$prev" = --launch-template-name ]; then lt_name=$a; fi
+      prev=$a
+    done
+    if [ ! -e "$rdir/templates/$lt_name" ]; then
+      echo "An error occurred (InvalidLaunchTemplateName.NotFoundException) when calling the DeleteLaunchTemplate operation: At least one of the launch templates specified in the request does not exist." >&2
+      exit 254
+    fi
+    rm -f "$rdir/templates/$lt_name"
+    echo '{"LaunchTemplate":{}}'
+    ;;
+  create-fleet)
+    hold create-fleet
+    prev=
+    tok=
+    configs=
+    for a in "$@"; do
+      if [ "$prev" = --client-token ]; then tok=$a; fi
+      if [ "$prev" = --launch-template-configs ]; then configs=$a; fi
+      prev=$a
+    done
+    # fleet-fail refuses the request outright with an error that is not a capacity
+    # one. fleet-timeout and fleet-empty start a box recorded under the request's
+    # token in the region's by-launch directory, so a fleet-launch tag lookup sees it
+    # there only; fleet-timeout then times out, and fleet-empty answers with no
+    # instance and no error.
+    if [ -e "$rdir/fleet-fail" ]; then
+      echo "An error occurred (UnsupportedOperation) when calling the CreateFleet operation: injected failure." >&2
+      exit 254
+    fi
+    if [ -e "$rdir/fleet-timeout" ] || [ -e "$rdir/fleet-empty" ]; then
+      mkdir -p "$rdir/by-launch" || exit 1
+      printf '%s\n' '{"Reservations":[{"Instances":[{"InstanceId":"i-0launched00000001","State":{"Name":"pending"},"Tags":[]}]}]}' >"$rdir/by-launch/$tok.json" || exit 1
+      if [ -e "$rdir/fleet-empty" ]; then
+        echo '{"FleetId":"fleet-0stub000000001","Errors":[],"Instances":[]}'
+        exit 0
+      fi
+      echo "An error occurred (RequestTimeout) when calling the CreateFleet operation: Request timed out." >&2
+      exit 255
+    fi
+    # fleet-errors holds error codes, one per line, that the answer lists for the first
+    # pool. With fleet-errors alone nothing launches. Otherwise a box launches, in the
+    # pool fleet-pick names ("<type> <subnet>"), or in the first pool; fleet-two makes
+    # it two boxes.
+    errors='[]'
+    if [ -e "$rdir/fleet-errors" ]; then
+      errors=$(jq -R -s -c --argjson c "$configs" '[split("\n")[] | select(length > 0) | {LaunchTemplateAndOverrides: {LaunchTemplateSpecification: $c[0].LaunchTemplateSpecification, Overrides: $c[0].Overrides[0]}, Lifecycle: "spot", ErrorCode: ., ErrorMessage: ("injected " + .)}]' "$rdir/fleet-errors") || exit 1
+      if [ ! -e "$rdir/fleet-pick" ]; then
+        printf '{"FleetId":"fleet-0stub000000001","Errors":%s,"Instances":[]}\n' "$errors"
+        exit 0
+      fi
+    fi
+    pick=$(cat "$rdir/fleet-pick" 2>/dev/null)
+    ids='["i-0launched00000001"]'
+    if [ -e "$rdir/fleet-two" ]; then ids='["i-0launched00000001","i-0launched00000002"]'; fi
+    # warn-create-fleet makes a launch also write a warning to stderr.
+    [ -e "$STUB_FIXTURES/warn-create-fleet" ] && echo "stub aws: a warning from create-fleet" >&2
+    jq -c -n --argjson c "$configs" --arg pick "$pick" --argjson e "$errors" --argjson ids "$ids" '
+      ($c[0].Overrides | if $pick == "" then .[0] else map(select("\(.InstanceType) \(.SubnetId)" == $pick))[0] end) as $o
+      | {FleetId: "fleet-0stub000000001", Errors: $e,
+         Instances: [{LaunchTemplateAndOverrides: {LaunchTemplateSpecification: $c[0].LaunchTemplateSpecification, Overrides: $o},
+                      Lifecycle: "spot", InstanceIds: $ids, InstanceType: $o.InstanceType, Platform: "Linux/UNIX"}]}'
     ;;
   describe-images)
     if [ -e "$rdir/registered" ]; then
@@ -198,37 +339,21 @@ case "$2" in
     fi
     ;;
   run-instances)
-    # hold-run-instances keeps the call running until the release file exists, so a
-    # signal can arrive during it.
-    [ -e "$STUB_FIXTURES/hold-run-instances" ] && {
-      for _ in $(seq 1 100); do
-        [ -e "$STUB_FIXTURES/release" ] && break
-        sleep 0.1
-      done
-    }
+    hold run-instances
     # no-capacity-<zone> refuses a placed launch in that zone with the capacity
     # error; other-error-<zone> refuses it with an error that is not a capacity one.
-    # throttle-<spot|on-demand>-<zone> refuses a placed launch of that market in
-    # that zone with a zone-scoped throttle; account-throttle refuses every launch
-    # with an account-level throttle that names no zone. no-capacity-unplaced
-    # refuses a launch with no placement, in the region's own directory.
-    # quota-<spot|on-demand> refuses every launch of that market in that region,
-    # placed or not, with the market's quota error.
-    # no-capacity-<type>-<zone> refuses a placed launch of that type alone in that
-    # zone with the capacity error.
+    # throttle-<zone> refuses a placed launch in that zone with a zone-scoped
+    # throttle; account-throttle refuses every launch with an account-level throttle
+    # that names no zone. no-capacity-unplaced refuses a launch with no placement, in
+    # the region's own directory. quota refuses every launch in that region, placed
+    # or not, with the on-demand quota error.
     zone=
-    market=on-demand
-    prev=
-    rtype=
     for a in "$@"; do
       case "$a" in
         AvailabilityZone=*) zone=${a#AvailabilityZone=} ;;
-        --instance-market-options) market=spot ;;
       esac
-      if [ "$prev" = --instance-type ]; then rtype=$a; fi
-      prev=$a
     done
-    if [ -n "$zone" ] && { [ -e "$rdir/no-capacity-$zone" ] || [ -e "$rdir/no-capacity-$rtype-$zone" ]; }; then
+    if [ -n "$zone" ] && [ -e "$rdir/no-capacity-$zone" ]; then
       echo "An error occurred (InsufficientInstanceCapacity) when calling the RunInstances operation: We currently do not have sufficient capacity in the Availability Zone you requested ($zone)." >&2
       exit 1
     fi
@@ -240,16 +365,12 @@ case "$2" in
       echo "An error occurred (UnsupportedOperation) when calling the RunInstances operation: injected failure in $zone." >&2
       exit 1
     fi
-    if [ -n "$zone" ] && [ -e "$rdir/throttle-$market-$zone" ]; then
+    if [ -n "$zone" ] && [ -e "$rdir/throttle-$zone" ]; then
       echo "An error occurred (RequestLimitExceeded) when calling the RunInstances operation (reached max retries: 2): Request limit exceeded. Your ec2:RunInstances request has been throttled due to an operational issue in availability zone usw2-az1. Throttling will be removed once the issue is resolved." >&2
       exit 1
     fi
-    if [ -e "$rdir/quota-$market" ]; then
-      if [ "$market" = spot ]; then
-        echo "An error occurred (MaxSpotInstanceCountExceeded) when calling the RunInstances operation: Max spot instance count exceeded." >&2
-      else
-        echo "An error occurred (VcpuLimitExceeded) when calling the RunInstances operation: You have requested more vCPU capacity than your current vCPU limit of 640 allows for the instance bucket that the specified instance type belongs to." >&2
-      fi
+    if [ -e "$rdir/quota" ]; then
+      echo "An error occurred (VcpuLimitExceeded) when calling the RunInstances operation: You have requested more vCPU capacity than your current vCPU limit of 640 allows for the instance bucket that the specified instance type belongs to." >&2
       exit 1
     fi
     # timeout-<zone> and no-id-<zone> (timeout-unplaced and no-id-unplaced for a
@@ -284,9 +405,10 @@ case "$2" in
       if [ "$prev" = --user-data ]; then userdata=${a#file://}; fi
       prev=$a
     done
-    # Each call's user-data is kept as user-data.<call number>.seen; user-data.seen
-    # holds the latest call's copy.
-    n=$(grep -c '^aws ec2 run-instances ' "$STUB_LOG")
+    # Each call's user-data is kept as user-data.<launch call number>.seen
+    # (run-instances and create-launch-template calls counted together);
+    # user-data.seen holds the latest call's copy.
+    n=$(grep -c -E '^aws ec2 (run-instances|create-launch-template) ' "$STUB_LOG")
     cp "$userdata" "$STUB_FIXTURES/user-data.$n.seen" || exit 1
     cp "$userdata" "$STUB_FIXTURES/user-data.seen" || exit 1
     stat -c %a "$userdata" >"$STUB_FIXTURES/user-data.mode"
@@ -320,15 +442,8 @@ case "$2" in
     fi
     ;;
   terminate-instances)
-    # hold-terminate-instances keeps the call running until the release file exists,
-    # so a signal can arrive during it. A call that finishes records its instance id
-    # in terminated, after the hold.
-    [ -e "$STUB_FIXTURES/hold-terminate-instances" ] && {
-      for _ in $(seq 1 100); do
-        [ -e "$STUB_FIXTURES/release" ] && break
-        sleep 0.1
-      done
-    }
+    # A call that finishes records its instance id in terminated, after the hold.
+    hold terminate-instances
     echo "$4" >>"$STUB_FIXTURES/terminated"
     echo '{"TerminatingInstances":[]}'
     ;;
@@ -419,8 +534,7 @@ CURLSTUB
 # ssh fails for the step named by fail-ssh-<step>: probe (the true readiness
 # check), nix-env, switch, switch-boot (switch-to-configuration boot), boot-id
 # (a read of the boot id), reboot (the reboot request) or failed-units (the
-# failed-unit query). A hold-ssh-<step> fixture keeps the step running until the
-# release file exists, so a signal can arrive during it. The boot-id read answers
+# failed-unit query). A hold-ssh-<step> fixture holds the step. The boot-id read answers
 # boot-id-before until the reboot request has run, and boot-id-after from then
 # on, except that the first boot-id-lag reads after the reboot request answer
 # boot-id-before. A switch-status fixture makes the in-place switch exit with its
@@ -435,12 +549,7 @@ case "$*" in
   *boot_id*) step=boot-id ;;
   *) step=probe ;;
 esac
-[ -e "$STUB_FIXTURES/hold-ssh-$step" ] && {
-  for _ in $(seq 1 100); do
-    [ -e "$STUB_FIXTURES/release" ] && break
-    sleep 0.1
-  done
-}
+hold "ssh-$step"
 [ "$step" = reboot ] && : >"$STUB_FIXTURES/rebooted"
 [ -e "$STUB_FIXTURES/fail-ssh-$step" ] && {
   echo "ssh: injected failure ($step)" >&2
@@ -472,17 +581,12 @@ write_stub coldsnap <<'COLDSTUB'
   echo "stub coldsnap: injected failure" >&2
   exit 1
 }
-[ -e "$STUB_FIXTURES/hold-coldsnap" ] && {
-  for _ in $(seq 1 300); do
-    [ -e "$STUB_FIXTURES/release-coldsnap" ] && break
-    sleep 0.1
-  done
-}
+hold coldsnap
 echo snap-0feed00000000001
 COLDSTUB
 
 cat >"$STUB_FIXTURES/classes.json" <<'FIXTURE'
-{"commonframe-gate":{"instanceType":"c8a.4xlarge","diskGb":80,"spot":true,"idleMinutes":60,"maxHours":24},"muniment-runner":{"instanceType":"m8a.2xlarge","diskGb":200,"spot":false,"idleMinutes":30,"maxHours":12,"cache":true},"reboot-probe":{"instanceType":"c8a.large","diskGb":40,"spot":false,"idleMinutes":30,"maxHours":12,"reboot":true},"wide-gate":{"instanceType":"c8a.4xlarge","diskGb":80,"spot":true,"idleMinutes":10,"maxHours":24,"spotFallbackTypes":["c7a.4xlarge","r9z.4xlarge"]}}
+{"commonframe-gate":{"instanceType":"c8a.4xlarge","diskGb":80,"spot":true,"idleMinutes":60,"maxHours":24},"muniment-runner":{"instanceType":"m8a.2xlarge","diskGb":200,"spot":false,"idleMinutes":30,"maxHours":12,"cache":true},"reboot-probe":{"instanceType":"c8a.large","diskGb":40,"spot":false,"idleMinutes":30,"maxHours":12,"reboot":true},"wide-gate":{"instanceType":"c8a.4xlarge","diskGb":80,"spot":true,"idleMinutes":10,"maxHours":24,"spotFallbackTypes":["c7a.4xlarge","r9z.4xlarge"]},"cache-gate":{"instanceType":"c8a.4xlarge","diskGb":200,"spot":true,"idleMinutes":10,"maxHours":6,"cache":true},"mixed-gate":{"instanceType":"c8a.4xlarge","diskGb":80,"spot":true,"idleMinutes":10,"maxHours":24,"spotFallbackTypes":["c8a.8xlarge"]}}
 FIXTURE
 
 # The boot ids a box reports before and after its reboot.
@@ -597,13 +701,15 @@ cat >"$STUB_FIXTURES/eu-west-1/pricing-c8a.8xlarge.json" <<'FIXTURE'
 {"PriceList":["{\"terms\":{\"OnDemand\":{\"X\":{\"priceDimensions\":{\"Y\":{\"pricePerUnit\":{\"USD\":\"1.9500000000\"}}}}}}}"]}
 FIXTURE
 
-# eu-west-1 offers none of the classes' and ad-hoc types above, so every existing
-# case keeps its call list; it offers g4dn.xlarge in three zones, unsorted.
-# wide-gate's fallback c7a.4xlarge is offered in Oregon only, in two zones, and its
-# fallback r9z.4xlarge in neither region.
+# eu-west-1 offers none of the classes' and ad-hoc types above but c8a.8xlarge, so
+# every case of those types calls only Oregon; it offers g4dn.xlarge in three zones,
+# unsorted. wide-gate's fallback c7a.4xlarge is offered in Oregon only, in three zones,
+# one of them us-west-2d, which has no default subnet; its fallback r9z.4xlarge is
+# offered in neither region.
 cat >"$STUB_FIXTURES/offerings-c7a.4xlarge.json" <<'FIXTURE'
 {"InstanceTypeOfferings":[
 {"InstanceType":"c7a.4xlarge","Location":"us-west-2b","LocationType":"availability-zone"},
+{"InstanceType":"c7a.4xlarge","Location":"us-west-2d","LocationType":"availability-zone"},
 {"InstanceType":"c7a.4xlarge","Location":"us-west-2a","LocationType":"availability-zone"}
 ]}
 FIXTURE
@@ -646,6 +752,36 @@ cat >"$STUB_FIXTURES/spot-g4dn.xlarge.json" <<'FIXTURE'
 FIXTURE
 cat >"$STUB_FIXTURES/eu-west-1/spot-g4dn.xlarge.json" <<'FIXTURE'
 {"SpotPriceHistory":[{"Timestamp":"2026-10-27T07:00:00+00:00","SpotPrice":"0.2400","AvailabilityZone":"eu-west-1a"}]}
+FIXTURE
+# Each zone's default subnet, as describe-subnets lists them with the default-for-az
+# filter. Oregon also lists a subnet that is not its zone's default, which no pool
+# may use, and has no default subnet in us-west-2d.
+cat >"$STUB_FIXTURES/subnets.json" <<'FIXTURE'
+{"Subnets":[
+{"SubnetId":"subnet-0oregon2b","AvailabilityZone":"us-west-2b","DefaultForAz":true},
+{"SubnetId":"subnet-0private2a","AvailabilityZone":"us-west-2a","DefaultForAz":false},
+{"SubnetId":"subnet-0oregon2c","AvailabilityZone":"us-west-2c","DefaultForAz":true},
+{"SubnetId":"subnet-0oregon2a","AvailabilityZone":"us-west-2a","DefaultForAz":true}
+]}
+FIXTURE
+cat >"$STUB_FIXTURES/eu-west-1/subnets.json" <<'FIXTURE'
+{"Subnets":[
+{"SubnetId":"subnet-0ireland1c","AvailabilityZone":"eu-west-1c","DefaultForAz":true},
+{"SubnetId":"subnet-0ireland1a","AvailabilityZone":"eu-west-1a","DefaultForAz":true},
+{"SubnetId":"subnet-0ireland1b","AvailabilityZone":"eu-west-1b","DefaultForAz":true}
+]}
+FIXTURE
+# mixed-gate's spot types, c8a.4xlarge and c8a.8xlarge, are scored in one call, Ireland
+# higher by default. Their spot prices make Oregon the cheaper region only through
+# c8a.4xlarge, the type Ireland does not offer.
+cat >"$STUB_FIXTURES/scores-c8a.4xlarge+c8a.8xlarge.json" <<'FIXTURE'
+{"SpotPlacementScores":[{"Region":"us-west-2","Score":6},{"Region":"eu-west-1","Score":9}]}
+FIXTURE
+cat >"$STUB_FIXTURES/spot-c8a.8xlarge.json" <<'FIXTURE'
+{"SpotPriceHistory":[{"Timestamp":"2026-10-27T07:00:00+00:00","SpotPrice":"0.5000","AvailabilityZone":"us-west-2a"}]}
+FIXTURE
+cat >"$STUB_FIXTURES/eu-west-1/spot-c8a.8xlarge.json" <<'FIXTURE'
+{"SpotPriceHistory":[{"Timestamp":"2026-10-27T07:00:00+00:00","SpotPrice":"0.3000","AvailabilityZone":"eu-west-1a"}]}
 FIXTURE
 cat >"$STUB_FIXTURES/eu-west-1/security-groups.json" <<'FIXTURE'
 {"SecurityGroups":[{"GroupId":"sg-0ireland0000001","GroupName":"ec2-fleet"}]}
@@ -739,52 +875,57 @@ echo '{"SecurityGroups":[]}' >"$STUB_FIXTURES/security-groups-none.json"
 printf 'AWS_ACCESS_KEY_ID=AKIASTUBKEY0001\nAWS_SECRET_ACCESS_KEY=%s\n' "$SECRET" >"$ENV_FILE"
 printf 'TS_API_CLIENT_ID=TS-CLIENT-STUB\nTS_API_CLIENT_SECRET=%s\n' "$TS_SECRET" >"$TS_ENV_FILE"
 
-# launch_signalled <signal> <step> <log pattern> <ec2 args...>: starts the launcher
-# with job control on, so SIGINT is not ignored on entry, holds the stub step
-# <step> (its hold-<step> fixture), waits until the stub log has a line matching
-# <log pattern>, sends the signal to the launcher while the step runs, then
-# releases the step. With signal_group=yes the signal also goes to the launcher's
-# process group. Sets STATUS.
+# launch_signalled <signal> <step> <ec2 args...>: starts the launcher with job control
+# on, so SIGINT is not ignored on entry, and holds the stub step <step> (its hold-<step>
+# fixture). Once the held step says it is running, it sends the signal to the launcher,
+# then releases the step and any held step after it. With signal_group=yes the signal
+# also goes to the launcher's process group. Sets STATUS.
 launch_signalled() {
-  local sig=$1 step=$2 pat=$3 pid i
-  shift 3
+  local sig=$1 step=$2 pid reached_fd release_fd
+  shift 2
+  rm -f "$STUB_FIXTURES/reached" "$STUB_FIXTURES/release"
+  mkfifo "$STUB_FIXTURES/reached" "$STUB_FIXTURES/release" || exit 1
+  # The test holds both FIFOs open for reading and writing, so a stub's open of either
+  # never waits on the test.
+  exec {reached_fd}<>"$STUB_FIXTURES/reached" {release_fd}<>"$STUB_FIXTURES/release"
   : >"$STUB_FIXTURES/hold-$step"
   set -m
-  "$EC2" "$@" >"$OUT" 2>"$ERR" &
+  "$EC2" "$@" >"$OUT" 2>"$ERR" {reached_fd}>&- {release_fd}>&- &
   pid=$!
   set +m
-  for i in $(seq 1 100); do
-    grep -q "$pat" "$STUB_LOG" && break
-    sleep 0.1
-  done
-  grep -q "$pat" "$STUB_LOG" || fail "no $step call ran before SIG$sig"
+  # The timeout is a hang guard: a passing run never reaches it.
+  read -r -t 60 -u "$reached_fd" _ || fail "no $step call ran before SIG$sig"
   kill -s "$sig" "$pid" 2>/dev/null
   if [ "$signal_group" = yes ]; then
     kill -s "$sig" -- "-$pid" 2>/dev/null
   fi
-  : >"$STUB_FIXTURES/release"
+  # A release line for the held step and for each held step the launcher runs after it.
+  printf '\n\n\n\n\n\n\n\n' >&"$release_fd"
   if wait "$pid"; then
     STATUS=0
   else
     STATUS=$?
   fi
-  rm -f "$STUB_FIXTURES/hold-$step" "$STUB_FIXTURES/release"
+  exec {reached_fd}>&- {release_fd}>&-
+  rm -f "$STUB_FIXTURES/hold-$step" "$STUB_FIXTURES/reached" "$STUB_FIXTURES/release"
 }
 
 # run <ec2 args...>: runs the launcher, sets STATUS/OUT/ERR, resets the call log.
-# With probe_signal set, the launcher gets that signal during its ssh probe.
+# With hold_step and hold_signal set, the launcher gets that signal while that stub
+# step runs (launch_signalled).
 run() {
+  local dir secret
   : >"$STUB_LOG"
   : >"$STUB_REGION_LOG"
+  : >"$STUB_FIXTURES/lt-data.log"
   rm -f "$STUB_FIXTURES/user-data.seen" "$STUB_FIXTURES/user-data.mode" "$STUB_FIXTURES/nix-sshopts.seen" \
     "$STUB_FIXTURES/registered" "$STUB_FIXTURES/eu-west-1/registered" "$STUB_FIXTURES/rebooted"
   rm -f "$STUB_FIXTURES"/user-data.*.seen "$STUB_FIXTURES/key-count" "$STUB_FIXTURES/terminated"
-  if [ -n "$probe_signal" ]; then
-    launch_signalled "$probe_signal" ssh-probe '^ssh ' "$@"
-  elif [ -n "$run_signal" ]; then
-    launch_signalled "$run_signal" run-instances '^aws ec2 run-instances ' "$@"
-  elif [ -n "$terminate_signal" ]; then
-    launch_signalled "$terminate_signal" terminate-instances '^aws ec2 terminate-instances --instance-ids i-0launched00000001' "$@"
+  for dir in "$STUB_FIXTURES" "$STUB_FIXTURES/eu-west-1"; do
+    rm -rf -- "$dir/templates"
+  done
+  if [ -n "$hold_step" ]; then
+    launch_signalled "$hold_signal" "$hold_step" "$@"
   elif "$EC2" "$@" >"$OUT" 2>"$ERR"; then
     STATUS=0
   else
@@ -795,6 +936,9 @@ run() {
       fail "secret value appeared in launcher output or a stub's argv ($*)"
     fi
   done
+  if grep -F -q 'UserData' "$STUB_LOG"; then
+    fail "launch template user-data appeared in a stub's argv ($*)"
+  fi
   if [ "$expect_rebuild" != yes ] &&
     grep -E -q '^coldsnap |^aws ec2 (register-image|deregister-image|delete-snapshot|wait image-available) |ec2-base-image' "$STUB_LOG"; then
     fail "launcher built, uploaded, registered or pruned an image when none was expected ($*)"
@@ -804,6 +948,15 @@ run() {
   fi
   if [ -n "$(ls -A "$TMPDIR")" ]; then
     fail "launcher left a temp file behind ($*)"
+  fi
+  # Every launch template the launcher made is deleted, in its own region, by the time
+  # it exits.
+  if [ "$expect_template_left" != yes ]; then
+    for dir in "$STUB_FIXTURES" "$STUB_FIXTURES/eu-west-1"; do
+      if [ -n "$(ls -A "$dir/templates" 2>/dev/null)" ]; then
+        fail "launcher left launch template $(ls "$dir/templates") undeleted ($*)"
+      fi
+    done
   fi
 }
 
@@ -821,6 +974,9 @@ expect_no_out() {
 }
 expect_err() {
   grep -E -q -- "$1" "$ERR" || fail "$2: stderr has no line matching /$1/"
+}
+expect_no_err() {
+  if grep -E -q -- "$1" "$ERR"; then fail "$2: stderr has a line matching /$1/"; fi
 }
 # expect_text <file> <desc> <phrase>: the file has the literal phrase, where its
 # line breaks read as spaces, so a sentence may wrap.
@@ -891,25 +1047,30 @@ expect_terminations() {
 expect_terminated() {
   expect_terminations "$1" 1
 }
-# expect_userdata <desc> <name>: the user-data run-instances received carried
-# the name and auth key, was mode 0600, and its file was removed.
+# expect_userdata <desc> <name>: the user-data of the last launch call (run-instances, or
+# create-launch-template inside its template data) carried the name and auth key, was
+# read from a mode 0600 file, and never reached a command line, as text or encoded.
 expect_userdata() {
   local seen="$STUB_FIXTURES/user-data.seen"
   if [ ! -f "$seen" ]; then
-    fail "$1: run-instances received no user-data file"
+    fail "$1: no launch call received a user-data file"
     return
   fi
   grep -x -F -q "EC2_FLEET_NAME=$2" "$seen" || fail "$1: user-data lacks EC2_FLEET_NAME=$2"
   grep -x -F -q "EC2_FLEET_TS_AUTHKEY=$AUTHKEY" "$seen" || fail "$1: user-data lacks the auth key line"
   [ "$(wc -l <"$seen")" -eq 2 ] || fail "$1: user-data is not exactly two lines"
   [ "$(cat "$STUB_FIXTURES/user-data.mode")" = 600 ] || fail "$1: user-data file was not mode 600"
+  if grep -F -q -- "$(base64 -w 0 "$seen")" "$STUB_LOG"; then
+    fail "$1: the base64-encoded user-data appeared in a stub's argv"
+  fi
 }
-# expect_attempt_userdata <desc> <call> <name> <key>: the user-data of run-instances
-# call number <call> carried the name and key, and had exactly two lines.
+# expect_attempt_userdata <desc> <call> <name> <key>: the user-data of launch call number
+# <call> (run-instances and create-launch-template calls counted together) carried the
+# name and key, and had exactly two lines.
 expect_attempt_userdata() {
   local seen="$STUB_FIXTURES/user-data.$2.seen"
   if [ ! -f "$seen" ]; then
-    fail "$1: run-instances call $2 received no user-data file"
+    fail "$1: launch call $2 received no user-data file"
     return
   fi
   grep -x -F -q "EC2_FLEET_NAME=$3" "$seen" || fail "$1: call $2 user-data lacks EC2_FLEET_NAME=$3"
@@ -921,12 +1082,13 @@ inject() {
 }
 clear_faults() {
   local dir
-  rm -f "$STUB_FIXTURES"/fail-* "$STUB_FIXTURES"/warn-run-instances "$STUB_FIXTURES/running-fail-left"
+  rm -f "$STUB_FIXTURES"/fail-* "$STUB_FIXTURES"/warn-run-instances "$STUB_FIXTURES"/warn-create-fleet \
+    "$STUB_FIXTURES/running-fail-left"
   rm -f "$STUB_FIXTURES/switch-status" "$STUB_FIXTURES/failed-units"
   for dir in "$STUB_FIXTURES" "$STUB_FIXTURES/eu-west-1"; do
-    rm -f "$dir"/no-capacity-* "$dir"/other-error-* "$dir"/throttle-* "$dir"/account-throttle "$dir"/quota-*
-    rm -f "$dir"/timeout-* "$dir"/no-id-*
-    rm -rf -- "$dir/by-token"
+    rm -f "$dir"/no-capacity-* "$dir"/other-error-* "$dir"/throttle-* "$dir"/account-throttle "$dir"/quota
+    rm -f "$dir"/timeout-* "$dir"/no-id-* "$dir"/fleet-* "$dir"/lt-timeout
+    rm -rf -- "$dir/by-token" "$dir/by-launch"
   done
 }
 # client_token_of <n>: the --client-token of run-instances call number <n>.
@@ -939,12 +1101,11 @@ expect_run_count() {
   count=$(grep -c '^aws ec2 run-instances ' "$STUB_LOG")
   [ "$count" -eq "$2" ] || fail "$1: want $2 run-instances call(s), got $count"
 }
-# run_placements: one line per run-instances call, in call order: "zone <name>"
-# for a placed call, " spot" appended to a spot call, "unplaced" for no placement.
+# run_placements: one line per run-instances call, in call order: "zone <name>" for a
+# placed call, "unplaced" for no placement.
 run_placements() {
   grep '^aws ec2 run-instances ' "$STUB_LOG" |
     sed -E -e 's/^.*--user-data file:[^ ]+//' -e 's/ --iam-instance-profile Name=[^ ]+//' \
-      -e 's/ --instance-market-options .*$/ spot/' \
       -e 's/^ --placement AvailabilityZone=/zone /' -e 's/^$/unplaced/'
 }
 # expect_placements <desc> <placement>...: the run-instances calls placed as listed.
@@ -954,6 +1115,68 @@ expect_placements() {
   want=$(printf '%s\n' "$@")
   got=$(run_placements)
   [ "$got" = "$want" ] || fail "$desc: run-instances placements are [${got//$'\n'/; }], want [${want//$'\n'/; }]"
+}
+# expect_fleet_count <desc> <n>: create-fleet was called exactly n times, each after
+# its own create-launch-template call.
+expect_fleet_count() {
+  local fleets templates
+  fleets=$(grep -c '^aws ec2 create-fleet ' "$STUB_LOG")
+  templates=$(grep -c '^aws ec2 create-launch-template ' "$STUB_LOG")
+  [ "$fleets" -eq "$2" ] || fail "$1: want $2 create-fleet call(s), got $fleets"
+  [ "$templates" -eq "$2" ] || fail "$1: want $2 create-launch-template call(s), got $templates"
+}
+# expect_no_launch <desc>: no launch template, fleet or run-instances call was made.
+expect_no_launch() {
+  expect_no_log '^aws ec2 (create-launch-template|create-fleet|run-instances) ' "$1 launches nothing"
+}
+# expect_fleet_regions <desc> <region>...: the create-fleet calls ran in the regions
+# listed, in order.
+expect_fleet_regions() {
+  local desc=$1 want got
+  shift
+  want=$(printf '%s\n' "$@")
+  got=$(grep -E '^[a-z0-9-]+ ec2 create-fleet ' "$STUB_REGION_LOG" | cut -d' ' -f1)
+  [ "$got" = "$want" ] || fail "$desc: create-fleet regions are [${got//$'\n'/; }], want [${want//$'\n'/; }]"
+}
+# fleet_arg <n> <flag>: the word after <flag> in create-fleet call number <n>.
+fleet_arg() {
+  grep '^aws ec2 create-fleet ' "$STUB_LOG" | sed -n "$1p" | grep -o -- "$2 [^ ]*" | head -n 1 | cut -d' ' -f2
+}
+# fleet_token_of <n>: the --client-token of create-fleet call number <n>.
+fleet_token_of() {
+  fleet_arg "$1" --client-token
+}
+# expect_pools <desc> <n> <pool>...: create-fleet call <n> offered exactly the pools
+# listed ("<type> <subnet>"), in order, all from one launch template.
+expect_pools() {
+  local desc=$1 n=$2 configs want got
+  shift 2
+  configs=$(fleet_arg "$n" --launch-template-configs)
+  want=$(printf '%s\n' "$@")
+  got=$(jq -r '.[].Overrides[] | "\(.InstanceType) \(.SubnetId)"' <<<"$configs") || got=
+  [ "$got" = "$want" ] || fail "$desc: create-fleet call $n pools are [${got//$'\n'/; }], want [${want//$'\n'/; }]"
+  [ "$(jq 'length' <<<"$configs")" = 1 ] || fail "$desc: create-fleet call $n names more than one launch template"
+}
+# lt_field <n> <field>: field <field> of create-launch-template call <n> in lt-data.log:
+# 1 its region, 2 its template name. lt_data <n>: that call's template data without its
+# user-data. <n> may be $ for the last call.
+lt_field() {
+  sed -n "$1p" "$STUB_FIXTURES/lt-data.log" | cut -d' ' -f"$2"
+}
+lt_data() {
+  sed -n "$1p" "$STUB_FIXTURES/lt-data.log" | cut -d' ' -f3-
+}
+# expect_lt <desc> <n> [<jq option>...] <jq test>: the template data of
+# create-launch-template call <n> passes the jq test.
+expect_lt() {
+  local desc=$1 n=$2 data
+  shift 2
+  data=$(lt_data "$n")
+  if [ -z "$data" ]; then
+    fail "$desc: no create-launch-template call $n"
+    return
+  fi
+  jq -e "$@" >/dev/null <<<"$data" || fail "$desc: launch template data fails ${*: -1}: $data"
 }
 # use_images <before> <after>: the describe-images lists from the named fixtures,
 # before a rebuild and after the new AMI is registered.
@@ -976,9 +1199,10 @@ rebuild_run() {
 # expect_rebuilt <desc> <toplevel basename>: the rebuild built the image, uploaded
 # its file tagged fleet=ec2-base, registered it with the fleet tags and the
 # image settings, waited for it, and ran the launch from the new AMI, all before
-# any Tailscale call.
+# any Tailscale call. A spot launch names the AMI in its launch template, an
+# on-demand one on the run-instances command line.
 expect_rebuilt() {
-  local desc=$1 tl=$2
+  local desc=$1 tl=$2 launch_call
   expect_fixed "nix build --no-link --print-out-paths /fixture/flake#ec2-base-image" "$desc builds the base image"
   expect_fixed "coldsnap --region us-west-2 upload --wait --no-progress --tag Key=fleet,Value=ec2-base $STUB_FIXTURES/nixos.raw" "$desc uploads the image file tagged fleet=ec2-base"
   expect_fixed "aws ec2 register-image" "$desc registers the snapshot"
@@ -991,14 +1215,20 @@ expect_rebuilt() {
   expect_fixed "--block-device-mappings DeviceName=/dev/xvda,Ebs={SnapshotId=snap-0feed00000000001,VolumeType=gp3,DeleteOnTermination=true}" "$desc maps the uploaded snapshot to /dev/xvda"
   expect_fixed "--tag-specifications ResourceType=image,Tags=[{Key=fleet,Value=ec2-base},{Key=fleet-toplevel,Value=$tl}]" "$desc tags the AMI with the toplevel"
   expect_fixed "aws ec2 wait image-available --image-ids ami-registered0000004" "$desc waits for the new AMI"
-  expect_fixed "--image-id ami-registered0000004" "$desc launches the new AMI"
+  if grep -q '^aws ec2 create-launch-template ' "$STUB_LOG"; then
+    expect_lt "$desc launches the new AMI" 1 '.ImageId == "ami-registered0000004"'
+    launch_call="aws ec2 create-launch-template"
+  else
+    expect_fixed "--image-id ami-registered0000004" "$desc launches the new AMI"
+    launch_call="aws ec2 run-instances"
+  fi
   expect_order "$desc orders the image steps before the Tailscale call" \
     "nix build --no-link --print-out-paths /fixture/flake#ec2-base-image" \
     "coldsnap --region us-west-2 upload" \
     "aws ec2 register-image" \
     "aws ec2 wait image-available" \
     "api/v2/oauth/token" \
-    "aws ec2 run-instances"
+    "$launch_call"
 }
 
 # help: needs no credentials, reads classes from the flake, lists rules.
@@ -1369,7 +1599,7 @@ expect_order "up on a mismatch prunes after the new AMI is available and before 
   "aws ec2 delete-snapshot --snapshot-id snap-0a1d00000000012" \
   "aws ec2 deregister-image --image-id ami-oldest000000001" \
   "aws ec2 delete-snapshot --snapshot-id snap-0a1d00000000011" \
-  "aws ec2 run-instances"
+  "aws ec2 create-launch-template"
 
 # ad-hoc up on a mismatch rebuilds the same way and launches the new AMI.
 use_images images-stale images-registered
@@ -1418,18 +1648,17 @@ rebuild_run up commonframe-gate
 expect_status 0 "up with a pending newest base AMI"
 expect_out '^commonframe-gate-[a-z0-9]{3} ready$' "up with a pending newest base AMI prints the ready line"
 expect_rebuilt "up with a pending newest base AMI" fixture-toplevel-base
-expect_no_fixed "--image-id ami-pending000000005" "up with a pending newest base AMI never launches it"
+expect_lt "up with a pending newest base AMI never launches it" 1 '.ImageId != "ami-pending000000005"'
 
 # A newest base AMI that is still pending does not hide an older available AMI
 # that matches the toplevel: that older AMI is launched and nothing is rebuilt.
 use_images images-pending-match images-registered-only
 run up commonframe-gate
 expect_status 0 "up with a pending newest base AMI and an older matching one"
-expect_fixed "--image-id ami-available00000006" "up launches the older available base AMI"
-expect_no_fixed "--image-id ami-pending000000005" "up with a pending newest base AMI and an older matching one never launches the pending AMI"
+expect_lt "up launches the older available base AMI, never the pending one" 1 '.ImageId == "ami-available00000006"'
 
 # A failure in the image build, upload, register or AMI wait stops before
-# Tailscale and run-instances, and exits nonzero. A failure in the prune also
+# Tailscale and any launch call, and exits nonzero. A failure in the prune also
 # stops the launch. A register failure deletes the snapshot it uploaded, since
 # no AMI uses it. A failed AMI wait deregisters the AMI it registered and then
 # deletes its snapshot.
@@ -1438,7 +1667,7 @@ for fault in nix-image coldsnap ec2-register-image ec2-wait ec2-deregister-image
   inject "$fault"
   rebuild_run up commonframe-gate
   expect_nonzero "up on a mismatch with $fault failing"
-  expect_no_fixed "run-instances" "up on a mismatch with $fault failing launches nothing"
+  expect_no_launch "up on a mismatch with $fault failing"
   expect_no_fixed "api/v2" "up on a mismatch with $fault failing asks Tailscale nothing"
   expect_no_fixed "wait instance-running" "up on a mismatch with $fault failing waits for no instance"
   expect_no_fixed "terminate-instances" "up on a mismatch with $fault failing terminates nothing"
@@ -1465,36 +1694,42 @@ cp "$STUB_FIXTURES/security-groups-none.json" "$STUB_FIXTURES/security-groups.js
 run up commonframe-gate
 expect_nonzero "up with no ec2-sg security group"
 expect_err 'no ec2-sg security group' "up with no security group names the missing group"
-expect_no_fixed 'run-instances' "up with no security group launches nothing"
+expect_no_launch "up with no security group"
 cp "$STUB_FIXTURES/security-groups-full.json" "$STUB_FIXTURES/security-groups.json"
 
 inject ec2-describe-images
 run up commonframe-gate
 expect_nonzero "up with describe-images failing"
-expect_no_fixed 'run-instances' "up with describe-images failing launches nothing"
+expect_no_launch "up with describe-images failing"
 clear_faults
 
 inject ec2-describe-instance-type-offerings
 run up commonframe-gate
 expect_nonzero "up with the zone listing failing"
-expect_no_fixed 'run-instances' "up with the zone listing failing launches nothing"
+expect_no_launch "up with the zone listing failing"
 expect_no_fixed 'api/v2' "up with the zone listing failing asks Tailscale nothing"
 clear_faults
 
 inject nix-build
 run up commonframe-gate
 expect_nonzero "up with nix build failing"
-expect_no_fixed 'run-instances' "up with nix build failing launches nothing"
+expect_no_launch "up with nix build failing"
 expect_no_fixed 'api/v2' "up with nix build failing asks Tailscale nothing"
 clear_faults
 
-# up commonframe-gate: spot class, newest AMI, tailnet key, deploy and switch.
+# up commonframe-gate: spot class, newest AMI, tailnet key, deploy and switch. The spot
+# launch is one instant EC2 Fleet request in Oregon, the one region offering the type,
+# over a pool for each zone offering it, named by the zone's default subnet. The
+# request launches from a launch template made for it, which carries the box's
+# settings and user-data and is deleted once the request returns.
 use_images images-full images-registered-only
 run up commonframe-gate
 expect_status 0 "up commonframe-gate"
 expect_out '^commonframe-gate-[a-z0-9]{3} ready$' "up commonframe-gate prints the ready line"
 name=$(sed -n 's/ ready$//p' "$OUT")
 TL=/nix/store/fixture-toplevel-commonframe-gate
+tok=$(fleet_token_of 1)
+template=$(lt_field 1 2)
 
 expect_fixed "nix build --no-link --print-out-paths /fixture/flake#nixosConfigurations.ec2-commonframe-gate.config.system.build.toplevel" "up builds the class toplevel"
 expect_fixed "nix build --no-link --print-out-paths /fixture/flake#nixosConfigurations.ec2-base.config.system.build.toplevel" "up builds the base toplevel to compare"
@@ -1502,30 +1737,65 @@ expect_no_fixed "ec2-base-image" "up on a matching AMI builds no base image"
 expect_no_fixed "aws ec2 register-image" "up on a matching AMI registers nothing"
 expect_fixed "curl --config - -fsS https://api.tailscale.com/api/v2/oauth/token" "up asks Tailscale for an OAuth token"
 expect_fixed "-d $BODY https://api.tailscale.com/api/v2/tailnet/-/keys" "up asks for a key with the exact body"
-expect_fixed "aws ec2 run-instances" "up calls run-instances"
-expect_fixed "--image-id ami-newest00000002" "up launches the newest base AMI"
-expect_no_fixed "ami-older00000001" "up does not launch the older base AMI"
-expect_fixed "--instance-type c8a.4xlarge" "up sets the class instance type"
-expect_fixed "--block-device-mappings DeviceName=/dev/xvda,Ebs={VolumeSize=80,VolumeType=gp3,DeleteOnTermination=true}" "up sizes the gp3 root volume and deletes it on termination"
-expect_fixed "--network-interfaces DeviceIndex=0,AssociatePublicIpAddress=true,Groups=sg-0fixture0000001" "up attaches the ec2-fleet group with a public address"
-expect_fixed "--metadata-options HttpTokens=required,HttpPutResponseHopLimit=1,HttpEndpoint=enabled" "up requires IMDSv2 with hop limit 1"
-expect_fixed "--instance-initiated-shutdown-behavior terminate" "up terminates on shutdown"
-expect_fixed "ResourceType=instance,Tags=[{Key=Name,Value=$name},{Key=fleet,Value=ec2},{Key=fleet-class,Value=commonframe-gate},{Key=fleet-max-hours,Value=24}]" "up tags the instance"
-expect_fixed "ResourceType=volume,Tags=[{Key=fleet,Value=ec2},{Key=Name,Value=$name}]" "up tags the volume"
-expect_fixed "--instance-market-options MarketType=spot,SpotOptions={SpotInstanceType=one-time,InstanceInterruptionBehavior=terminate}" "up requests one-time spot with terminate on interruption"
 expect_fixed "aws ec2 describe-instance-type-offerings --output json --location-type availability-zone" "up lists the zones offering the type"
-expect_fixed "--placement AvailabilityZone=us-west-2a" "up places the spot request in the first sorted zone"
-expect_out '^market spot us-west-2a$' "up prints the spot market line"
-[ "$(tail -n 1 "$OUT")" = "$name ready" ] || fail "up commonframe-gate: the ready line is not the last stdout line"
-expect_fixed "--user-data file://" "up passes user-data as a file"
-expect_no_fixed "--key-name" "up launches with no key pair"
-expect_no_fixed "--iam-instance-profile" "up launches with no instance profile"
+expect_region "up reads Oregon's default subnets" us-west-2 "ec2 describe-subnets" "Name=default-for-az,Values=true"
+expect_no_log '^aws ec2 run-instances ' "up commonframe-gate makes no run-instances call"
+
+# The launch template, made in Oregon from a file.
+expect_fleet_count "up commonframe-gate" 1
+[ "$(lt_field 1 1)" = us-west-2 ] || fail "up commonframe-gate: the launch template was made in $(lt_field 1 1), want us-west-2"
+case $template in
+  "ec2-fleet-$name-${tok:0:8}") ;;
+  *) fail "up commonframe-gate: launch template name $template is not ec2-fleet-$name-<token prefix>" ;;
+esac
+expect_region "up makes the launch template in us-west-2 from a file, tagged fleet=ec2" us-west-2 \
+  "ec2 create-launch-template" "--launch-template-name $template" "--launch-template-data file://" \
+  "--tag-specifications ResourceType=launch-template,Tags=[{Key=fleet,Value=ec2},{Key=Name,Value=$name}]"
+lt_tok=$(grep '^aws ec2 create-launch-template ' "$STUB_LOG" | grep -o -- '--client-token [^ ]*' | cut -d' ' -f2)
+[ -n "$lt_tok" ] && [ "$lt_tok" != "$tok" ] || fail "up commonframe-gate: create-launch-template carries no client token of its own"
+expect_lt "up launches the newest base AMI" 1 '.ImageId == "ami-newest00000002"'
+expect_lt "up sizes the gp3 root volume and deletes it on termination" 1 \
+  '.BlockDeviceMappings == [{"DeviceName": "/dev/xvda", "Ebs": {"VolumeSize": 80, "VolumeType": "gp3", "DeleteOnTermination": true}}]'
+expect_lt "up attaches the ec2-fleet group with a public address" 1 \
+  '.NetworkInterfaces == [{"DeviceIndex": 0, "AssociatePublicIpAddress": true, "Groups": ["sg-0fixture0000001"]}]'
+expect_lt "up requires IMDSv2 with hop limit 1" 1 \
+  '.MetadataOptions == {"HttpTokens": "required", "HttpPutResponseHopLimit": 1, "HttpEndpoint": "enabled"}'
+expect_lt "up terminates on shutdown" 1 '.InstanceInitiatedShutdownBehavior == "terminate"'
+expect_lt "up tags the instance in the template" 1 \
+  --arg n "$name" --arg t "$tok" '(.TagSpecifications[] | select(.ResourceType == "instance") | .Tags) == [{"Key": "Name", "Value": $n}, {"Key": "fleet", "Value": "ec2"}, {"Key": "fleet-class", "Value": "commonframe-gate"}, {"Key": "fleet-max-hours", "Value": "24"}, {"Key": "fleet-launch", "Value": $t}]'
+expect_lt "up tags the volume in the template" 1 \
+  --arg n "$name" '(.TagSpecifications[] | select(.ResourceType == "volume") | .Tags) == [{"Key": "fleet", "Value": "ec2"}, {"Key": "Name", "Value": $n}]'
+expect_lt "up launches with no key pair, instance profile or market options in the template" 1 \
+  'has("KeyName") or has("IamInstanceProfile") or has("InstanceMarketOptions") or has("InstanceType") | not'
+expect_lt "up's template names no subnet, leaving the pools to place the box" 1 '[.NetworkInterfaces[] | has("SubnetId")] | any | not'
 expect_userdata "up commonframe-gate" "$name"
+
+# The fleet request: instant, one spot box, price-capacity-optimized, a pool per zone.
+expect_region "up asks for one spot box with an instant fleet in us-west-2" us-west-2 \
+  "ec2 create-fleet" "--type instant" "--client-token $tok" \
+  "--target-capacity-specification TotalTargetCapacity=1,DefaultTargetCapacityType=spot" \
+  "--spot-options AllocationStrategy=price-capacity-optimized,InstanceInterruptionBehavior=terminate"
+[ "$(fleet_arg 1 --launch-template-configs | jq -r '.[0].LaunchTemplateSpecification | "\(.LaunchTemplateId) \(.Version)"')" = "lt-0oregon000000001 1" ] ||
+  fail "up commonframe-gate: the fleet does not launch version 1 of the template it made"
+expect_pools "up commonframe-gate offers every zone offering its type, by default subnet" 1 \
+  "c8a.4xlarge subnet-0oregon2a" "c8a.4xlarge subnet-0oregon2b" "c8a.4xlarge subnet-0oregon2c"
+expect_fixed "ResourceType=fleet,Tags=[{Key=fleet,Value=ec2},{Key=Name,Value=$name}]" "up tags the fleet"
+expect_fixed "ResourceType=instance,Tags=[{Key=Name,Value=$name},{Key=fleet,Value=ec2},{Key=fleet-class,Value=commonframe-gate},{Key=fleet-max-hours,Value=24},{Key=fleet-launch,Value=$tok}]" "up tags the instance on the request"
+expect_fixed "ResourceType=volume,Tags=[{Key=fleet,Value=ec2},{Key=Name,Value=$name}]" "up tags the volume on the request"
+expect_no_fixed "subnet-0private2a" "up offers no subnet that is not its zone's default"
+expect_region "up deletes the launch template in us-west-2" us-west-2 \
+  "ec2 delete-launch-template --launch-template-name $template"
+expect_no_log "Name=tag:fleet-launch" "up commonframe-gate looks up no box by its fleet-launch tag on success"
+
+expect_out '^market spot us-west-2a$' "up prints the spot market line of the zone the fleet launched in"
+[ "$(tail -n 1 "$OUT")" = "$name ready" ] || fail "up commonframe-gate: the ready line is not the last stdout line"
 expect_order "up orders the launch and deploy steps" \
   "api/v2/oauth/token" \
   "api/v2/tailnet/-/keys" \
-  "aws ec2 run-instances" \
-  "aws ec2 wait instance-running" \
+  "aws ec2 create-launch-template" \
+  "aws ec2 create-fleet" \
+  "aws ec2 delete-launch-template --launch-template-name $template" \
+  "aws ec2 wait instance-running --instance-ids i-0launched00000001" \
   "joshsymonds@$name true" \
   "nix copy --no-check-sigs --substitute-on-destination --to ssh-ng://joshsymonds@$name $TL" \
   "joshsymonds@$name sudo nix-env -p /nix/var/nix/profiles/system --set $TL" \
@@ -1547,9 +1817,21 @@ while IFS= read -r call; do
 done <<<"$mux_calls"
 expect_no_fixed "terminate-instances" "up commonframe-gate terminates nothing on success"
 
+# A spot cache class carries the cache instance profile, its disk and its max hours in
+# its launch template.
+run up cache-gate
+expect_status 0 "up cache-gate"
+expect_out '^cache-gate-[a-z0-9]{3} ready$' "up cache-gate prints the ready line"
+expect_lt "up cache-gate launches with the cache instance profile" 1 '.IamInstanceProfile == {"Name": "ec2-fleet-cache"}'
+expect_lt "up cache-gate sizes its root volume" 1 '.BlockDeviceMappings[0].Ebs.VolumeSize == 200'
+expect_lt "up cache-gate tags its max hours" 1 \
+  '[.TagSpecifications[] | select(.ResourceType == "instance") | .Tags[] | select(.Key == "fleet-max-hours") | .Value] == ["6"]'
+expect_fixed "{Key=fleet-max-hours,Value=6}" "up cache-gate tags its max hours on the request"
+expect_no_fixed "--iam-instance-profile" "up cache-gate names no instance profile on a command line"
+
 # up commonframe-gate --type c8a.8xlarge: the class's box on another type. The type's
-# zones, scores and prices are read, and run-instances launches it; the name,
-# fleet-class tag, fleet-max-hours and volume size stay the class's.
+# zones and scores are read and the fleet offers that type alone, in the region scored
+# highest; the name, fleet-class tag, fleet-max-hours and volume size stay the class's.
 use_images images-full images-registered-only
 run up commonframe-gate --type c8a.8xlarge
 expect_status 0 "up commonframe-gate --type c8a.8xlarge"
@@ -1558,13 +1840,17 @@ name=$(sed -n 's/ ready$//p' "$OUT")
 expect_log 'describe-instance-type-offerings .*Values=c8a\.8xlarge' "up --type lists the zones offering the type"
 expect_region "up --type lists the zones in us-west-2" us-west-2 "describe-instance-type-offerings" "Values=c8a.8xlarge"
 expect_region "up --type lists the zones in eu-west-1" eu-west-1 "describe-instance-type-offerings" "Values=c8a.8xlarge"
-expect_log 'get-spot-placement-scores .*--instance-types c8a\.8xlarge' "up --type scores the spot regions for the type"
-expect_log 'Field=instanceType,Value=c8a\.8xlarge' "up --type prices the type on demand"
-expect_region "up --type launches in us-west-2" us-west-2 "run-instances" "--instance-type c8a.8xlarge" "--placement AvailabilityZone=us-west-2a"
+expect_region "up --type scores the spot regions for the type" us-west-2 \
+  "get-spot-placement-scores" "--region-names us-west-2 eu-west-1" "--instance-types c8a.8xlarge --target-capacity 1"
+expect_no_log 'pricing get-products' "up --type reads no on-demand price when spot launches"
+expect_fleet_regions "up --type launches in us-west-2, scored highest" us-west-2
+expect_pools "up --type offers the type in every Oregon zone" 1 \
+  "c8a.8xlarge subnet-0oregon2a" "c8a.8xlarge subnet-0oregon2b" "c8a.8xlarge subnet-0oregon2c"
 expect_no_log 'c8a\.4xlarge' "up --type calls nothing for the class's own type"
-expect_fixed "--block-device-mappings DeviceName=/dev/xvda,Ebs={VolumeSize=80,VolumeType=gp3,DeleteOnTermination=true}" "up --type keeps the class volume size"
-expect_fixed "ResourceType=instance,Tags=[{Key=Name,Value=$name},{Key=fleet,Value=ec2},{Key=fleet-class,Value=commonframe-gate},{Key=fleet-max-hours,Value=24}]" "up --type keeps the class tags"
-expect_out '^market spot us-west-2a$' "up --type prints the spot market line"
+expect_lt "up --type keeps the class volume size" 1 '.BlockDeviceMappings[0].Ebs.VolumeSize == 80'
+expect_lt "up --type keeps the class tags" 1 --arg n "$name" \
+  '[.TagSpecifications[] | select(.ResourceType == "instance") | .Tags[] | select(.Key != "fleet-launch")] == [{"Key": "Name", "Value": $n}, {"Key": "fleet", "Value": "ec2"}, {"Key": "fleet-class", "Value": "commonframe-gate"}, {"Key": "fleet-max-hours", "Value": "24"}]'
+expect_out '^market spot us-west-2a$' "up --type prints the spot market line, naming no other type"
 [ "$(tail -n 1 "$OUT")" = "$name ready" ] || fail "up commonframe-gate --type: the ready line is not the last stdout line"
 expect_no_fixed "terminate-instances" "up commonframe-gate --type terminates nothing on success"
 
@@ -1595,55 +1881,60 @@ expected_plain=$(printf '%s\n' build --no-link --print-out-paths /fixture/flake#
 [ "$(cat "$STUB_FIXTURES/build-commonframe-gate.argv")" = "$expected_plain" ] ||
   fail "up without overrides: class toplevel build argv gained words"
 
-# A spot class tries each zone that offers its type in sorted order, moving on
-# only past InsufficientInstanceCapacity. It stops at the first launch.
-: >"$STUB_FIXTURES/no-capacity-us-west-2a"
+# The fleet places the box in the pool it picks; the market line names that pool's zone,
+# read from its subnet. An answer that lists errors for some pools and a box for another
+# is a launch: nothing is noted, looked up or terminated.
+echo InsufficientInstanceCapacity >"$STUB_FIXTURES/fleet-errors"
+echo "c8a.4xlarge subnet-0oregon2c" >"$STUB_FIXTURES/fleet-pick"
 run up commonframe-gate
-expect_status 0 "up commonframe-gate with us-west-2a out of capacity"
-expect_out '^market spot us-west-2b$' "up with us-west-2a out of capacity prints the market line of us-west-2b"
-expect_out '^commonframe-gate-[a-z0-9]{3} ready$' "up with us-west-2a out of capacity prints the ready line"
+expect_status 0 "up commonframe-gate placed by the fleet in us-west-2c"
+expect_out '^market spot us-west-2c$' "up placed in us-west-2c prints the market line of us-west-2c"
+expect_out '^commonframe-gate-[a-z0-9]{3} ready$' "up placed in us-west-2c prints the ready line"
 name=$(sed -n 's/ ready$//p' "$OUT")
-expect_order "up with us-west-2a out of capacity tries us-west-2a, then us-west-2b" \
-  "--placement AvailabilityZone=us-west-2a" \
-  "--placement AvailabilityZone=us-west-2b"
-expect_no_fixed "--placement AvailabilityZone=us-west-2c" "up with us-west-2a out of capacity does not try us-west-2c"
-expect_run_count "up with us-west-2a out of capacity" 2
-expect_userdata "up with us-west-2a out of capacity" "$name"
-expect_no_fixed "terminate-instances" "up with us-west-2a out of capacity terminates nothing on success"
+expect_fleet_count "up placed in us-west-2c" 1
+expect_no_err 'no spot capacity' "up placed in us-west-2c with errors for other pools notes no capacity refusal"
+expect_no_log 'Name=tag:fleet-launch' "up placed in us-west-2c looks up no box"
+expect_userdata "up placed in us-west-2c" "$name"
+expect_no_fixed "terminate-instances" "up placed in us-west-2c terminates nothing on success"
 clear_faults
 
-# Every zone out of capacity: the spot zones in sorted order, then the on-demand
-# zones in sorted order, then one on-demand launch with no placement and no
-# market options.
+# Every pool out of spot capacity, and the launch is not spot only: the class's own
+# type goes on to on-demand with run-instances, Oregon's zones in sorted order, then one
+# launch with no placement, none of them with market options. The template made for
+# the fleet is deleted before on-demand starts.
+echo InsufficientInstanceCapacity >"$STUB_FIXTURES/fleet-errors"
 : >"$STUB_FIXTURES/no-capacity-us-west-2a"
 : >"$STUB_FIXTURES/no-capacity-us-west-2b"
 : >"$STUB_FIXTURES/no-capacity-us-west-2c"
 run up commonframe-gate
-expect_status 0 "up commonframe-gate with every zone out of capacity"
-expect_out '^market on-demand$' "up with every zone out of capacity prints the on-demand market line"
-expect_out '^commonframe-gate-[a-z0-9]{3} ready$' "up with every zone out of capacity prints the ready line"
+expect_status 0 "up commonframe-gate with every spot pool and zone out of capacity"
+expect_out '^market on-demand$' "up with every spot pool out of capacity prints the on-demand market line"
+expect_out '^commonframe-gate-[a-z0-9]{3} ready$' "up with every spot pool out of capacity prints the ready line"
 name=$(sed -n 's/ ready$//p' "$OUT")
-expect_placements "up with every zone out of capacity" \
-  "zone us-west-2a spot" "zone us-west-2b spot" "zone us-west-2c spot" \
+expect_err '^ec2: no spot capacity for c8a\.4xlarge in us-west-2 \(InsufficientInstanceCapacity\)$' "up with every spot pool out of capacity names the region and the refusal"
+expect_fleet_count "up with every spot pool out of capacity" 1
+expect_placements "up with every spot pool out of capacity" \
   "zone us-west-2a" "zone us-west-2b" "zone us-west-2c" "unplaced"
-expect_run_count "up with every zone out of capacity" 7
+expect_no_fixed "--instance-market-options" "up with every spot pool out of capacity requests no spot from run-instances"
+expect_order "up with every spot pool out of capacity deletes the template before on-demand" \
+  "aws ec2 create-fleet" "aws ec2 delete-launch-template" "aws ec2 run-instances"
 expect_err 'no on-demand capacity for c8a\.4xlarge in us-west-2c$' "up with every zone out of capacity names the on-demand zone skipped"
-expect_userdata "up with every zone out of capacity" "$name"
-expect_no_fixed "terminate-instances" "up with every zone out of capacity terminates nothing on success"
+expect_userdata "up with every spot pool out of capacity" "$name"
+expect_attempt_userdata "up with every spot pool out of capacity: the fleet" 1 "$name" "$AUTHKEY"
+expect_no_log 'Name=tag:fleet-launch' "up with every spot pool out of capacity looks up no box"
+expect_no_fixed "terminate-instances" "up with every spot pool out of capacity terminates nothing on success"
 clear_faults
 
-# up --spot-only: every spot zone out of capacity fails the launch with no
-# on-demand attempt, and the failure names spot. The spot zones run in sorted order.
-: >"$STUB_FIXTURES/no-capacity-us-west-2a"
-: >"$STUB_FIXTURES/no-capacity-us-west-2b"
-: >"$STUB_FIXTURES/no-capacity-us-west-2c"
+# up --spot-only: every pool out of spot capacity fails the launch with no on-demand
+# attempt, and the failure names spot.
+echo InsufficientInstanceCapacity >"$STUB_FIXTURES/fleet-errors"
 run up commonframe-gate --spot-only
-expect_nonzero "up commonframe-gate --spot-only with every spot zone out of capacity"
-expect_placements "up commonframe-gate --spot-only with every spot zone out of capacity" \
-  "zone us-west-2a spot" "zone us-west-2b spot" "zone us-west-2c spot"
-expect_run_count "up commonframe-gate --spot-only with every spot zone out of capacity" 3
-expect_err 'no region could launch c8a\.4xlarge as spot; nothing was launched' "up commonframe-gate --spot-only with every spot zone out of capacity names spot"
-expect_no_out '^market ' "up commonframe-gate --spot-only with every spot zone out of capacity prints no market line"
+expect_nonzero "up commonframe-gate --spot-only with every spot pool out of capacity"
+expect_fleet_count "up commonframe-gate --spot-only with every spot pool out of capacity" 1
+expect_run_count "up commonframe-gate --spot-only with every spot pool out of capacity" 0
+expect_err 'no region could launch c8a\.4xlarge as spot; nothing was launched' "up commonframe-gate --spot-only with every spot pool out of capacity names spot"
+expect_no_out '^market ' "up commonframe-gate --spot-only with every spot pool out of capacity prints no market line"
+expect_no_fixed "terminate-instances" "up commonframe-gate --spot-only with every spot pool out of capacity terminates nothing"
 clear_faults
 
 # up --spot-only placing on the first try: the spot market line and the ready line.
@@ -1653,39 +1944,84 @@ expect_out '^market spot us-west-2a$' "up commonframe-gate --spot-only placing f
 expect_out '^commonframe-gate-[a-z0-9]{3} ready$' "up commonframe-gate --spot-only placing first try prints the ready line"
 name=$(sed -n 's/ ready$//p' "$OUT")
 [ "$(tail -n 1 "$OUT")" = "$name ready" ] || fail "up commonframe-gate --spot-only placing first try does not end with the ready line"
-expect_placements "up commonframe-gate --spot-only placing first try" "zone us-west-2a spot"
-expect_run_count "up commonframe-gate --spot-only placing first try" 1
+[ "$(grep -c '^market ' "$OUT")" -eq 1 ] || fail "up commonframe-gate --spot-only placing first try: want exactly one market line"
+expect_fleet_count "up commonframe-gate --spot-only placing first try" 1
+expect_run_count "up commonframe-gate --spot-only placing first try" 0
 expect_userdata "up commonframe-gate --spot-only placing first try" "$name"
 expect_no_fixed "terminate-instances" "up commonframe-gate --spot-only placing first try terminates nothing"
 clear_faults
 
-# A class with spot fallback types tries its own type's spot zones first, then each
-# fallback type's, in the class's order. A fallback no region offers is skipped
-# with a note, and a fallback type passes the vCPU cap before its first attempt.
-: >"$STUB_FIXTURES/no-capacity-c8a.4xlarge-us-west-2a"
-: >"$STUB_FIXTURES/no-capacity-c8a.4xlarge-us-west-2b"
-: >"$STUB_FIXTURES/no-capacity-c8a.4xlarge-us-west-2c"
+# Each capacity refusal create-fleet can list moves the launch on to the next region
+# with a note naming the region and the refusal: g4dn.xlarge is offered in both
+# regions, and Ireland launches.
+for code in InsufficientInstanceCapacity UnfulfillableCapacity Unsupported InsufficientFreeAddressesInSubnet \
+  MaxSpotInstanceCountExceeded VcpuLimitExceeded MaxFleetCountExceeded; do
+  echo "$code" >"$STUB_FIXTURES/fleet-errors"
+  run up --type g4dn.xlarge --disk 40 --spot-only
+  expect_status 0 "spot up with Oregon refusing for $code"
+  expect_out '^market spot eu-west-1a$' "spot up with Oregon refusing for $code launches in Ireland"
+  expect_err "^ec2: no spot capacity for g4dn\\.xlarge in us-west-2 \\($code\\)\$" "spot up with Oregon refusing for $code names the region and the refusal"
+  expect_fleet_regions "spot up with Oregon refusing for $code" us-west-2 eu-west-1
+  clear_faults
+done
+
+# Two capacity refusals are named together, and still move the launch on.
+printf 'MaxSpotInstanceCountExceeded\nInsufficientInstanceCapacity\nInsufficientInstanceCapacity\n' >"$STUB_FIXTURES/fleet-errors"
+run up --type g4dn.xlarge --disk 40 --spot-only
+expect_status 0 "spot up with Oregon refusing for two capacity reasons"
+expect_err '^ec2: no spot capacity for g4dn\.xlarge in us-west-2 \(InsufficientInstanceCapacity, MaxSpotInstanceCountExceeded\)$' "spot up with Oregon refusing for two capacity reasons names each once"
+expect_fleet_regions "spot up with Oregon refusing for two capacity reasons" us-west-2 eu-west-1
+clear_faults
+
+# A refusal that is not for capacity, even beside a capacity one, stops the launch: the
+# errors are printed, no other region or on-demand launch is tried, and since the
+# answer says nothing was launched, nothing is looked up or terminated.
+printf 'InsufficientInstanceCapacity\nInvalidFleetConfiguration\n' >"$STUB_FIXTURES/fleet-errors"
+run up --type g4dn.xlarge --disk 40 --spot
+expect_nonzero "spot up with Oregon's fleet refused for a reason that is not capacity"
+expect_err '^ec2: create-fleet failed in us-west-2$' "spot up with a refusal that is not capacity names the call and region"
+expect_err '^InvalidFleetConfiguration: injected InvalidFleetConfiguration$' "spot up with a refusal that is not capacity prints the refusal"
+expect_fleet_regions "spot up with a refusal that is not capacity" us-west-2
+expect_run_count "spot up with a refusal that is not capacity" 0
+expect_no_out '^market ' "spot up with a refusal that is not capacity prints no market line"
+expect_no_log 'Name=tag:fleet-launch' "spot up with a refusal that is not capacity looks up no box"
+expect_no_fixed "wait instance-running" "spot up with a refusal that is not capacity waits for no instance"
+expect_no_fixed "terminate-instances" "spot up with a refusal that is not capacity terminates nothing"
+clear_faults
+
+# A class with spot fallback types offers them in one request with its own type, a
+# pool for each type in each zone of the region offering it, the class's own type
+# first. A zone with no default subnet is skipped with one note. A fallback no region
+# offers is skipped with a note, and every type is described for the vCPU cap. A
+# region that offers none of the types gets no call: wide-gate's types are Oregon's
+# alone, so Ireland is asked only for its offerings and its fleet, and no score is read.
+echo "c7a.4xlarge subnet-0oregon2b" >"$STUB_FIXTURES/fleet-pick"
 run up wide-gate --spot-only
-expect_status 0 "up wide-gate --spot-only with its own type out of spot capacity"
-expect_out '^market spot us-west-2a c7a\.4xlarge$' "up wide-gate on a fallback type names the type in its market line"
+expect_status 0 "up wide-gate --spot-only placed on a fallback type"
+expect_out '^market spot us-west-2b c7a\.4xlarge$' "up wide-gate on a fallback type names the zone and the type in its market line"
 expect_out '^wide-gate-[a-z0-9]{3} ready$' "up wide-gate on a fallback type prints the ready line"
-expect_placements "up wide-gate on a fallback type" \
-  "zone us-west-2a spot" "zone us-west-2b spot" "zone us-west-2c spot" "zone us-west-2a spot"
-expect_run_count "up wide-gate on a fallback type" 4
-[ "$(grep '^aws ec2 run-instances ' "$STUB_LOG" | grep -o -- '--instance-type [^ ]*' | cut -d' ' -f2 | tr '\n' ' ')" = \
-  "c8a.4xlarge c8a.4xlarge c8a.4xlarge c7a.4xlarge " ] ||
-  fail "up wide-gate on a fallback type: run-instances types are not three c8a.4xlarge then c7a.4xlarge"
-expect_err 'no spot capacity for c8a\.4xlarge in us-west-2c$' "up wide-gate names the class type's last full zone"
+expect_fleet_count "up wide-gate on a fallback type" 1
+expect_pools "up wide-gate offers every type in every zone with a default subnet" 1 \
+  "c8a.4xlarge subnet-0oregon2a" "c8a.4xlarge subnet-0oregon2b" "c8a.4xlarge subnet-0oregon2c" \
+  "c7a.4xlarge subnet-0oregon2a" "c7a.4xlarge subnet-0oregon2b"
+expect_err '^ec2: us-west-2d has no default subnet; skipping its spot pools$' "up wide-gate notes the zone with no default subnet"
+[ "$(grep -c 'us-west-2d has no default subnet' "$ERR")" -eq 1 ] || fail "up wide-gate: want one note for us-west-2d"
 expect_err 'no region offers the spot fallback type r9z\.4xlarge; skipping it' "up wide-gate notes the fallback no region offers"
+expect_log 'describe-instance-types --output json --instance-types c8a\.4xlarge' "up wide-gate checks the vCPU cap for its own type"
 expect_log 'describe-instance-types --output json --instance-types c7a\.4xlarge' "up wide-gate checks the vCPU cap for the fallback type"
+expect_no_log 'get-spot-placement-scores' "up wide-gate reads no score for one region"
+expect_no_region "up wide-gate makes no launch call in Ireland, which offers none of its types" eu-west-1 \
+  "create-launch-template" "create-fleet" "describe-subnets" "describe-images" "describe-security-groups"
 expect_no_fixed "terminate-instances" "up wide-gate on a fallback type terminates nothing"
 clear_faults
 
-# Every type out of spot capacity: the launch fails and names the fallbacks.
-for z in us-west-2a us-west-2b us-west-2c; do : >"$STUB_FIXTURES/no-capacity-$z"; done
+# Every type out of spot capacity: the launch fails, naming the types it offered in the
+# region's note and every fallback in the failure.
+echo InsufficientInstanceCapacity >"$STUB_FIXTURES/fleet-errors"
 run up wide-gate --spot-only
 expect_nonzero "up wide-gate --spot-only with every type out of spot capacity"
-expect_run_count "up wide-gate --spot-only with every type out of spot capacity" 5
+expect_fleet_count "up wide-gate --spot-only with every type out of spot capacity" 1
+expect_err '^ec2: no spot capacity for c8a\.4xlarge c7a\.4xlarge in us-west-2 \(InsufficientInstanceCapacity\)$' "up wide-gate with every type full names the types it offered"
 expect_err 'no region could launch c8a\.4xlarge or its fallback types \(c7a\.4xlarge r9z\.4xlarge\) as spot; nothing was launched' "up wide-gate with every type full names its fallbacks"
 expect_no_out '^market ' "up wide-gate with every type full prints no market line"
 clear_faults
@@ -1695,7 +2031,8 @@ run up wide-gate --type c8a.8xlarge --spot-only
 expect_status 0 "up wide-gate --type c8a.8xlarge --spot-only"
 expect_out '^market spot us-west-2a$' "up wide-gate --type launches its own type"
 expect_no_log 'Values=(c7a|r9z)\.4xlarge' "up wide-gate --type looks up no fallback type"
-expect_no_fixed "--instance-type c7a.4xlarge" "up wide-gate --type launches no fallback type"
+expect_pools "up wide-gate --type offers its own type alone" 1 \
+  "c8a.8xlarge subnet-0oregon2a" "c8a.8xlarge subnet-0oregon2b" "c8a.8xlarge subnet-0oregon2c"
 clear_faults
 
 # up --spot-only on a spot-false class is refused before any AWS, Tailscale, ssh or
@@ -1705,84 +2042,222 @@ expect_nonzero "up muniment-runner --spot-only"
 expect_err 'not a spot class' "up muniment-runner --spot-only names the refusal"
 expect_no_log '^(aws|curl|ssh) |nix build' "up muniment-runner --spot-only calls no AWS, Tailscale, ssh or nix build"
 
-# Ad-hoc --spot-only implies --spot: every spot zone out of capacity fails the launch
+# Ad-hoc --spot-only implies --spot: every pool out of spot capacity fails the launch
 # with no on-demand attempt, and the failure names spot.
-: >"$STUB_FIXTURES/no-capacity-us-west-2a"
-: >"$STUB_FIXTURES/no-capacity-us-west-2b"
+echo InsufficientInstanceCapacity >"$STUB_FIXTURES/fleet-errors"
 run up --type c8a.large --disk 40 --spot-only
-expect_nonzero "ad-hoc up --spot-only with every spot zone out of capacity"
-expect_placements "ad-hoc up --spot-only with every spot zone out of capacity" \
-  "zone us-west-2a spot" "zone us-west-2b spot"
-expect_run_count "ad-hoc up --spot-only with every spot zone out of capacity" 2
-expect_err 'no region could launch c8a\.large as spot; nothing was launched' "ad-hoc up --spot-only with every spot zone out of capacity names spot"
-expect_no_out '^market on-demand$' "ad-hoc up --spot-only with every spot zone out of capacity prints no on-demand market line"
+expect_nonzero "ad-hoc up --spot-only with every pool out of spot capacity"
+expect_pools "ad-hoc up --spot-only with every pool out of spot capacity" 1 \
+  "c8a.large subnet-0oregon2a" "c8a.large subnet-0oregon2b"
+expect_run_count "ad-hoc up --spot-only with every pool out of spot capacity" 0
+expect_err 'no region could launch c8a\.large as spot; nothing was launched' "ad-hoc up --spot-only with every pool out of spot capacity names spot"
+expect_no_out '^market on-demand$' "ad-hoc up --spot-only with every pool out of spot capacity prints no on-demand market line"
 clear_faults
 
 # Ad-hoc --spot-only placing on the first try requests spot.
 run up --type c8a.large --disk 40 --spot-only
 expect_status 0 "ad-hoc up --spot-only placing first try"
 expect_out '^market spot us-west-2a$' "ad-hoc up --spot-only placing first try prints the spot market line"
-expect_placements "ad-hoc up --spot-only placing first try" "zone us-west-2a spot"
+expect_fixed "DefaultTargetCapacityType=spot" "ad-hoc up --spot-only placing first try requests spot"
+expect_run_count "ad-hoc up --spot-only placing first try" 0
 clear_faults
 
-# A non-capacity error in a zone stops the launch: no further zone, no
-# on-demand launch, nothing launched, nothing terminated.
-: >"$STUB_FIXTURES/no-capacity-us-west-2a"
-: >"$STUB_FIXTURES/other-error-us-west-2b"
-run up commonframe-gate
-expect_nonzero "up commonframe-gate with a non-capacity error in us-west-2b"
-expect_err 'UnsupportedOperation' "up with a non-capacity error prints the error"
-expect_run_count "up with a non-capacity error in us-west-2b" 2
-expect_no_fixed "--placement AvailabilityZone=us-west-2c" "up with a non-capacity error in us-west-2b does not try us-west-2c"
-expect_no_out '^market ' "up with a non-capacity error prints no market line"
-expect_no_fixed "wait instance-running" "up with a non-capacity error waits for no instance"
-expect_no_fixed "terminate-instances" "up with a non-capacity error terminates nothing"
+# A region whose zones have no default subnet gets no fleet request: each zone is
+# noted, then the region, and with no other region the spot-only launch fails having
+# made no launch template and asked Tailscale for nothing.
+cp "$STUB_FIXTURES/subnets.json" "$work/oregon-subnets.json"
+echo '{"Subnets":[{"SubnetId":"subnet-0private2a","AvailabilityZone":"us-west-2a","DefaultForAz":false}]}' >"$STUB_FIXTURES/subnets.json"
+run up commonframe-gate --spot-only
+expect_nonzero "up commonframe-gate --spot-only with no default subnet"
+expect_err '^ec2: us-west-2a has no default subnet; skipping its spot pools$' "up with no default subnet notes us-west-2a"
+expect_err '^ec2: us-west-2c has no default subnet; skipping its spot pools$' "up with no default subnet notes us-west-2c"
+expect_err '^ec2: no spot pool in us-west-2 has a default subnet; skipping us-west-2$' "up with no default subnet notes the region"
+expect_err 'no region could launch c8a\.4xlarge as spot; nothing was launched' "up with no default subnet fails naming spot"
+expect_no_launch "up with no default subnet"
+expect_no_fixed "api/v2" "up with no default subnet asks Tailscale nothing"
+cp "$work/oregon-subnets.json" "$STUB_FIXTURES/subnets.json"
 clear_faults
 
-# A zone-scoped throttle on a spot launch skips that zone, like a capacity
-# error: the launcher names the zone and the throttle, then launches in the next
-# zone. The ready line stays last.
-: >"$STUB_FIXTURES/throttle-spot-us-west-2a"
+# A describe-subnets failure stops the launch before any launch template.
+inject ec2-describe-subnets
 run up commonframe-gate
-expect_status 0 "up commonframe-gate with us-west-2a throttled"
-expect_out '^market spot us-west-2b$' "up with us-west-2a throttled prints the market line of us-west-2b"
-expect_out '^commonframe-gate-[a-z0-9]{3} ready$' "up with us-west-2a throttled prints the ready line"
+expect_nonzero "up with describe-subnets failing"
+expect_err 'describe-subnets failed in us-west-2' "up with describe-subnets failing names the call and region"
+expect_no_launch "up with describe-subnets failing"
+clear_faults
+
+# create-fleet fails outright with an error that names no refusal: the request may still
+# have started a box, so the launcher looks it up by its Name and fleet-launch tags in
+# the region, six tries, finds none, terminates nothing and names the tag and the region.
+# No other region or on-demand launch is tried.
+: >"$STUB_FIXTURES/fleet-fail"
+run up commonframe-gate
+tok=$(fleet_token_of 1)
+name=$(sed -n 's/^EC2_FLEET_NAME=//p' "$STUB_FIXTURES/user-data.seen" 2>/dev/null)
+expect_nonzero "up commonframe-gate with create-fleet failing outright"
+expect_err 'UnsupportedOperation' "up with create-fleet failing outright prints the error"
+expect_err '^ec2: create-fleet failed in us-west-2$' "up with create-fleet failing outright names the call and region"
+expect_fleet_count "up with create-fleet failing outright" 1
+expect_run_count "up with create-fleet failing outright" 0
+lookups=$(grep -F -- "Name=tag:fleet-launch,Values=$tok" "$STUB_REGION_LOG" | grep -F -c -- "Name=tag:Name,Values=$name")
+[ "$lookups" -eq 6 ] || fail "up with create-fleet failing outright: want 6 lookups by Name and fleet-launch tag, got $lookups"
+[ "$(grep -c -F 'Name=tag:fleet-launch' "$STUB_REGION_LOG")" -eq "$(grep -c '^us-west-2 .*Name=tag:fleet-launch' "$STUB_REGION_LOG")" ] ||
+  fail "up with create-fleet failing outright: a lookup ran outside us-west-2"
+expect_err "no instance was found for fleet-launch tag $tok in us-west-2" "up with create-fleet failing outright names the tag and region"
+expect_no_fixed "terminate-instances" "up with create-fleet failing outright terminates nothing"
+clear_faults
+
+# A create-fleet call that times out after starting a box: the lookup by its tags finds
+# the box, terminates it in its region, and the launch exits nonzero.
+: >"$STUB_FIXTURES/fleet-timeout"
+run up commonframe-gate
+tok=$(fleet_token_of 1)
+name=$(sed -n 's/^EC2_FLEET_NAME=//p' "$STUB_FIXTURES/user-data.seen" 2>/dev/null)
+[ -n "$tok" ] || fail "up with create-fleet timing out after a box started: create-fleet carried no --client-token"
+expect_nonzero "up commonframe-gate with create-fleet timing out after a box started"
+expect_err 'RequestTimeout' "up with create-fleet timing out prints the error"
+expect_fleet_count "up with create-fleet timing out" 1
+expect_region "up with create-fleet timing out looks the box up by its tags in us-west-2" us-west-2 \
+  "describe-instances" "Name=tag:Name,Values=$name" "Name=tag:fleet-launch,Values=$tok"
+expect_region "up with create-fleet timing out terminates the box in us-west-2" us-west-2 \
+  "terminate-instances --instance-ids i-0launched00000001"
+expect_err "terminating i-0launched00000001, started under fleet-launch tag $tok in us-west-2" "up with create-fleet timing out names the box it ends"
+expect_terminated "up with create-fleet timing out"
+expect_no_fixed "wait instance-running" "up with create-fleet timing out waits for no instance"
+clear_faults
+
+# create-fleet answers with neither an instance nor an error after starting a box: the
+# launch fails, and the lookup by its tags finds and terminates the box.
+: >"$STUB_FIXTURES/fleet-empty"
+run up commonframe-gate
+tok=$(fleet_token_of 1)
+expect_nonzero "up commonframe-gate with create-fleet answering nothing"
+expect_err 'create-fleet in us-west-2 launched nothing and named no error; check for a new fleet=ec2 box' "up with create-fleet answering nothing says so"
+expect_region "up with create-fleet answering nothing looks the box up by its tag" us-west-2 \
+  "describe-instances" "Name=tag:fleet-launch,Values=$tok"
+expect_terminated "up with create-fleet answering nothing"
+clear_faults
+
+# create-fleet answers with two boxes for a request of one: the launch fails, and both
+# are terminated in one call.
+: >"$STUB_FIXTURES/fleet-two"
+run up commonframe-gate
+expect_nonzero "up commonframe-gate with create-fleet launching two boxes"
+expect_err 'create-fleet launched 2 instances in us-west-2; want one' "up with create-fleet launching two boxes names the count"
+expect_region "up with create-fleet launching two boxes terminates both in us-west-2" us-west-2 \
+  "terminate-instances --instance-ids i-0launched00000001 i-0launched00000002"
+expect_terminated "up with create-fleet launching two boxes"
+expect_no_fixed "wait instance-running" "up with create-fleet launching two boxes waits for neither"
+clear_faults
+
+# create-launch-template times out after making the template: the launch stops before
+# create-fleet, and the template is deleted on the way out.
+: >"$STUB_FIXTURES/lt-timeout"
+run up commonframe-gate
+expect_nonzero "up commonframe-gate with create-launch-template timing out"
+expect_err '^ec2: create-launch-template failed in us-west-2$' "up with create-launch-template timing out names the call and region"
+expect_no_log '^aws ec2 create-fleet ' "up with create-launch-template timing out makes no fleet request"
+expect_region "up with create-launch-template timing out deletes the template it made" us-west-2 \
+  "delete-launch-template --launch-template-name $(lt_field 1 2)"
+expect_no_log 'Name=tag:fleet-launch' "up with create-launch-template timing out looks up no box"
+expect_no_fixed "terminate-instances" "up with create-launch-template timing out terminates nothing"
+clear_faults
+
+# create-launch-template refused: the delete on the way out finds no template and says
+# nothing of it.
+inject us-west-2-ec2-create-launch-template
+run up commonframe-gate
+expect_nonzero "up commonframe-gate with create-launch-template refused"
+expect_err '^ec2: create-launch-template failed in us-west-2$' "up with create-launch-template refused names the call and region"
+expect_no_log '^aws ec2 create-fleet ' "up with create-launch-template refused makes no fleet request"
+expect_no_err 'could not delete launch template' "up with create-launch-template refused does not report the missing template"
+clear_faults
+
+# A template that cannot be deleted is named, and the launch goes on: its key is
+# single-use and expires within ten minutes.
+inject ec2-delete-launch-template
+expect_template_left=yes
+run up commonframe-gate
+expect_template_left=no
+expect_status 0 "up commonframe-gate with delete-launch-template refused"
+expect_out '^commonframe-gate-[a-z0-9]{3} ready$' "up with delete-launch-template refused prints the ready line"
+expect_err "^ec2: could not delete launch template $(lt_field 1 2) in us-west-2; delete it by hand\$" "up with delete-launch-template refused names the template and region"
+[ "$(grep -c 'could not delete launch template' "$ERR")" -eq 1 ] || fail "up with delete-launch-template refused: want the template named once"
+expect_no_fixed "terminate-instances" "up with delete-launch-template refused terminates nothing"
+clear_faults
+
+# A capacity refusal disarms its lookup: Ireland's create-fleet, after Oregon's refusal,
+# times out, and the lookup filters on Ireland's request alone, in eu-west-1 alone.
+# Each request carries its own token, and both use the launch's one name and key.
+echo InsufficientInstanceCapacity >"$STUB_FIXTURES/fleet-errors"
+: >"$STUB_FIXTURES/eu-west-1/fleet-timeout"
+run up --type g4dn.xlarge --disk 40 --spot
+first=$(fleet_token_of 1)
+tok=$(fleet_token_of 2)
+expect_nonzero "spot up with Ireland's create-fleet timing out"
+[ -n "$first" ] && [ -n "$tok" ] && [ "$first" != "$tok" ] || fail "spot up with Ireland's create-fleet timing out: the requests did not carry distinct client tokens"
+expect_fleet_regions "spot up with Ireland's create-fleet timing out" us-west-2 eu-west-1
+expect_region "spot up with Ireland's create-fleet timing out looks up Ireland's request in eu-west-1" eu-west-1 \
+  "describe-instances" "Name=tag:fleet-launch,Values=$tok"
+expect_no_region "spot up with Ireland's create-fleet timing out looks up nothing in us-west-2" us-west-2 "Name=tag:fleet-launch"
+expect_no_fixed "Values=$first" "spot up with Ireland's create-fleet timing out does not look up Oregon's refused request"
+expect_region "spot up with Ireland's create-fleet timing out terminates the box in eu-west-1" eu-west-1 \
+  "terminate-instances --instance-ids i-0launched00000001"
+expect_terminated "spot up with Ireland's create-fleet timing out"
+expect_run_count "spot up with Ireland's create-fleet timing out" 0
+name=$(sed -n 's/^EC2_FLEET_NAME=//p' "$STUB_FIXTURES/user-data.1.seen" 2>/dev/null)
+expect_attempt_userdata "spot up with Ireland's create-fleet timing out: Oregon" 1 "$name" "$AUTHKEY"
+expect_attempt_userdata "spot up with Ireland's create-fleet timing out: Ireland" 2 "$name" "$AUTHKEY"
+[ "$(grep -c 'api/v2/tailnet/-/keys' "$STUB_LOG")" -eq 1 ] || fail "spot up with Ireland's create-fleet timing out: want one Tailscale key for the launch"
+clear_faults
+
+echo InsufficientInstanceCapacity >"$STUB_FIXTURES/fleet-errors"
+run up --type g4dn.xlarge --disk 40 --spot
+expect_status 0 "spot up after Oregon's capacity refusal"
+expect_no_log 'Name=tag:fleet-launch' "spot up after a capacity refusal and a launch looks up no box"
+clear_faults
+
+# A warning on stderr from a create-fleet that launched is shown, and the launched box
+# is the one waited on and kept.
+: >"$STUB_FIXTURES/warn-create-fleet"
+run up commonframe-gate
+expect_status 0 "up commonframe-gate with a warning from create-fleet"
+expect_err 'stub aws: a warning from create-fleet' "up with a warning from create-fleet shows the warning"
+expect_fixed "aws ec2 wait instance-running --instance-ids i-0launched00000001" "up with a warning from create-fleet waits for the launched instance"
+expect_no_fixed "terminate-instances" "up with a warning from create-fleet terminates nothing"
+
+# With the launcher's stderr closed, relaying that warning fails after the launch, and
+# the launched box is still terminated and its template deleted.
+: >"$STUB_LOG"
+rm -rf -- "$STUB_FIXTURES/templates"
+if "$EC2" up commonframe-gate >"$OUT" 2>&-; then STATUS=0; else STATUS=$?; fi
+expect_nonzero "up commonframe-gate with a warning from create-fleet and stderr closed"
+expect_terminated "up commonframe-gate with a warning from create-fleet and stderr closed"
+[ -z "$(ls -A "$STUB_FIXTURES/templates" 2>/dev/null)" ] || fail "up commonframe-gate with a warning from create-fleet and stderr closed left its launch template"
+clear_faults
+
+# On-demand: a zone-scoped throttle skips that zone, like a capacity refusal, and the
+# launcher names the zone and the throttle. Here spot has no capacity and on-demand is
+# throttled in us-west-2a, so the box launches on demand in us-west-2b.
+echo InsufficientInstanceCapacity >"$STUB_FIXTURES/fleet-errors"
+: >"$STUB_FIXTURES/throttle-us-west-2a"
+run up commonframe-gate
+expect_status 0 "up commonframe-gate with spot full and on-demand us-west-2a throttled"
+expect_out '^market on-demand$' "up with on-demand us-west-2a throttled prints the on-demand market line"
+expect_out '^commonframe-gate-[a-z0-9]{3} ready$' "up with on-demand us-west-2a throttled prints the ready line"
 name=$(sed -n 's/ ready$//p' "$OUT")
-[ "$(tail -n 1 "$OUT")" = "$name ready" ] || fail "up with us-west-2a throttled: the ready line is not last"
-expect_err 'spot launch throttled in us-west-2a$' "up with us-west-2a throttled names the zone and the throttle"
-expect_placements "up with us-west-2a throttled" "zone us-west-2a spot" "zone us-west-2b spot"
-expect_run_count "up with us-west-2a throttled" 2
-expect_userdata "up with us-west-2a throttled" "$name"
-expect_no_fixed "terminate-instances" "up with us-west-2a throttled terminates nothing on success"
-clear_faults
-
-# Spot throttled in every zone, and on-demand throttled in us-west-2a only: the
-# on-demand walk skips us-west-2a and launches in us-west-2b with no market
-# options.
-: >"$STUB_FIXTURES/throttle-spot-us-west-2a"
-: >"$STUB_FIXTURES/throttle-spot-us-west-2b"
-: >"$STUB_FIXTURES/throttle-spot-us-west-2c"
-: >"$STUB_FIXTURES/throttle-on-demand-us-west-2a"
-run up commonframe-gate
-expect_status 0 "up commonframe-gate with every spot zone throttled and on-demand us-west-2a throttled"
-expect_out '^market on-demand$' "up with every spot zone throttled prints the on-demand market line"
-expect_out '^commonframe-gate-[a-z0-9]{3} ready$' "up with every spot zone throttled prints the ready line"
-name=$(sed -n 's/ ready$//p' "$OUT")
-[ "$(tail -n 1 "$OUT")" = "$name ready" ] || fail "up with every spot zone throttled: the ready line is not last"
-expect_placements "up with every spot zone throttled" \
-  "zone us-west-2a spot" "zone us-west-2b spot" "zone us-west-2c spot" \
-  "zone us-west-2a" "zone us-west-2b"
-expect_run_count "up with every spot zone throttled" 5
+[ "$(tail -n 1 "$OUT")" = "$name ready" ] || fail "up with on-demand us-west-2a throttled: the ready line is not last"
+expect_placements "up with on-demand us-west-2a throttled" "zone us-west-2a" "zone us-west-2b"
 expect_err 'on-demand launch throttled in us-west-2a$' "up with on-demand us-west-2a throttled names the zone and the throttle"
-expect_userdata "up with every spot zone throttled" "$name"
-expect_no_fixed "terminate-instances" "up with every spot zone throttled terminates nothing on success"
+expect_userdata "up with on-demand us-west-2a throttled" "$name"
+expect_no_fixed "terminate-instances" "up with on-demand us-west-2a throttled terminates nothing on success"
 clear_faults
 
 # An account-level throttle names no zone: it is not zone-scoped, so the launch
 # stops at the first attempt with the error, launching nothing.
 : >"$STUB_FIXTURES/account-throttle"
-run up commonframe-gate
-expect_nonzero "up commonframe-gate with an account-level throttle"
+run up --type m8a.large --disk 20
+expect_nonzero "on-demand up with an account-level throttle"
 expect_err 'RequestLimitExceeded' "up with an account-level throttle prints the error"
 expect_run_count "up with an account-level throttle" 1
 expect_no_out '^market ' "up with an account-level throttle prints no market line"
@@ -1794,10 +2269,10 @@ clear_faults
 # box up by the attempt's client token in its region, terminates it, and exits
 # nonzero.
 : >"$STUB_FIXTURES/timeout-us-west-2a"
-run up commonframe-gate
+run up --type m8a.large --disk 20
 tok=$(client_token_of 1)
 [ -n "$tok" ] || fail "up with run-instances timing out after a box started: run-instances carried no --client-token"
-expect_nonzero "up commonframe-gate with run-instances timing out after a box started"
+expect_nonzero "on-demand up with run-instances timing out after a box started"
 expect_err 'RequestTimeout' "up with run-instances timing out after a box started prints the error"
 expect_run_count "up with run-instances timing out after a box started" 1
 expect_region "up with run-instances timing out after a box started looks up its token in us-west-2" us-west-2 \
@@ -1810,10 +2285,10 @@ clear_faults
 # run-instances answers with no id after starting a box: the launch is a failure
 # with no launched instance, so the lookup by token finds and terminates the box.
 : >"$STUB_FIXTURES/no-id-us-west-2a"
-run up commonframe-gate
+run up --type m8a.large --disk 20
 tok=$(client_token_of 1)
 [ -n "$tok" ] || fail "up with run-instances returning no id: run-instances carried no --client-token"
-expect_nonzero "up commonframe-gate with run-instances returning no id"
+expect_nonzero "on-demand up with run-instances returning no id"
 expect_err 'run-instances returned no instance id' "up with run-instances returning no id names the missing id"
 expect_run_count "up with run-instances returning no id" 1
 expect_region "up with run-instances returning no id looks up its token in us-west-2" us-west-2 \
@@ -1823,12 +2298,12 @@ clear_faults
 
 # An unrecognised run-instances error that started nothing: the lookup makes its six
 # tries in us-west-2, finds no box, terminates nothing, and names the token and the
-# region on stderr. The message no longer says nothing was launched.
+# region on stderr. The message does not say nothing was launched.
 : >"$STUB_FIXTURES/other-error-us-west-2a"
-run up commonframe-gate
+run up --type m8a.large --disk 20
 tok=$(client_token_of 1)
 [ -n "$tok" ] || fail "up with an unrecognised run-instances error: run-instances carried no --client-token"
-expect_nonzero "up commonframe-gate with an unrecognised run-instances error"
+expect_nonzero "on-demand up with an unrecognised run-instances error"
 expect_run_count "up with an unrecognised run-instances error" 1
 lookups=$(grep -F -- "Name=client-token,Values=$tok" "$STUB_REGION_LOG" | grep -c '^us-west-2 ')
 [ "$lookups" -eq 6 ] || fail "up with an unrecognised run-instances error: want 6 lookups in us-west-2, got $lookups"
@@ -1844,7 +2319,7 @@ clear_faults
 # the failed attempt's token, and a launch with no failure looks up nothing.
 : >"$STUB_FIXTURES/no-capacity-us-west-2a"
 : >"$STUB_FIXTURES/other-error-us-west-2b"
-run up commonframe-gate
+run up --type m8a.large --disk 20
 first=$(client_token_of 1)
 tok=$(client_token_of 2)
 [ -n "$first" ] && [ -n "$tok" ] && [ "$first" != "$tok" ] || fail "up after a capacity refusal: attempts did not carry distinct client tokens"
@@ -1856,74 +2331,90 @@ expect_no_region "up after a capacity refusal does not look up the refused attem
 clear_faults
 
 : >"$STUB_FIXTURES/no-capacity-us-west-2a"
-run up commonframe-gate
-expect_status 0 "up commonframe-gate after a capacity refusal"
+run up --type m8a.large --disk 20
+expect_status 0 "on-demand up after a capacity refusal"
 expect_no_fixed "Name=client-token" "up after a capacity refusal and a launch looks up no token"
 clear_faults
 
-# The walk's failed attempt is the fourth, in Ireland: each attempt carries its own
-# client token, and the lookup filters on the failed attempt's token in eu-west-1
-# alone.
-for zone in us-west-2a us-west-2b us-west-2c; do
+# The on-demand walk's failed attempt is the fifth, in Ireland: each attempt carries
+# its own client token, and the lookup filters on the failed attempt's token in
+# eu-west-1 alone.
+for zone in us-west-2a us-west-2b us-west-2c unplaced; do
   : >"$STUB_FIXTURES/no-capacity-$zone"
 done
 : >"$STUB_FIXTURES/eu-west-1/timeout-eu-west-1a"
-run up --type g4dn.xlarge --disk 40 --spot
-expect_nonzero "spot up with run-instances timing out in eu-west-1a"
-expect_run_count "spot up with run-instances timing out in eu-west-1a" 4
+run up --type g4dn.xlarge --disk 40
+expect_nonzero "on-demand up with run-instances timing out in eu-west-1a"
+expect_run_count "on-demand up with run-instances timing out in eu-west-1a" 5
 distinct=$(grep '^aws ec2 run-instances ' "$STUB_LOG" | grep -o -- '--client-token [^ ]*' | sort -u | wc -l)
-[ "$distinct" -eq 4 ] || fail "spot up with run-instances timing out in eu-west-1a: want 4 distinct client tokens, got $distinct"
-tok=$(client_token_of 4)
-[ -n "$tok" ] || fail "spot up with run-instances timing out in eu-west-1a: run-instances carried no --client-token"
-expect_region "spot up with run-instances timing out in eu-west-1a looks up the failed token in eu-west-1" eu-west-1 \
+[ "$distinct" -eq 5 ] || fail "on-demand up with run-instances timing out in eu-west-1a: want 5 distinct client tokens, got $distinct"
+tok=$(client_token_of 5)
+[ -n "$tok" ] || fail "on-demand up with run-instances timing out in eu-west-1a: run-instances carried no --client-token"
+expect_region "on-demand up with run-instances timing out in eu-west-1a looks up the failed token in eu-west-1" eu-west-1 \
   "describe-instances" "Name=client-token,Values=$tok"
-expect_no_region "spot up with run-instances timing out in eu-west-1a looks up no token in us-west-2" us-west-2 \
+expect_no_region "on-demand up with run-instances timing out in eu-west-1a looks up no token in us-west-2" us-west-2 \
   "Name=client-token"
-[ "$(grep -c -F 'Name=client-token' "$STUB_REGION_LOG")" -eq 1 ] || fail "spot up with run-instances timing out in eu-west-1a: want one lookup"
-expect_region "spot up with run-instances timing out in eu-west-1a terminates the box in eu-west-1" eu-west-1 \
+[ "$(grep -c -F 'Name=client-token' "$STUB_REGION_LOG")" -eq 1 ] || fail "on-demand up with run-instances timing out in eu-west-1a: want one lookup"
+expect_region "on-demand up with run-instances timing out in eu-west-1a terminates the box in eu-west-1" eu-west-1 \
   "terminate-instances --instance-ids i-0launched00000001"
-expect_terminated "spot up with run-instances timing out in eu-west-1a"
+expect_terminated "on-demand up with run-instances timing out in eu-west-1a"
 clear_faults
 
-# The lookup interval is read as whole seconds, like the ready timeout.
+# The lookup and poll intervals are read as whole seconds, like the ready timeout.
 export EC2_FLEET_LOOKUP_INTERVAL=soon
 run up commonframe-gate
 export EC2_FLEET_LOOKUP_INTERVAL=0
 expect_nonzero "up with EC2_FLEET_LOOKUP_INTERVAL not whole seconds"
 expect_err 'EC2_FLEET_LOOKUP_INTERVAL must be whole seconds' "up with EC2_FLEET_LOOKUP_INTERVAL not whole seconds names the knob"
-expect_run_count "up with EC2_FLEET_LOOKUP_INTERVAL not whole seconds" 0
+expect_no_launch "up with EC2_FLEET_LOOKUP_INTERVAL not whole seconds"
+export EC2_FLEET_POLL_INTERVAL=soon
+run up commonframe-gate
+export EC2_FLEET_POLL_INTERVAL=0
+expect_nonzero "up with EC2_FLEET_POLL_INTERVAL not whole seconds"
+expect_err 'EC2_FLEET_POLL_INTERVAL must be whole seconds' "up with EC2_FLEET_POLL_INTERVAL not whole seconds names the knob"
+expect_no_launch "up with EC2_FLEET_POLL_INTERVAL not whole seconds"
 
-# The region walk: a type offered in both regions tries Oregon's spot zones, then
-# Ireland's; then, for every launch, Oregon's on-demand zones and its unplaced
-# attempt, then Ireland's. Ireland's attempts use Ireland's AMI and security
-# group and run their AWS calls in eu-west-1.
+# The region walk: a type offered in both regions gets one fleet request in each
+# region in turn, Oregon first while the spot scores tie and its spot price is lower;
+# then, for a launch that is not spot only, Oregon's on-demand zones and its unplaced
+# attempt, then Ireland's. Ireland's request uses Ireland's AMI, security group and
+# default subnets, and runs its AWS calls in eu-west-1.
 
-# Every Oregon zone refused: the spot launch lands in Ireland's first zone.
-: >"$STUB_FIXTURES/no-capacity-us-west-2a"
-: >"$STUB_FIXTURES/no-capacity-us-west-2b"
-: >"$STUB_FIXTURES/no-capacity-us-west-2c"
+# Oregon's pools all refused: the spot launch lands in Ireland, in the first pool.
+echo InsufficientInstanceCapacity >"$STUB_FIXTURES/fleet-errors"
 run up --type g4dn.xlarge --disk 40 --spot
-expect_status 0 "spot up with every Oregon zone out of capacity"
-expect_out '^market spot eu-west-1a$' "spot up with every Oregon zone out of capacity prints Ireland's market line"
-expect_out '^ec2-[a-z0-9]{3} ready$' "spot up with every Oregon zone out of capacity prints the ready line"
+expect_status 0 "spot up with Oregon's pools out of capacity"
+expect_out '^market spot eu-west-1a$' "spot up with Oregon's pools out of capacity prints Ireland's market line"
+expect_out '^ec2-[a-z0-9]{3} ready$' "spot up with Oregon's pools out of capacity prints the ready line"
 name=$(sed -n 's/ ready$//p' "$OUT")
-expect_placements "spot up with every Oregon zone out of capacity" \
-  "zone us-west-2a spot" "zone us-west-2b spot" "zone us-west-2c spot" "zone eu-west-1a spot"
-expect_region "Ireland's launch uses Ireland's AMI and security group" eu-west-1 \
-  "ec2 run-instances" "--image-id ami-irelandnew0002" "Groups=sg-0ireland0000001" "--placement AvailabilityZone=eu-west-1a"
+expect_err '^ec2: no spot capacity for g4dn\.xlarge in us-west-2 \(InsufficientInstanceCapacity\)$' "spot up with Oregon's pools out of capacity names Oregon"
+expect_fleet_count "spot up with Oregon's pools out of capacity" 2
+expect_fleet_regions "spot up with Oregon's pools out of capacity" us-west-2 eu-west-1
+expect_pools "Oregon's request offers its zones" 1 \
+  "g4dn.xlarge subnet-0oregon2a" "g4dn.xlarge subnet-0oregon2b" "g4dn.xlarge subnet-0oregon2c"
+expect_pools "Ireland's request offers its zones, by Ireland's default subnets" 2 \
+  "g4dn.xlarge subnet-0ireland1a" "g4dn.xlarge subnet-0ireland1b" "g4dn.xlarge subnet-0ireland1c"
+[ "$(lt_field 2 1)" = eu-west-1 ] || fail "spot up with Oregon's pools out of capacity: Ireland's launch template was made in $(lt_field 2 1)"
+[ "$(lt_field 1 2)" != "$(lt_field 2 2)" ] || fail "spot up with Oregon's pools out of capacity: both regions' templates share a name"
+expect_lt "Ireland's template uses Ireland's AMI" 2 '.ImageId == "ami-irelandnew0002"'
+expect_lt "Ireland's template uses Ireland's security group" 2 '.NetworkInterfaces[0].Groups == ["sg-0ireland0000001"]'
+[ "$(fleet_arg 2 --launch-template-configs | jq -r '.[0].LaunchTemplateSpecification.LaunchTemplateId')" = lt-0ireland00000001 ] ||
+  fail "spot up with Oregon's pools out of capacity: Ireland's fleet does not launch Ireland's template"
+expect_region "Ireland deletes its own template" eu-west-1 "ec2 delete-launch-template --launch-template-name $(lt_field 2 2)"
+expect_region "Oregon deletes its own template" us-west-2 "ec2 delete-launch-template --launch-template-name $(lt_field 1 2)"
 expect_region "Ireland looks up its own AMI" eu-west-1 "ec2 describe-images"
 expect_region "Ireland looks up its own security group" eu-west-1 "ec2 describe-security-groups"
+expect_region "Ireland reads its own default subnets" eu-west-1 "ec2 describe-subnets"
 expect_region "Ireland's launch is waited on in eu-west-1" eu-west-1 "ec2 wait instance-running --instance-ids i-0launched00000001"
-expect_no_region "Oregon's AMI is never launched in Ireland" eu-west-1 "--image-id ami-newest00000002"
-expect_no_region "Oregon launches nothing once every Oregon zone is refused" us-west-2 "wait instance-running"
-expect_userdata "spot up with every Oregon zone out of capacity" "$name"
-expect_no_fixed "terminate-instances" "spot up with every Oregon zone out of capacity terminates nothing on success"
+expect_no_region "Oregon waits on nothing once its pools are refused" us-west-2 "wait instance-running"
+expect_run_count "spot up with Oregon's pools out of capacity" 0
+expect_userdata "spot up with Oregon's pools out of capacity" "$name"
+expect_attempt_userdata "spot up with Oregon's pools out of capacity: Oregon's request carries the launch's name" 1 "$name" "$AUTHKEY"
+expect_no_fixed "terminate-instances" "spot up with Oregon's pools out of capacity terminates nothing on success"
 clear_faults
 
 # Ireland's launch fails its ssh probe: the one instance is terminated in eu-west-1.
-: >"$STUB_FIXTURES/no-capacity-us-west-2a"
-: >"$STUB_FIXTURES/no-capacity-us-west-2b"
-: >"$STUB_FIXTURES/no-capacity-us-west-2c"
+echo InsufficientInstanceCapacity >"$STUB_FIXTURES/fleet-errors"
 inject ssh-probe
 export EC2_FLEET_READY_TIMEOUT=0
 run up --type g4dn.xlarge --disk 40 --spot
@@ -1935,47 +2426,27 @@ expect_no_region "Oregon terminates nothing" us-west-2 "terminate-instances"
 clear_faults
 unset EC2_FLEET_READY_TIMEOUT
 
-# Every spot zone in both regions throttled, Oregon cheaper: the next attempt is
-# Oregon's first on-demand zone, and it launches there.
-: >"$STUB_FIXTURES/throttle-spot-us-west-2a"
-: >"$STUB_FIXTURES/throttle-spot-us-west-2b"
-: >"$STUB_FIXTURES/throttle-spot-us-west-2c"
-: >"$STUB_FIXTURES/eu-west-1/throttle-spot-eu-west-1a"
-: >"$STUB_FIXTURES/eu-west-1/throttle-spot-eu-west-1b"
-: >"$STUB_FIXTURES/eu-west-1/throttle-spot-eu-west-1c"
+# Both regions' pools refused, Oregon cheaper on demand: each region names its own
+# refusal, and the box launches on demand in Oregon's first zone.
+echo MaxSpotInstanceCountExceeded >"$STUB_FIXTURES/fleet-errors"
+echo InsufficientInstanceCapacity >"$STUB_FIXTURES/eu-west-1/fleet-errors"
 run up --type g4dn.xlarge --disk 20 --spot
-expect_status 0 "spot up with every spot zone in both regions throttled"
-expect_out '^market on-demand$' "spot up with every spot zone in both regions throttled prints the on-demand market line"
-expect_out '^ec2-[a-z0-9]{3} ready$' "spot up with every spot zone in both regions throttled prints the ready line"
-expect_placements "spot up with every spot zone in both regions throttled" \
-  "zone us-west-2a spot" "zone us-west-2b spot" "zone us-west-2c spot" \
-  "zone eu-west-1a spot" "zone eu-west-1b spot" "zone eu-west-1c spot" \
-  "zone us-west-2a"
+expect_status 0 "spot up with both regions' pools refused"
+expect_out '^market on-demand$' "spot up with both regions' pools refused prints the on-demand market line"
+expect_out '^ec2-[a-z0-9]{3} ready$' "spot up with both regions' pools refused prints the ready line"
+expect_err '^ec2: no spot capacity for g4dn\.xlarge in us-west-2 \(MaxSpotInstanceCountExceeded\)$' "spot up with both regions' pools refused names Oregon's refusal"
+expect_err '^ec2: no spot capacity for g4dn\.xlarge in eu-west-1 \(InsufficientInstanceCapacity\)$' "spot up with both regions' pools refused names Ireland's refusal"
+[ "$(grep -c 'no spot capacity' "$ERR")" -eq 2 ] || fail "spot up with both regions' pools refused: want exactly two refusal lines"
+expect_fleet_regions "spot up with both regions' pools refused" us-west-2 eu-west-1
+expect_placements "spot up with both regions' pools refused" "zone us-west-2a"
 expect_region "Oregon's on-demand launch uses Oregon's AMI" us-west-2 \
   "ec2 run-instances" "--image-id ami-newest00000002" "--placement AvailabilityZone=us-west-2a"
-clear_faults
-
-# Oregon's spot quota is reached: its first spot attempt is refused with the quota
-# error, the walk skips Oregon's other spot attempts and launches spot in Ireland's
-# first zone. The stderr line names the market, the type and the region.
-: >"$STUB_FIXTURES/quota-spot"
-run up --type g4dn.xlarge --disk 40 --spot
-expect_status 0 "spot up with Oregon's spot quota reached"
-expect_out '^market spot eu-west-1a$' "spot up with Oregon's spot quota reached prints Ireland's market line"
-expect_out '^ec2-[a-z0-9]{3} ready$' "spot up with Oregon's spot quota reached prints the ready line"
-name=$(sed -n 's/ ready$//p' "$OUT")
-[ "$(tail -n 1 "$OUT")" = "$name ready" ] || fail "spot up with Oregon's spot quota reached: the ready line is not last"
-expect_err '^ec2: spot quota reached for g4dn\.xlarge in us-west-2; skipping its spot attempts there$' "spot up with Oregon's spot quota reached names the market, type and region"
-expect_placements "spot up with Oregon's spot quota reached" "zone us-west-2a spot" "zone eu-west-1a spot"
-expect_run_count "spot up with Oregon's spot quota reached" 2
-expect_userdata "spot up with Oregon's spot quota reached" "$name"
-expect_no_fixed "terminate-instances" "spot up with Oregon's spot quota reached terminates nothing on success"
 clear_faults
 
 # Oregon's on-demand vCPU quota is reached: its first on-demand attempt is refused
 # with the quota error, the walk skips Oregon's other on-demand attempts, placed and
 # unplaced, and launches in Ireland's first zone.
-: >"$STUB_FIXTURES/quota-on-demand"
+: >"$STUB_FIXTURES/quota"
 run up --type g4dn.xlarge --disk 20
 expect_status 0 "on-demand up with Oregon's vCPU quota reached"
 expect_no_fixed "--iam-instance-profile" "ad-hoc up launches with no instance profile"
@@ -1989,39 +2460,8 @@ expect_run_count "on-demand up with Oregon's vCPU quota reached" 2
 expect_region "Ireland's launch after the quota uses Ireland's AMI and security group" eu-west-1 \
   "ec2 run-instances" "--image-id ami-irelandnew0002" "Groups=sg-0ireland0000001" "--placement AvailabilityZone=eu-west-1a"
 expect_userdata "on-demand up with Oregon's vCPU quota reached" "$name"
+expect_no_log '^aws ec2 (create-fleet|create-launch-template|get-spot-placement-scores|describe-subnets) ' "on-demand up makes no spot call"
 expect_no_fixed "terminate-instances" "on-demand up with Oregon's vCPU quota reached terminates nothing on success"
-clear_faults
-
-# Spot quota reached in both regions: each region's spot attempts are skipped at
-# their first refusal, and the walk moves on to Oregon's on-demand zone. Each region
-# names its own quota line.
-: >"$STUB_FIXTURES/quota-spot"
-: >"$STUB_FIXTURES/eu-west-1/quota-spot"
-run up --type g4dn.xlarge --disk 20 --spot
-expect_status 0 "spot up with the spot quota reached in both regions"
-expect_out '^market on-demand$' "spot up with the spot quota reached in both regions prints the on-demand market line"
-expect_out '^ec2-[a-z0-9]{3} ready$' "spot up with the spot quota reached in both regions prints the ready line"
-expect_placements "spot up with the spot quota reached in both regions" \
-  "zone us-west-2a spot" "zone eu-west-1a spot" "zone us-west-2a"
-expect_err '^ec2: spot quota reached for g4dn\.xlarge in us-west-2; skipping its spot attempts there$' "spot up with the spot quota reached in both regions names Oregon's quota"
-expect_err '^ec2: spot quota reached for g4dn\.xlarge in eu-west-1; skipping its spot attempts there$' "spot up with the spot quota reached in both regions names Ireland's quota"
-[ "$(grep -c 'quota reached' "$ERR")" -eq 2 ] || fail "spot up with the spot quota reached in both regions: want exactly two quota lines"
-clear_faults
-
-# commonframe-gate's spot quota is reached in Oregon, its only region: the spot
-# attempts are skipped and the on-demand launch lands in Oregon's first zone.
-: >"$STUB_FIXTURES/quota-spot"
-run up commonframe-gate
-expect_status 0 "up commonframe-gate with Oregon's spot quota reached"
-expect_out '^market on-demand$' "up commonframe-gate with Oregon's spot quota reached prints the on-demand market line"
-expect_out '^commonframe-gate-[a-z0-9]{3} ready$' "up commonframe-gate with Oregon's spot quota reached prints the ready line"
-name=$(sed -n 's/ ready$//p' "$OUT")
-[ "$(tail -n 1 "$OUT")" = "$name ready" ] || fail "up commonframe-gate with Oregon's spot quota reached: the ready line is not last"
-expect_err '^ec2: spot quota reached for c8a\.4xlarge in us-west-2; skipping its spot attempts there$' "up commonframe-gate with Oregon's spot quota reached names the market, type and region"
-expect_placements "up commonframe-gate with Oregon's spot quota reached" "zone us-west-2a spot" "zone us-west-2a"
-expect_run_count "up commonframe-gate with Oregon's spot quota reached" 2
-expect_userdata "up commonframe-gate with Oregon's spot quota reached" "$name"
-expect_no_fixed "terminate-instances" "up commonframe-gate with Oregon's spot quota reached terminates nothing on success"
 clear_faults
 
 # On-demand: Oregon's zones and its unplaced attempt refused, so the launch lands
@@ -2071,13 +2511,13 @@ expect_region "Ireland is asked which zones offer the type" eu-west-1 \
 [ "$(grep -c '^eu-west-1 ' "$STUB_REGION_LOG")" -eq 2 ] || fail "on-demand up of a type only Oregon offers made calls in eu-west-1 other than the offering lookup and the fleet describe"
 expect_no_log 'pricing get-products' "on-demand up of a type only Oregon offers looks up no price"
 
-# A type neither region offers: the launch stops before the base AMI, Tailscale or run-instances.
+# A type neither region offers: the launch stops before the base AMI, Tailscale or any launch call.
 run up --type p5.48xlarge --disk 40
 expect_nonzero "up of a type no region offers"
 expect_err 'no region offers p5\.48xlarge' "up of a type no region offers names it"
 expect_no_fixed "describe-images" "up of a type no region offers looks up no AMI"
 expect_no_fixed "api/v2" "up of a type no region offers asks Tailscale nothing"
-expect_no_fixed "run-instances" "up of a type no region offers launches nothing"
+expect_no_launch "up of a type no region offers"
 
 # Ireland's on-demand g4dn.xlarge is cheaper than Oregon's: Ireland's first zone is
 # the first on-demand attempt, and nothing is warned.
@@ -2110,9 +2550,7 @@ FIXTURE
 # Ireland's base AMI is stale: Ireland alone builds and registers an image in
 # eu-west-1, and prunes only its own two oldest base AMIs.
 use_eu_images images-stale images-registered
-: >"$STUB_FIXTURES/no-capacity-us-west-2a"
-: >"$STUB_FIXTURES/no-capacity-us-west-2b"
-: >"$STUB_FIXTURES/no-capacity-us-west-2c"
+echo InsufficientInstanceCapacity >"$STUB_FIXTURES/fleet-errors"
 rebuild_run up --type g4dn.xlarge --disk 40 --spot
 expect_status 0 "spot up with Ireland's base AMI stale"
 expect_out '^market spot eu-west-1a$' "spot up with Ireland's base AMI stale prints Ireland's market line"
@@ -2129,22 +2567,22 @@ expect_no_region "Ireland keeps its two newest AMIs" eu-west-1 \
   "deregister-image --image-id ami-irestale-new3" "deregister-image --image-id ami-irelandnew0005" "delete-snapshot --snapshot-id snap-0e1d00000000013"
 expect_no_region "Oregon's AMIs are untouched when only Ireland rebuilds" us-west-2 \
   "register-image" "deregister-image" "delete-snapshot"
-expect_region "Ireland launches its new AMI in eu-west-1" eu-west-1 \
-  "ec2 run-instances" "--image-id ami-irelandnew0005" "Groups=sg-0ireland0000001"
+expect_lt "Ireland launches its new AMI" 2 '.ImageId == "ami-irelandnew0005"'
+expect_lt "Ireland's new-AMI launch uses Ireland's security group" 2 '.NetworkInterfaces[0].Groups == ["sg-0ireland0000001"]'
 expect_order "Ireland's image steps run in order before its launch" \
   "coldsnap --region eu-west-1 upload" \
   "aws ec2 register-image" \
   "aws ec2 wait image-available --image-ids ami-irelandnew0005" \
   "aws ec2 deregister-image --image-id ami-irestale-mid2" \
-  "--image-id ami-irelandnew0005"
+  "--launch-template-name $(lt_field 2 2)"
 clear_faults
 use_eu_images images-full images-registered
 
-# The spot walk orders the regions by spot placement score, from one score call
-# in us-west-2 that names both offering regions. Each case sets the scores or
-# prices it needs and restores the default fixtures afterwards.
+# The spot walk orders the regions by spot placement score, from one score call in
+# us-west-2 that names every offering region and every spot type of the launch. Each
+# case sets the scores or prices it needs and restores the default fixtures afterwards.
 
-# Ireland's score is higher: its first spot zone is the first attempt. No price is read.
+# Ireland's score is higher: Ireland's request is the first. No price is read.
 cat >"$STUB_FIXTURES/scores-g4dn.xlarge.json" <<'FIXTURE'
 {"SpotPlacementScores":[{"Region":"us-west-2","Score":3},{"Region":"eu-west-1","Score":7}]}
 FIXTURE
@@ -2153,13 +2591,15 @@ expect_status 0 "spot up with Ireland's score higher"
 expect_out '^market spot eu-west-1a$' "spot up with Ireland's score higher prints Ireland's market line"
 expect_out '^ec2-[a-z0-9]{3} ready$' "spot up with Ireland's score higher prints the ready line"
 name=$(sed -n 's/ ready$//p' "$OUT")
-expect_placements "spot up with Ireland's score higher" "zone eu-west-1a spot"
+expect_fleet_regions "spot up with Ireland's score higher" eu-west-1
 [ "$(grep -c '^aws ec2 get-spot-placement-scores ' "$STUB_LOG")" -eq 1 ] || fail "spot up with Ireland's score higher: want exactly one score call"
 expect_region "spot up with Ireland's score higher asks the scores in us-west-2 for both regions" us-west-2 \
   "ec2 get-spot-placement-scores" "--region-names us-west-2 eu-west-1" "--instance-types g4dn.xlarge" "--target-capacity 1"
 [ "$(grep -c '^eu-west-1 .*get-spot-placement-scores' "$STUB_REGION_LOG")" -eq 0 ] || fail "spot up with Ireland's score higher asks a score in eu-west-1"
 expect_no_log "describe-spot-price-history" "spot up with Ireland's score higher reads no spot price"
 if grep -q 'cannot' "$ERR"; then fail "spot up with Ireland's score higher warned"; fi
+expect_no_region "spot up with Ireland's score higher makes no launch call in Oregon" us-west-2 \
+  "create-launch-template" "create-fleet" "describe-subnets"
 expect_userdata "spot up with Ireland's score higher" "$name"
 expect_no_fixed "terminate-instances" "spot up with Ireland's score higher terminates nothing on success"
 clear_faults
@@ -2167,18 +2607,23 @@ cat >"$STUB_FIXTURES/scores-g4dn.xlarge.json" <<'FIXTURE'
 {"SpotPlacementScores":[{"Region":"us-west-2","Score":5},{"Region":"eu-west-1","Score":5}]}
 FIXTURE
 
-# Scores tied and Ireland's spot price lower: Ireland's first spot zone is the first attempt.
+# Scores tied and Ireland's spot price lower: Ireland's request is the first. Each
+# region's price is read in each of its zones offering the type.
 cat >"$STUB_FIXTURES/eu-west-1/spot-g4dn.xlarge.json" <<'FIXTURE'
 {"SpotPriceHistory":[{"Timestamp":"2026-10-27T07:00:00+00:00","SpotPrice":"0.1800","AvailabilityZone":"eu-west-1a"}]}
 FIXTURE
 run up --type g4dn.xlarge --disk 40 --spot
 expect_status 0 "spot up with scores tied and Ireland's spot price lower"
 expect_out '^market spot eu-west-1a$' "spot up with scores tied and Ireland's spot price lower prints Ireland's market line"
-expect_placements "spot up with scores tied and Ireland's spot price lower" "zone eu-west-1a spot"
-expect_region "scores tied: Oregon's spot price is read in us-west-2" us-west-2 \
-  "describe-spot-price-history" "--instance-types g4dn.xlarge" "--availability-zone us-west-2c"
-expect_region "scores tied: Ireland's spot price is read in eu-west-1" eu-west-1 \
-  "describe-spot-price-history" "--instance-types g4dn.xlarge" "--availability-zone eu-west-1c"
+expect_fleet_regions "spot up with scores tied and Ireland's spot price lower" eu-west-1
+for zone in us-west-2a us-west-2b us-west-2c; do
+  expect_region "scores tied: Oregon's spot price is read in $zone" us-west-2 \
+    "describe-spot-price-history" "--instance-types g4dn.xlarge --availability-zone $zone"
+done
+for zone in eu-west-1a eu-west-1b eu-west-1c; do
+  expect_region "scores tied: Ireland's spot price is read in $zone" eu-west-1 \
+    "describe-spot-price-history" "--instance-types g4dn.xlarge --availability-zone $zone"
+done
 if grep -q 'cannot' "$ERR"; then fail "spot up with scores tied and Ireland's spot price lower warned"; fi
 clear_faults
 cat >"$STUB_FIXTURES/eu-west-1/spot-g4dn.xlarge.json" <<'FIXTURE'
@@ -2191,7 +2636,7 @@ cat >"$STUB_FIXTURES/eu-west-1/spot-g4dn.xlarge.json" <<'FIXTURE'
 FIXTURE
 run up --type g4dn.xlarge --disk 40 --spot
 expect_status 0 "spot up with scores tied and spot prices equal"
-expect_placements "spot up with scores tied and spot prices equal" "zone us-west-2a spot"
+expect_fleet_regions "spot up with scores tied and spot prices equal" us-west-2
 if grep -q 'cannot' "$ERR"; then fail "spot up with scores tied and spot prices equal warned"; fi
 clear_faults
 cat >"$STUB_FIXTURES/eu-west-1/spot-g4dn.xlarge.json" <<'FIXTURE'
@@ -2207,25 +2652,22 @@ run up --type g4dn.xlarge --disk 40 --spot
 expect_status 0 "spot up with Ireland's spot price unreadable"
 expect_err '^ec2: cannot break the spot score tie for g4dn\.xlarge by price; trying them in fixed order$' "spot up with Ireland's spot price unreadable warns once in fixed order"
 [ "$(grep -c 'cannot break the spot score tie' "$ERR")" -eq 1 ] || fail "spot up with Ireland's spot price unreadable: want exactly one warning"
-expect_placements "spot up with Ireland's spot price unreadable" "zone us-west-2a spot"
+expect_fleet_regions "spot up with Ireland's spot price unreadable" us-west-2
 clear_faults
 cat >"$STUB_FIXTURES/eu-west-1/spot-g4dn.xlarge.json" <<'FIXTURE'
 {"SpotPriceHistory":[{"Timestamp":"2026-10-27T07:00:00+00:00","SpotPrice":"0.2400","AvailabilityZone":"eu-west-1a"}]}
 FIXTURE
 
-# The score lookup fails: the spot walk keeps the fixed order, Oregon's zones then
-# Ireland's, with one warning on stderr, and launches in Ireland's first zone.
+# The score lookup fails: the spot walk keeps the fixed order, Oregon's request then
+# Ireland's, with one warning on stderr, and launches in Ireland.
 inject ec2-get-spot-placement-scores
-: >"$STUB_FIXTURES/no-capacity-us-west-2a"
-: >"$STUB_FIXTURES/no-capacity-us-west-2b"
-: >"$STUB_FIXTURES/no-capacity-us-west-2c"
+echo InsufficientInstanceCapacity >"$STUB_FIXTURES/fleet-errors"
 run up --type g4dn.xlarge --disk 40 --spot
 expect_status 0 "spot up with the score lookup failing"
 expect_out '^market spot eu-west-1a$' "spot up with the score lookup failing prints Ireland's market line"
 expect_err '^ec2: cannot rank regions by spot placement score for g4dn\.xlarge; trying them in fixed order$' "spot up with the score lookup failing warns in fixed order"
 [ "$(grep -c 'cannot rank regions by spot' "$ERR")" -eq 1 ] || fail "spot up with the score lookup failing: want exactly one warning"
-expect_placements "spot up with the score lookup failing" \
-  "zone us-west-2a spot" "zone us-west-2b spot" "zone us-west-2c spot" "zone eu-west-1a spot"
+expect_fleet_regions "spot up with the score lookup failing" us-west-2 eu-west-1
 clear_faults
 
 # The score answer lacks Ireland's score: that counts as a failed lookup, so the
@@ -2237,7 +2679,7 @@ run up --type g4dn.xlarge --disk 40 --spot
 expect_status 0 "spot up with Ireland's score missing from the answer"
 expect_err '^ec2: cannot rank regions by spot placement score for g4dn\.xlarge; trying them in fixed order$' "spot up with Ireland's score missing from the answer warns in fixed order"
 [ "$(grep -c 'cannot rank regions by spot' "$ERR")" -eq 1 ] || fail "spot up with Ireland's score missing from the answer: want exactly one warning"
-expect_placements "spot up with Ireland's score missing from the answer" "zone us-west-2a spot"
+expect_fleet_regions "spot up with Ireland's score missing from the answer" us-west-2
 expect_no_log "describe-spot-price-history" "spot up with Ireland's score missing from the answer reads no spot price"
 clear_faults
 cat >"$STUB_FIXTURES/scores-g4dn.xlarge.json" <<'FIXTURE'
@@ -2255,17 +2697,75 @@ expect_status 0 "ad-hoc spot up of an Oregon-only type"
 expect_no_log "get-spot-placement-scores" "ad-hoc spot up of an Oregon-only type makes no score call"
 clear_faults
 
+# A class with a fallback type both regions offer is scored with all its spot types in
+# one call. mixed-gate's own type, c8a.4xlarge, is Oregon's alone, and its fallback
+# c8a.8xlarge is offered in both regions. Ireland scores higher, so its request is the
+# first, and offers only the type it offers; the market line names the type the box
+# runs on. The vCPU cap is checked against the larger type.
+run up mixed-gate --spot-only
+expect_status 0 "up mixed-gate with Ireland's score higher"
+expect_out '^market spot eu-west-1a c8a\.8xlarge$' "up mixed-gate in Ireland names the zone and the fallback type"
+expect_out '^mixed-gate-[a-z0-9]{3} ready$' "up mixed-gate prints the ready line"
+[ "$(grep -c '^aws ec2 get-spot-placement-scores ' "$STUB_LOG")" -eq 1 ] || fail "up mixed-gate: want exactly one score call"
+expect_region "up mixed-gate scores both types in one call" us-west-2 \
+  "get-spot-placement-scores" "--region-names us-west-2 eu-west-1 --instance-types c8a.4xlarge c8a.8xlarge --target-capacity 1"
+expect_fleet_regions "up mixed-gate" eu-west-1
+expect_pools "up mixed-gate's Ireland request offers only the fallback, in Ireland's zones" 1 \
+  "c8a.8xlarge subnet-0ireland1a" "c8a.8xlarge subnet-0ireland1b"
+expect_log 'describe-instance-types --output json --instance-types c8a\.8xlarge' "up mixed-gate describes the fallback type for the vCPU cap"
+clear_faults
+
+# Ireland refuses: Oregon's request offers both types in each of its zones.
+echo InsufficientInstanceCapacity >"$STUB_FIXTURES/eu-west-1/fleet-errors"
+run up mixed-gate --spot-only
+expect_status 0 "up mixed-gate with Ireland's pools refused"
+expect_err '^ec2: no spot capacity for c8a\.8xlarge in eu-west-1 \(InsufficientInstanceCapacity\)$' "up mixed-gate names Ireland's refusal for the type it offered"
+expect_fleet_regions "up mixed-gate with Ireland's pools refused" eu-west-1 us-west-2
+expect_pools "up mixed-gate's Oregon request offers both types" 2 \
+  "c8a.4xlarge subnet-0oregon2a" "c8a.4xlarge subnet-0oregon2b" "c8a.4xlarge subnet-0oregon2c" \
+  "c8a.8xlarge subnet-0oregon2a" "c8a.8xlarge subnet-0oregon2b" "c8a.8xlarge subnet-0oregon2c"
+expect_out '^market spot us-west-2a$' "up mixed-gate in Oregon on its own type prints the zone alone"
+clear_faults
+
+# Scores tied: each region's price is the lowest of its types in its zones, from one
+# price call per zone naming every type the zone offers. Oregon is cheaper only through
+# c8a.4xlarge, which Ireland does not offer, so Oregon goes first.
+cat >"$STUB_FIXTURES/scores-c8a.4xlarge+c8a.8xlarge.json" <<'FIXTURE'
+{"SpotPlacementScores":[{"Region":"us-west-2","Score":6},{"Region":"eu-west-1","Score":6}]}
+FIXTURE
+run up mixed-gate --spot-only
+expect_status 0 "up mixed-gate with scores tied"
+expect_fleet_regions "up mixed-gate with scores tied" us-west-2
+for zone in us-west-2a us-west-2b us-west-2c; do
+  expect_region "up mixed-gate with scores tied reads both types' prices in $zone" us-west-2 \
+    "describe-spot-price-history" "--instance-types c8a.4xlarge c8a.8xlarge --availability-zone $zone"
+done
+for zone in eu-west-1a eu-west-1b; do
+  expect_region "up mixed-gate with scores tied reads Ireland's one type's price in $zone" eu-west-1 \
+    "describe-spot-price-history" "--instance-types c8a.8xlarge --availability-zone $zone"
+done
+if grep -q 'cannot' "$ERR"; then fail "up mixed-gate with scores tied warned"; fi
+clear_faults
+cat >"$STUB_FIXTURES/scores-c8a.4xlarge+c8a.8xlarge.json" <<'FIXTURE'
+{"SpotPlacementScores":[{"Region":"us-west-2","Score":6},{"Region":"eu-west-1","Score":9}]}
+FIXTURE
+
 # up --type --disk --spot: ad-hoc spot box, no deploy.
 run up --type c8a.large --disk 40 --spot
 expect_status 0 "ad-hoc spot up"
 expect_out '^ec2-[a-z0-9]{3} ready$' "ad-hoc spot up prints the ready line"
 expect_out '^market spot us-west-2a$' "ad-hoc spot up prints the spot market line"
 name=$(sed -n 's/ ready$//p' "$OUT")
-expect_fixed "--placement AvailabilityZone=us-west-2a" "ad-hoc spot up places the request in the first sorted zone"
-expect_fixed "--instance-type c8a.large" "ad-hoc up sets the instance type"
-expect_fixed "--block-device-mappings DeviceName=/dev/xvda,Ebs={VolumeSize=40,VolumeType=gp3,DeleteOnTermination=true}" "ad-hoc up sizes the root volume from --disk"
-expect_fixed "ResourceType=instance,Tags=[{Key=Name,Value=$name},{Key=fleet,Value=ec2},{Key=fleet-class,Value=adhoc},{Key=fleet-max-hours,Value=24}]" "ad-hoc up tags an adhoc instance with 24 max hours"
-expect_fixed "--instance-market-options MarketType=spot,SpotOptions={SpotInstanceType=one-time,InstanceInterruptionBehavior=terminate}" "ad-hoc --spot requests spot"
+tok=$(fleet_token_of 1)
+expect_fleet_count "ad-hoc spot up" 1
+expect_pools "ad-hoc spot up offers its type in every zone offering it" 1 \
+  "c8a.large subnet-0oregon2a" "c8a.large subnet-0oregon2b"
+expect_fixed "DefaultTargetCapacityType=spot" "ad-hoc --spot requests spot"
+expect_lt "ad-hoc up sizes the root volume from --disk" 1 '.BlockDeviceMappings[0].Ebs.VolumeSize == 40'
+expect_lt "ad-hoc up tags an adhoc instance with 24 max hours" 1 --arg n "$name" --arg t "$tok" \
+  '(.TagSpecifications[] | select(.ResourceType == "instance") | .Tags) == [{"Key": "Name", "Value": $n}, {"Key": "fleet", "Value": "ec2"}, {"Key": "fleet-class", "Value": "adhoc"}, {"Key": "fleet-max-hours", "Value": "24"}, {"Key": "fleet-launch", "Value": $t}]'
+expect_fixed "ResourceType=instance,Tags=[{Key=Name,Value=$name},{Key=fleet,Value=ec2},{Key=fleet-class,Value=adhoc},{Key=fleet-max-hours,Value=24},{Key=fleet-launch,Value=$tok}]" "ad-hoc up tags the instance on the request"
+expect_lt "ad-hoc up launches with no instance profile" 1 'has("IamInstanceProfile") | not'
 expect_fixed "joshsymonds@$name true" "ad-hoc up waits for ssh"
 expect_fixed "nix build --no-link --print-out-paths /fixture/flake#nixosConfigurations.ec2-base.config.system.build.toplevel" "ad-hoc up builds the base toplevel to compare"
 [ "$(grep -c '^nix build' "$STUB_LOG")" -eq 1 ] || fail "ad-hoc up builds more than the base toplevel"
@@ -2276,17 +2776,28 @@ expect_no_fixed "nix eval" "ad-hoc up reads no class data"
 expect_no_fixed "terminate-instances" "ad-hoc up terminates nothing on success"
 expect_userdata "ad-hoc spot up" "$name"
 
-# up --type --disk without --spot: on-demand, no market options.
+# up --type --disk without --spot: on-demand with run-instances, no market options and
+# no spot call.
 run up --type m8a.large --disk 20
 expect_status 0 "ad-hoc on-demand up"
 expect_out '^ec2-[a-z0-9]{3} ready$' "ad-hoc on-demand up prints the ready line"
 name=$(sed -n 's/ ready$//p' "$OUT")
+expect_fixed "--instance-type m8a.large" "ad-hoc on-demand up sets the instance type"
+expect_fixed "--block-device-mappings DeviceName=/dev/xvda,Ebs={VolumeSize=20,VolumeType=gp3,DeleteOnTermination=true}" "ad-hoc on-demand up sizes the root volume from --disk"
+expect_fixed "--network-interfaces DeviceIndex=0,AssociatePublicIpAddress=true,Groups=sg-0fixture0000001" "ad-hoc on-demand up attaches the ec2-fleet group with a public address"
+expect_fixed "--metadata-options HttpTokens=required,HttpPutResponseHopLimit=1,HttpEndpoint=enabled" "ad-hoc on-demand up requires IMDSv2 with hop limit 1"
+expect_fixed "--instance-initiated-shutdown-behavior terminate" "ad-hoc on-demand up terminates on shutdown"
 expect_fixed "ResourceType=instance,Tags=[{Key=Name,Value=$name},{Key=fleet,Value=ec2},{Key=fleet-class,Value=adhoc},{Key=fleet-max-hours,Value=24}]" "ad-hoc on-demand up tags the instance"
+expect_fixed "ResourceType=volume,Tags=[{Key=fleet,Value=ec2},{Key=Name,Value=$name}]" "ad-hoc on-demand up tags the volume"
+expect_fixed "--user-data file://" "ad-hoc on-demand up passes user-data as a file"
+expect_no_fixed "--key-name" "ad-hoc on-demand up launches with no key pair"
 expect_no_fixed "--instance-market-options" "ad-hoc on-demand up requests no spot"
 expect_fixed "--placement AvailabilityZone=us-west-2a" "ad-hoc on-demand up places its first on-demand attempt in the first sorted zone"
 expect_log 'describe-instance-type-offerings' "ad-hoc on-demand up lists zones"
 expect_out '^market on-demand$' "ad-hoc on-demand up prints the on-demand market line"
 expect_run_count "ad-hoc on-demand up" 1
+expect_no_log '^aws ec2 (create-fleet|create-launch-template|get-spot-placement-scores|describe-subnets) ' "ad-hoc on-demand up makes no spot call"
+expect_userdata "ad-hoc on-demand up" "$name"
 
 # A warning on stderr from a successful run-instances is shown, and is not part
 # of the instance id: the launched instance is the one waited on and kept.
@@ -2453,8 +2964,8 @@ clear_faults
 
 # A box that answers the old boot id to its first two polls after the reboot is
 # polled again until a new one answers. Three reads after the reboot request
-# prove the wait loops rather than reading once; the launch ends ready. The
-# launcher's 5 s poll interval makes this case take about 10 s.
+# prove the wait loops rather than reading once; the launch ends ready. The poll
+# interval is 0 in this test, so the polls follow one another at once.
 printf '2\n' >"$STUB_FIXTURES/boot-id-lag"
 export EC2_FLEET_READY_TIMEOUT=60
 run up reboot-probe
@@ -2513,45 +3024,45 @@ expect_no_fixed "systemctl reboot" "up reboot-probe with the boot switch failing
 expect_no_fixed "switch-to-configuration switch" "up reboot-probe with the boot switch failing switches in place"
 clear_faults
 
-# A box whose running wait fails is terminated once, in its region, and the walk
-# goes on with a fresh name, key and user-data. Attempt 1 is us-west-2a's spot
-# launch, whose running wait fails once; attempt 2, us-west-2b's spot launch,
-# reaches running, and the launch ends ready with the market line of that box.
+# A box whose running wait fails is terminated once, in its region, and the launch goes
+# on to the next region with a fresh name, key and user-data. Oregon's request launches
+# a box whose running wait fails once; Ireland's request launches one that reaches
+# running, and the launch ends ready with the market line of that box.
 echo 1 >"$STUB_FIXTURES/running-fail-left"
-run up commonframe-gate
-expect_status 0 "up commonframe-gate with attempt 1's running wait failing once"
-expect_out '^market spot us-west-2b$' "up with attempt 1's running wait failing once prints the market line of the box that ran"
-[ "$(grep -c '^market ' "$OUT")" -eq 1 ] || fail "up with attempt 1's running wait failing once: want exactly one market line"
-expect_out '^commonframe-gate-[a-z0-9]{3} ready$' "up with attempt 1's running wait failing once prints the ready line"
+run up --type g4dn.xlarge --disk 40 --spot
+expect_status 0 "spot up with Oregon's box failing its running wait once"
+expect_out '^market spot eu-west-1a$' "spot up with Oregon's box failing its running wait prints the market line of the box that ran"
+[ "$(grep -c '^market ' "$OUT")" -eq 1 ] || fail "spot up with Oregon's box failing its running wait: want exactly one market line"
+expect_out '^ec2-[a-z0-9]{3} ready$' "spot up with Oregon's box failing its running wait prints the ready line"
 name2=$(sed -n 's/ ready$//p' "$OUT")
-[ "$(tail -n 1 "$OUT")" = "$name2 ready" ] || fail "up with attempt 1's running wait failing once: the ready line is not last"
-expect_err '^ec2: i-0launched00000001 did not reach running in us-west-2; terminated it$' "up with attempt 1's running wait failing once names the terminated box and region"
-expect_placements "up with attempt 1's running wait failing once" "zone us-west-2a spot" "zone us-west-2b spot"
-expect_run_count "up with attempt 1's running wait failing once" 2
-expect_terminated "up with attempt 1's running wait failing once"
-expect_region "up with attempt 1's running wait failing once terminates attempt 1's box in us-west-2" us-west-2 \
+[ "$(tail -n 1 "$OUT")" = "$name2 ready" ] || fail "spot up with Oregon's box failing its running wait: the ready line is not last"
+expect_err '^ec2: i-0launched00000001 did not reach running in us-west-2; terminated it$' "spot up with Oregon's box failing its running wait names the terminated box and region"
+expect_fleet_regions "spot up with Oregon's box failing its running wait" us-west-2 eu-west-1
+expect_terminated "spot up with Oregon's box failing its running wait"
+expect_region "spot up with Oregon's box failing its running wait terminates it in us-west-2" us-west-2 \
   "terminate-instances --instance-ids i-0launched00000001"
-expect_no_region "up with attempt 1's running wait failing once terminates nothing in eu-west-1" eu-west-1 "terminate-instances"
+expect_no_region "spot up with Oregon's box failing its running wait terminates nothing in eu-west-1" eu-west-1 "terminate-instances"
 first_wait=$(grep -F -n -m1 -- 'aws ec2 wait instance-running' "$STUB_LOG" | cut -d: -f1)
 term_line=$(grep -F -n -m1 -- 'terminate-instances --instance-ids i-0launched00000001' "$STUB_LOG" | cut -d: -f1)
-second_run=$(grep -E -n '^aws ec2 run-instances ' "$STUB_LOG" | sed -n 2p | cut -d: -f1)
-if [ -z "$first_wait" ] || [ -z "$term_line" ] || [ -z "$second_run" ] ||
-  [ "$term_line" -le "$first_wait" ] || [ "$second_run" -le "$term_line" ]; then
-  fail "up with attempt 1's running wait failing once: want attempt 1's running wait, then its terminate, then attempt 2's run-instances"
+second_lt=$(grep -E -n '^aws ec2 create-launch-template ' "$STUB_LOG" | sed -n 2p | cut -d: -f1)
+if [ -z "$first_wait" ] || [ -z "$term_line" ] || [ -z "$second_lt" ] ||
+  [ "$term_line" -le "$first_wait" ] || [ "$second_lt" -le "$term_line" ]; then
+  fail "spot up with Oregon's box failing its running wait: want Oregon's running wait, then its terminate, then Ireland's launch template"
 fi
 name1=$(sed -n 's/^EC2_FLEET_NAME=//p' "$STUB_FIXTURES/user-data.1.seen" 2>/dev/null)
 name2_ud=$(sed -n 's/^EC2_FLEET_NAME=//p' "$STUB_FIXTURES/user-data.2.seen" 2>/dev/null)
-[ "$name2_ud" = "$name2" ] || fail "up with attempt 1's running wait failing once: the ready box is not attempt 2's name"
+[ "$name2_ud" = "$name2" ] || fail "spot up with Oregon's box failing its running wait: the ready box is not Ireland's name"
 if [ -z "$name1" ] || [ "$name1" = "$name2" ]; then
-  fail "up with attempt 1's running wait failing once: attempt 2 reuses attempt 1's name"
+  fail "spot up with Oregon's box failing its running wait: Ireland's request reuses Oregon's name"
 fi
-expect_attempt_userdata "up with attempt 1's running wait failing once: attempt 1" 1 "$name1" "$AUTHKEY"
-expect_attempt_userdata "up with attempt 1's running wait failing once: attempt 2" 2 "$name2" "$AUTHKEY-2"
+expect_attempt_userdata "spot up with Oregon's box failing its running wait: Oregon" 1 "$name1" "$AUTHKEY"
+expect_attempt_userdata "spot up with Oregon's box failing its running wait: Ireland" 2 "$name2" "$AUTHKEY-2"
 clear_faults
 
-# Every placed attempt refused, so the unplaced launch is the last attempt, and its
-# running wait fails. Nothing is left running: that box is terminated once, nothing
-# is printed as the launched box, and the launch exits nonzero.
+# Every spot pool and placed attempt refused, so the unplaced on-demand launch is the
+# last attempt, and its running wait fails. Nothing is left running: that box is
+# terminated once, nothing is printed as the launched box, and the launch exits nonzero.
+echo InsufficientInstanceCapacity >"$STUB_FIXTURES/fleet-errors"
 : >"$STUB_FIXTURES/no-capacity-us-west-2a"
 : >"$STUB_FIXTURES/no-capacity-us-west-2b"
 : >"$STUB_FIXTURES/no-capacity-us-west-2c"
@@ -2559,9 +3070,8 @@ echo 1 >"$STUB_FIXTURES/running-fail-left"
 run up commonframe-gate
 expect_nonzero "up commonframe-gate with the running wait failing on the last attempt"
 expect_err 'no region could launch c8a\.4xlarge; nothing was launched' "up with the running wait failing on the last attempt names the exhausted walk"
-expect_run_count "up with the running wait failing on the last attempt" 7
+expect_fleet_count "up with the running wait failing on the last attempt" 1
 expect_placements "up with the running wait failing on the last attempt" \
-  "zone us-west-2a spot" "zone us-west-2b spot" "zone us-west-2c spot" \
   "zone us-west-2a" "zone us-west-2b" "zone us-west-2c" "unplaced"
 expect_terminated "up with the running wait failing on the last attempt"
 expect_region "up with the running wait failing on the last attempt terminates its box in us-west-2" us-west-2 \
@@ -2571,17 +3081,18 @@ expect_no_out '^market ' "up with the running wait failing on the last attempt p
 expect_no_fixed "nix copy" "up with the running wait failing on the last attempt copies nothing"
 clear_faults
 
-# A failure after run-instances terminates the launched instance and exits nonzero.
-# A persistent running-wait failure fails every attempt: each run-instances call's
-# box is terminated once, and the walk ends.
+# A failure after a box launched terminates it and exits nonzero. A persistent
+# running-wait failure fails every attempt: the fleet's box and each run-instances
+# call's box is terminated once, and the walk ends.
 export EC2_FLEET_READY_TIMEOUT=0
 for fault in ec2-wait ssh-probe nix-copy ssh-nix-env ssh-switch; do
   inject "$fault"
   run up commonframe-gate
   expect_nonzero "up commonframe-gate with $fault failing"
   if [ "$fault" = ec2-wait ]; then
-    expect_run_count "up commonframe-gate with ec2-wait failing" 7
-    expect_terminations "up commonframe-gate with ec2-wait failing" 7
+    expect_fleet_count "up commonframe-gate with ec2-wait failing" 1
+    expect_run_count "up commonframe-gate with ec2-wait failing" 4
+    expect_terminations "up commonframe-gate with ec2-wait failing" 5
   else
     expect_terminated "up commonframe-gate with $fault failing"
   fi
@@ -2598,8 +3109,9 @@ for fault in ec2-wait ssh-probe; do
   run up --type c8a.large --disk 40 --spot
   expect_nonzero "ad-hoc up with $fault failing"
   if [ "$fault" = ec2-wait ]; then
-    expect_run_count "ad-hoc up with ec2-wait failing" 5
-    expect_terminations "ad-hoc up with ec2-wait failing" 5
+    expect_fleet_count "ad-hoc up with ec2-wait failing" 1
+    expect_run_count "ad-hoc up with ec2-wait failing" 3
+    expect_terminations "ad-hoc up with ec2-wait failing" 4
   else
     expect_terminated "ad-hoc up with $fault failing"
   fi
@@ -2607,54 +3119,124 @@ for fault in ec2-wait ssh-probe; do
 done
 unset EC2_FLEET_READY_TIMEOUT
 
-# A run-instances failure launched nothing, so there is nothing to terminate.
-inject ec2-run-instances
+# A refused create-fleet or run-instances call launched nothing: the lookup finds no
+# box, and nothing is waited on or terminated.
+inject ec2-create-fleet
 run up commonframe-gate
-expect_nonzero "up with run-instances failing"
-expect_no_fixed "wait instance-running" "up with run-instances failing waits for nothing"
-expect_no_fixed "terminate-instances" "up with run-instances failing terminates nothing"
+expect_nonzero "up with create-fleet refused"
+expect_err 'AccessDenied' "up with create-fleet refused prints the refusal"
+expect_no_fixed "wait instance-running" "up with create-fleet refused waits for nothing"
+expect_no_fixed "terminate-instances" "up with create-fleet refused terminates nothing"
+expect_run_count "up with create-fleet refused" 0
+clear_faults
+inject ec2-run-instances
+run up --type m8a.large --disk 20
+expect_nonzero "up with run-instances refused"
+expect_no_fixed "wait instance-running" "up with run-instances refused waits for nothing"
+expect_no_fixed "terminate-instances" "up with run-instances refused terminates nothing"
 clear_faults
 
-# An interrupt after run-instances, during the ssh readiness probe, terminates the
-# launched instance once and exits nonzero. The probe succeeds once released, so
-# a launcher that ignores the signal would finish the launch and exit 0.
+# An interrupt after the launch, during the ssh readiness probe, terminates the
+# launched box once and exits nonzero. The probe succeeds once released, so a
+# launcher that ignores the signal would finish the launch and exit 0.
 for sig in TERM INT HUP; do
-  probe_signal=$sig
+  hold_step=ssh-probe
+  hold_signal=$sig
   run up commonframe-gate
-  probe_signal=
+  hold_step=
+  hold_signal=
   expect_nonzero "up commonframe-gate with SIG$sig during the ssh probe"
   expect_terminated "up commonframe-gate with SIG$sig during the ssh probe"
 done
 
-# A signal during run-instances. The held call returns a box: the launcher exits
-# nonzero after that one call, before the running wait, and on_exit terminates the
-# box by its id once. INT also goes to the launcher's process group, so the call
-# must survive it.
+# A signal during create-fleet. The held call returns a box: the launcher exits nonzero
+# after that one call, before the running wait; it deletes the template, and on_exit
+# terminates the box by its id once. INT also goes to the launcher's process group, so
+# the call must survive it.
 for sig in TERM INT HUP; do
   if [ "$sig" = INT ]; then signal_group=yes; fi
-  run_signal=$sig
+  hold_step=create-fleet
+  hold_signal=$sig
   run up commonframe-gate
-  run_signal=
+  hold_step=
+  hold_signal=
   signal_group=
-  expect_nonzero "up commonframe-gate with SIG$sig during a run-instances call that returns a box"
-  expect_terminated "up commonframe-gate with SIG$sig during a run-instances call that returns a box"
-  expect_run_count "up commonframe-gate with SIG$sig during a run-instances call that returns a box" 1
-  expect_no_fixed "wait instance-running" "up commonframe-gate with SIG$sig during a run-instances call that returns a box"
+  expect_nonzero "up commonframe-gate with SIG$sig during a create-fleet call that launches a box"
+  expect_terminated "up commonframe-gate with SIG$sig during a create-fleet call that launches a box"
+  expect_fleet_count "up commonframe-gate with SIG$sig during a create-fleet call that launches a box" 1
+  expect_region "up commonframe-gate with SIG$sig during a create-fleet call that launches a box deletes the template" us-west-2 \
+    "delete-launch-template --launch-template-name $(lt_field 1 2)"
+  expect_no_fixed "wait instance-running" "up commonframe-gate with SIG$sig during a create-fleet call that launches a box waits for nothing"
 done
 
-# The held call is refused for capacity: it launched nothing, so the launcher exits
-# after that one call and terminates nothing.
+# The held create-fleet call is refused for capacity: it launched nothing, so the
+# launcher exits after that one call, making no on-demand attempt and terminating
+# nothing.
+for sig in TERM INT HUP; do
+  if [ "$sig" = INT ]; then signal_group=yes; fi
+  echo InsufficientInstanceCapacity >"$STUB_FIXTURES/fleet-errors"
+  hold_step=create-fleet
+  hold_signal=$sig
+  run up commonframe-gate
+  hold_step=
+  hold_signal=
+  signal_group=
+  clear_faults
+  expect_nonzero "up commonframe-gate with SIG$sig during a create-fleet call refused for capacity"
+  expect_fleet_count "up commonframe-gate with SIG$sig during a create-fleet call refused for capacity" 1
+  expect_run_count "up commonframe-gate with SIG$sig during a create-fleet call refused for capacity" 0
+  expect_no_fixed "terminate-instances" "up commonframe-gate with SIG$sig during a create-fleet call refused for capacity"
+done
+
+# A signal during create-launch-template: the held call makes the template, the launcher
+# exits after it with no fleet request, and the template is deleted on the way out.
+for sig in TERM INT HUP; do
+  if [ "$sig" = INT ]; then signal_group=yes; fi
+  hold_step=create-launch-template
+  hold_signal=$sig
+  run up commonframe-gate
+  hold_step=
+  hold_signal=
+  signal_group=
+  expect_nonzero "up commonframe-gate with SIG$sig during create-launch-template"
+  expect_no_log '^aws ec2 create-fleet ' "up commonframe-gate with SIG$sig during create-launch-template makes no fleet request"
+  expect_region "up commonframe-gate with SIG$sig during create-launch-template deletes the template" us-west-2 \
+    "delete-launch-template --launch-template-name $(lt_field 1 2)"
+  expect_no_fixed "terminate-instances" "up commonframe-gate with SIG$sig during create-launch-template terminates nothing"
+done
+
+# A signal during an on-demand run-instances call that returns a box: the launcher
+# exits nonzero after that one call, before the running wait, and on_exit terminates
+# the box by its id once.
+for sig in TERM INT HUP; do
+  if [ "$sig" = INT ]; then signal_group=yes; fi
+  hold_step=run-instances
+  hold_signal=$sig
+  run up --type m8a.large --disk 20
+  hold_step=
+  hold_signal=
+  signal_group=
+  expect_nonzero "on-demand up with SIG$sig during a run-instances call that returns a box"
+  expect_terminated "on-demand up with SIG$sig during a run-instances call that returns a box"
+  expect_run_count "on-demand up with SIG$sig during a run-instances call that returns a box" 1
+  expect_no_fixed "wait instance-running" "on-demand up with SIG$sig during a run-instances call that returns a box"
+done
+
+# The held run-instances call is refused for capacity: it launched nothing, so the
+# launcher exits after that one call and terminates nothing.
 for sig in TERM INT HUP; do
   if [ "$sig" = INT ]; then signal_group=yes; fi
   : >"$STUB_FIXTURES/no-capacity-us-west-2a"
-  run_signal=$sig
-  run up commonframe-gate
-  run_signal=
+  hold_step=run-instances
+  hold_signal=$sig
+  run up --type m8a.large --disk 20
+  hold_step=
+  hold_signal=
   signal_group=
   clear_faults
-  expect_nonzero "up commonframe-gate with SIG$sig during a run-instances call refused for capacity"
-  expect_run_count "up commonframe-gate with SIG$sig during a run-instances call refused for capacity" 1
-  expect_no_fixed "terminate-instances" "up commonframe-gate with SIG$sig during a run-instances call refused for capacity"
+  expect_nonzero "on-demand up with SIG$sig during a run-instances call refused for capacity"
+  expect_run_count "on-demand up with SIG$sig during a run-instances call refused for capacity" 1
+  expect_no_fixed "terminate-instances" "on-demand up with SIG$sig during a run-instances call refused for capacity"
 done
 
 # A signal during the terminate of a box whose running wait failed. The terminate is
@@ -2662,13 +3244,13 @@ done
 # does not finish. The box is still ended: a terminate completes after the hold, and
 # the launch exits nonzero.
 echo 1 >"$STUB_FIXTURES/running-fail-left"
-: >"$STUB_FIXTURES/hold-terminate-instances"
-terminate_signal=TERM
+hold_step=terminate-instances
+hold_signal=TERM
 signal_group=yes
 run up commonframe-gate
-terminate_signal=
+hold_step=
+hold_signal=
 signal_group=
-rm -f "$STUB_FIXTURES/hold-terminate-instances"
 clear_faults
 expect_nonzero "up commonframe-gate with SIG TERM during the terminate of a box whose running wait failed"
 done_count=$(grep -c -x 'i-0launched00000001' "$STUB_FIXTURES/terminated" 2>/dev/null) || done_count=0
@@ -2676,8 +3258,9 @@ done_count=$(grep -c -x 'i-0launched00000001' "$STUB_FIXTURES/terminated" 2>/dev
 rm -f "$STUB_FIXTURES/terminated"
 
 # A TERM at the first command after the launcher records the box's id still ends
-# the box in its own region. BASH_ENV gives the launcher a DEBUG trap that sends the
-# signal the moment launched is set, before anything else the launcher does.
+# the box in its own region, and deletes its template. BASH_ENV gives the launcher a
+# DEBUG trap that sends the signal the moment launched is set, before anything else
+# the launcher does.
 cat >"$work/term-after-id.bash" <<'BASHENV'
 set -T
 trap 'if [ -n "${launched:-}" ] && [ -z "${term_after_id_sent:-}" ]; then term_after_id_sent=1; kill -s TERM "$$"; fi' DEBUG
@@ -2692,33 +3275,38 @@ grep -q -F -x 'us-west-2 ec2 terminate-instances --instance-ids i-0launched00000
 
 # Two concurrent launches on one host after a base change build the image once.
 # The second waits on the region's base image lock, says so on stderr only, and
-# launches from the image the first one registered.
+# launches from the image the first one registered. The first launch's upload is held
+# until the second says it is waiting; the second's stderr passes through a reader
+# that signals that line.
 use_images images-stale images-registered
 : >"$STUB_LOG"
-rm -f "$STUB_FIXTURES/registered" "$STUB_FIXTURES/release-coldsnap"
+: >"$STUB_FIXTURES/lt-data.log"
+rm -f "$STUB_FIXTURES/registered" "$STUB_FIXTURES/reached" "$STUB_FIXTURES/release" "$work/err-b" "$work/err-b.fifo" "$work/waiting"
+rm -rf -- "$STUB_FIXTURES/templates"
+mkfifo "$STUB_FIXTURES/reached" "$STUB_FIXTURES/release" "$work/err-b.fifo" "$work/waiting" || exit 1
+exec {reached_fd}<>"$STUB_FIXTURES/reached" {release_fd}<>"$STUB_FIXTURES/release" {waiting_fd}<>"$work/waiting"
 : >"$STUB_FIXTURES/hold-coldsnap"
-"$EC2" up commonframe-gate >"$work/out-a" 2>"$work/err-a" &
+"$EC2" up commonframe-gate >"$work/out-a" 2>"$work/err-a" {reached_fd}>&- {release_fd}>&- {waiting_fd}>&- &
 pid_a=$!
-for _ in $(seq 1 100); do
-  grep -q '^coldsnap ' "$STUB_LOG" && break
-  sleep 0.1
-done
-"$EC2" up commonframe-gate >"$work/out-b" 2>"$work/err-b" &
+# The timeouts here are hang guards: a passing run never reaches them.
+read -r -t 60 -u "$reached_fd" _ || fail "concurrent up commonframe-gate: the first launch never started its upload"
+while IFS= read -r line; do
+  printf '%s\n' "$line" >>"$work/err-b"
+  case $line in *'waiting for the base image in us-west-2'*) echo >&"$waiting_fd" ;; esac
+done <"$work/err-b.fifo" {reached_fd}>&- {release_fd}>&- &
+reader=$!
+"$EC2" up commonframe-gate >"$work/out-b" 2>"$work/err-b.fifo" {reached_fd}>&- {release_fd}>&- {waiting_fd}>&- &
 pid_b=$!
 waited=no
-for _ in $(seq 1 300); do
-  if grep -q -F 'waiting for the base image in us-west-2' "$work/err-b"; then
-    waited=yes
-    break
-  fi
-  sleep 0.1
-done
-: >"$STUB_FIXTURES/release-coldsnap"
+if read -r -t 60 -u "$waiting_fd" _; then waited=yes; fi
+printf '\n' >&"$release_fd"
 wait "$pid_a"
 status_a=$?
 wait "$pid_b"
 status_b=$?
-rm -f "$STUB_FIXTURES/hold-coldsnap" "$STUB_FIXTURES/release-coldsnap"
+wait "$reader"
+exec {reached_fd}>&- {release_fd}>&- {waiting_fd}>&-
+rm -f "$STUB_FIXTURES/hold-coldsnap" "$STUB_FIXTURES/reached" "$STUB_FIXTURES/release" "$work/err-b.fifo" "$work/waiting"
 [ "$waited" = yes ] || fail "concurrent up commonframe-gate: the second launch printed no wait line for the base image in us-west-2 on stderr: $(cat "$work/err-b")"
 [ "$status_a" -eq 0 ] || fail "concurrent up commonframe-gate, first launch: exit $status_a: $(cat "$work/err-a")"
 [ "$status_b" -eq 0 ] || fail "concurrent up commonframe-gate, second launch: exit $status_b: $(cat "$work/err-b")"
@@ -2727,8 +3315,9 @@ builds=$(grep -c '^aws ec2 register-image ' "$STUB_LOG")
 uploads=$(grep -c '^coldsnap ' "$STUB_LOG")
 [ "$builds" -eq 1 ] || fail "concurrent up commonframe-gate registered $builds base AMIs, want 1"
 [ "$uploads" -eq 1 ] || fail "concurrent up commonframe-gate uploaded $uploads images, want 1"
-reused=$(grep -c '^aws ec2 run-instances .*--image-id ami-registered0000004' "$STUB_LOG")
+reused=$(grep -c '"ImageId":"ami-registered0000004"' "$STUB_FIXTURES/lt-data.log")
 [ "$reused" -eq 2 ] || fail "concurrent up commonframe-gate launched from the registered AMI $reused times, want 2"
+[ -z "$(ls -A "$STUB_FIXTURES/templates" 2>/dev/null)" ] || fail "concurrent up commonframe-gate left a launch template"
 
 # expect_cap_refusal <desc>: the last up stopped at the vCPU cap for the 120-vCPU
 # fleet, naming the fleet, the box and the cap, before any Tailscale or image call.
@@ -2761,12 +3350,12 @@ FIXTURE
 use_images images-full images-registered-only
 run up commonframe-gate
 expect_nonzero "up past the 128 vCPU cap"
-expect_run_count "up past the 128 vCPU cap launches nothing" 0
+expect_no_launch "up past the 128 vCPU cap"
 expect_err '128' "up past the 128 vCPU cap names the cap"
 expect_cap_refusal "up past the 128 vCPU cap"
 run up --type c8a.4xlarge --disk 20
 expect_nonzero "up --type past the 128 vCPU cap"
-expect_run_count "up --type past the 128 vCPU cap launches nothing" 0
+expect_no_launch "up --type past the 128 vCPU cap"
 expect_cap_refusal "up --type past the 128 vCPU cap"
 cp "$work/oregon-instances.json" "$STUB_FIXTURES/instances.json"
 cp "$work/ireland-instances-cap.json" "$STUB_FIXTURES/eu-west-1/instances.json"
@@ -2789,7 +3378,7 @@ cat >"$STUB_FIXTURES/eu-west-1/instances.json" <<FIXTURE
 FIXTURE
 run up commonframe-gate
 expect_nonzero "up with the fleet in every live state at 114 vCPU"
-expect_run_count "up with the fleet in every live state at 114 vCPU launches nothing" 0
+expect_no_launch "up with the fleet in every live state at 114 vCPU"
 expect_err 'fleet at 114 vCPU; a c8a\.4xlarge box \(16 vCPU\) would pass the warden.s 128 vCPU cap' "up with the fleet in every live state at 114 vCPU names the fleet total"
 cp "$work/oregon-instances.json" "$STUB_FIXTURES/instances.json"
 cp "$work/ireland-instances-cap.json" "$STUB_FIXTURES/eu-west-1/instances.json"
@@ -2811,18 +3400,18 @@ echo '{"Reservations":[]}' >"$STUB_FIXTURES/eu-west-1/instances.json"
 use_images images-full images-registered-only
 run up commonframe-gate
 expect_status 0 "up at exactly 128 vCPU"
-expect_run_count "up at exactly 128 vCPU" 1
+expect_fleet_count "up at exactly 128 vCPU" 1
 tail -n 1 "$OUT" | grep -E -q '^commonframe-gate-[a-z0-9]{3} ready$' || fail "up at exactly 128 vCPU: the ready line is not the last stdout line"
 cp "$work/oregon-instances.json" "$STUB_FIXTURES/instances.json"
 cp "$work/ireland-instances-cap.json" "$STUB_FIXTURES/eu-west-1/instances.json"
 
 # Up when the fleet's instances or the type's vCPU count cannot be read: the launch
-# stops before any Tailscale call, image or run-instances.
+# stops before any Tailscale call, image or launch call.
 inject us-west-2-ec2-describe-instances
 run up commonframe-gate
 expect_nonzero "up with us-west-2 describe-instances failing"
 expect_err "cannot describe the fleet's instances in us-west-2" "up with us-west-2 describe-instances failing names the call and region"
-expect_run_count "up with us-west-2 describe-instances failing" 0
+expect_no_launch "up with us-west-2 describe-instances failing"
 expect_no_log '^curl ' "up with us-west-2 describe-instances failing calls no Tailscale API"
 clear_faults
 
@@ -2830,16 +3419,42 @@ inject eu-west-1-ec2-describe-instances
 run up commonframe-gate
 expect_nonzero "up with eu-west-1 describe-instances failing"
 expect_err "cannot describe the fleet's instances in eu-west-1" "up with eu-west-1 describe-instances failing names the call and region"
-expect_run_count "up with eu-west-1 describe-instances failing" 0
+expect_no_launch "up with eu-west-1 describe-instances failing"
 clear_faults
 
 inject us-west-2-ec2-describe-instance-types
 run up commonframe-gate
 expect_nonzero "up with describe-instance-types failing"
 expect_err 'cannot describe c8a\.4xlarge in us-west-2' "up with describe-instance-types failing names the call and region"
-expect_run_count "up with describe-instance-types failing" 0
+expect_no_launch "up with describe-instance-types failing"
 expect_no_log '^curl ' "up with describe-instance-types failing calls no Tailscale API"
 clear_faults
+
+# A launch with spot fallback types is checked against its largest type. At 100 vCPU,
+# a commonframe-gate box (c8a.4xlarge, 16) passes the cap, and mixed-gate, whose
+# fallback c8a.8xlarge holds 32, is refused naming that type. mixed-gate --type
+# c8a.4xlarge drops the fallback and passes.
+cat >"$STUB_FIXTURES/instances.json" <<FIXTURE
+{"Reservations":[{"Instances":[
+  {"InstanceId":"i-0mixed000000000001","InstanceType":"c8a.16xlarge","State":{"Name":"running"},"LaunchTime":"$t_cap","CpuOptions":{"CoreCount":32,"ThreadsPerCore":2},"Placement":{"AvailabilityZone":"us-west-2a"},"Tags":[{"Key":"Name","Value":"mixed-a"},{"Key":"fleet","Value":"ec2"}]},
+  {"InstanceId":"i-0mixed000000000002","InstanceType":"m8a.8xlarge","State":{"Name":"running"},"LaunchTime":"$t_cap","CpuOptions":{"CoreCount":16,"ThreadsPerCore":2},"Placement":{"AvailabilityZone":"us-west-2b"},"Tags":[{"Key":"Name","Value":"mixed-b"},{"Key":"fleet","Value":"ec2"}]},
+  {"InstanceId":"i-0mixed000000000003","InstanceType":"c8a.xlarge","State":{"Name":"pending"},"LaunchTime":"$t_cap","CpuOptions":{"CoreCount":2,"ThreadsPerCore":2},"Placement":{"AvailabilityZone":"us-west-2c"},"Tags":[{"Key":"Name","Value":"mixed-c"},{"Key":"fleet","Value":"ec2"}]}
+]}]}
+FIXTURE
+echo '{"Reservations":[]}' >"$STUB_FIXTURES/eu-west-1/instances.json"
+run up mixed-gate
+expect_nonzero "up mixed-gate at 100 vCPU"
+expect_err 'fleet at 100 vCPU; a c8a\.8xlarge box \(32 vCPU\) would pass the warden.s 128 vCPU cap' "up mixed-gate at 100 vCPU names its largest type"
+expect_no_launch "up mixed-gate at 100 vCPU"
+expect_no_log '^curl ' "up mixed-gate at 100 vCPU calls no Tailscale API"
+run up commonframe-gate
+expect_status 0 "up commonframe-gate at 100 vCPU"
+expect_fleet_count "up commonframe-gate at 100 vCPU" 1
+run up mixed-gate --type c8a.4xlarge
+expect_status 0 "up mixed-gate --type c8a.4xlarge at 100 vCPU"
+expect_no_log 'c8a\.8xlarge' "up mixed-gate --type c8a.4xlarge looks up no fallback"
+cp "$work/oregon-instances.json" "$STUB_FIXTURES/instances.json"
+cp "$work/ireland-instances-cap.json" "$STUB_FIXTURES/eu-west-1/instances.json"
 
 if [ "$failures" -ne 0 ]; then
   echo "ec2 stubbed test: $failures check(s) failed" >&2

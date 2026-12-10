@@ -64,13 +64,17 @@ hosts with its AWS credentials.
 - A class with `reboot = true` deploys with switch-to-configuration boot,
   reboots, and waits for a new boot id before the ready line. `<name> ready`
   stays the last stdout line.
-- Spot launches try every zone of both regions offering the type, with
-  regions ranked by AWS spot placement score and ties going to the cheaper
-  spot price, then on-demand in the cheapest region first. The launch prints
-  `market spot <zone>` or `market on-demand` before the ready line.
-  `--spot-only` (class or ad hoc) makes spot attempts only, never on-demand.
-  With no zone placing a box, the launch fails naming spot. A `spot = false`
-  class refuses it. Ad hoc, it implies `--spot`.
+- A spot launch makes one EC2 Fleet request (instant, price-capacity-optimized)
+  per region, offering the type and the class's `spotFallbackTypes` in every
+  zone of the region that offers them; EC2 Fleet picks the pool. Regions go in
+  AWS spot placement score order, ties to the cheaper spot price, and a region
+  with no spot capacity passes the launch to the next with a one-line note.
+  Then, unless `--spot-only`, on-demand with the class's own type, cheapest
+  region first, zone by zone. The launch prints `market spot <zone>` (with the
+  type appended when it is a fallback) or `market on-demand` before the ready
+  line. `--spot-only` (class or ad hoc) makes spot attempts only, never
+  on-demand. With no region placing a box, the launch fails naming spot. A
+  `spot = false` class refuses it. Ad hoc, it implies `--spot`.
 - `ec2 ls` lists pending and running boxes. `ec2 down <name>` terminates one.
   `ec2 console <name>` prints a box's serial console. It reads the live box with
   that name, or with none live the newest terminated one. It works for up to an
@@ -120,9 +124,10 @@ hosts with its AWS credentials.
 - The warden terminates a running box at least 15 minutes up whose newest
   heartbeat is over 15 minutes old, so stopping or crashing the guard ends the
   box.
-- Budget is $600/month (budget `ec2-fleet`). AWS emails at 50%, 80% and 100%;
-  at 100% RunInstances and snapshot creation are denied. The launcher can
-  read the budget (`budgets:ViewBudget`); its spend figure lags by hours.
+- Budget is $1,200/month (budget `ec2-fleet`). AWS emails at 50%, 80% and
+  100%; at 100% RunInstances, CreateFleet and snapshot creation are denied. The
+  launcher can read the budget (`budgets:ViewBudget`); its spend figure lags by
+  hours.
 - Boxes carry tag:ec2 and cannot reach ultraviolet, the NAS, or the home LAN.
   They hold no agenix secrets. Boxes of a class with `cache = true` carry IAM
   role ec2-fleet-cache, which can open sessions on bucket

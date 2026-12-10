@@ -30,7 +30,8 @@
     text = builtins.readFile ./ec2.sh;
   };
 
-  tests.stubbed = runCommand "ec2-stubbed-test" {} ''
+  # The test reads launch template data and fleet requests with jq.
+  tests.stubbed = runCommand "ec2-stubbed-test" {nativeBuildInputs = [jq];} ''
     ${lib.getExe bash} ${./test.sh} ${lib.getExe stubbed}
     touch $out
   '';

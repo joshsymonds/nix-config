@@ -18,6 +18,9 @@
     test_runner = "sonnet-low";
     scout = "haiku-high-ro";
     steelman = "fable-high-ro";
+    # The failure-ledger keeper (orrery-0668c87/lean-ledger) files findings and
+    # folds repeats; a judge-sized model, not the planner's.
+    keeper = "sonnet-high-ro";
   };
 
   # Orrery's role file (contract orrery-0668c87/orrery-roles): every profile agent

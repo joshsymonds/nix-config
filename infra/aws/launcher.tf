@@ -62,14 +62,14 @@ data "aws_iam_policy_document" "launcher" {
   # starts them (on-demand) or an instant EC2 Fleet request does (spot). CreateFleet is
   # authorized against the instance, volume, image, subnet and launch-template resources
   # of the request (Service Authorization Reference, Amazon EC2, CreateFleet), and EC2
-  # Fleet launches its instances with RunInstances as the caller, so each launch
-  # statement allows both actions, as Karpenter's controller policy does. The instance's
-  # tags ride on the request as well as in its launch template, so aws:RequestTag sees
-  # them for either action.
+  # Fleet launches its instances with RunInstances as the caller, so the launch statements
+  # allow both actions, as Karpenter's controller policy does. The instance's tags ride on
+  # the request as well as in its launch template, so aws:RequestTag sees them for
+  # RunInstances.
   statement {
     sid       = "LaunchInstance"
     effect    = "Allow"
-    actions   = ["ec2:RunInstances", "ec2:CreateFleet"]
+    actions   = ["ec2:RunInstances"]
     resources = [for r in local.fleet_regions : "arn:aws:ec2:${r}:${data.aws_caller_identity.current.account_id}:instance/*"]
 
     condition {
@@ -88,7 +88,7 @@ data "aws_iam_policy_document" "launcher" {
   statement {
     sid       = "LaunchVolume"
     effect    = "Allow"
-    actions   = ["ec2:RunInstances", "ec2:CreateFleet"]
+    actions   = ["ec2:RunInstances"]
     resources = [for r in local.fleet_regions : "arn:aws:ec2:${r}:${data.aws_caller_identity.current.account_id}:volume/*"]
 
     condition {
@@ -96,6 +96,21 @@ data "aws_iam_policy_document" "launcher" {
       variable = "aws:RequestTag/fleet"
       values   = ["ec2"]
     }
+  }
+
+  # CreateFleet's own check of the instance and volume resources carries neither
+  # aws:RequestTag nor ec2:InstanceType (a refused request's decoded authorization context,
+  # 2026-12-10, held only the resource ARN keys), so a conditioned statement never matches
+  # it. The fleet's instances are still launched by RunInstances as the caller, which the
+  # LaunchInstance and LaunchVolume conditions above govern.
+  statement {
+    sid     = "CreateFleetInstanceVolume"
+    effect  = "Allow"
+    actions = ["ec2:CreateFleet"]
+    resources = flatten([for r in local.fleet_regions : [
+      "arn:aws:ec2:${r}:${data.aws_caller_identity.current.account_id}:instance/*",
+      "arn:aws:ec2:${r}:${data.aws_caller_identity.current.account_id}:volume/*",
+    ]])
   }
 
   statement {

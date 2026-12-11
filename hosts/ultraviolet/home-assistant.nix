@@ -705,6 +705,7 @@ in {
       "ibeacon" # Detect iBeacon button broadcasts
       "esphome"
       "elevenlabs" # Cloud speech-to-text and text-to-speech for the Mentat voice pipeline (key entered in the UI)
+      "mcp_server" # MCP server for Mentat; its config entry is created at release, since the integration has no YAML
 
       # Mobile app support
       "mobile_app" # For Home Assistant companion app

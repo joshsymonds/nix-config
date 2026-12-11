@@ -41,6 +41,32 @@
     '')
     fleet.agents;
 
+  # The controller's classes.toml: the machines a project runner may send a
+  # run to. orrery-gate is the one EC2 gate box (most = 1, the cost setting;
+  # spot only), launched, listed and retired from vermissian through
+  # orrery-fleet-class (home-manager/ec2-fleet). home is gnomon, which takes
+  # runs from vermissian only into the CPUs and memory its node reports free;
+  # drop it here to keep orrery's runs off gnomon. ultraviolet is in no
+  # class's reach: it is the controller.
+  classesToml = ''
+    [[classes]]
+    name = "orrery-gate"
+    address = "orrery@{name}"
+    reach = ["vermissian", "gnomon"]
+    launcher = "vermissian"
+    launch = ["orrery-fleet-class", "launch", "orrery-gate"]
+    retire = ["orrery-fleet-class", "retire"]
+    list = ["orrery-fleet-class", "list", "orrery-gate"]
+    limit = 1800
+    most = 1
+
+    [[classes]]
+    name = "home"
+    address = "{name}"
+    hosts = ["gnomon"]
+    reach = ["vermissian"]
+  '';
+
   # The gate pool never bounds gate runs: hardware does. Remote gates queue on
   # the orrery-gate box for its own slots (nproc/20 full checks, nproc/8 light).
   # 64 members sits above what runs here at once.
@@ -119,6 +145,7 @@ in {
 
   config.xdg.configFile."orrery/pools.toml".text = poolsFile;
   config.xdg.configFile."orrery/hosts.toml" = lib.mkIf isController {text = hostsToml;};
+  config.xdg.configFile."orrery/classes.toml" = lib.mkIf isController {text = classesToml;};
 
   # The machine's Gradle settings for orreryd's runs. orreryd merges them into its Gradle home
   # and writes org.gradle.daemon=false last; the engine names no project's tuning itself.

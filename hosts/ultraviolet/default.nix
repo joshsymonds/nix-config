@@ -55,6 +55,7 @@ in
       ./services/download-proxies.nix
       ./services/flaresolverr.nix
       ./services/voice-support.nix
+      ./services/voice-timing.nix
       ./services/obsidian.nix
       ./services/nextdns-linkip.nix
       ./services/sound-stage.nix

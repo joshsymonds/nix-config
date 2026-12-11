@@ -45,7 +45,7 @@ packages:
 esphome:
   project:
     name: joshsymonds.voice-pe
-    version: "26.9.0-1"
+    version: "26.11.0-1"
 
 # Wi-Fi provisioning over Bluetooth (HA's improv_ble) and USB serial, as on stock. Credentials
 # live in the device's flash, not here.

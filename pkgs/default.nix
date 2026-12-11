@@ -45,7 +45,14 @@
       claude-desktop = pkgs.callPackage ./claude-desktop/fhs.nix {inherit claude-desktop-unwrapped;};
       gemini-web = pkgs.callPackage ./gemini-web {};
       # Voice PE firmware build + over-the-air install (run from vermissian or gnomon).
-      voice-pe-firmware = pkgs.callPackage ./voice-pe-firmware {};
+      voice-pe-firmware = pkgs.callPackage ./voice-pe-firmware {
+        # 26.11.0 needs ESPHome 2026.11.2 from the side-channel nixpkgs (the main nixpkgs has
+        # 2026.10.1). Without the input (legacy nix-build path) use the main nixpkgs' ESPHome.
+        esphome =
+          if inputs ? nixpkgs-home-assistant
+          then inputs.nixpkgs-home-assistant.legacyPackages.${pkgs.stdenv.hostPlatform.system}.esphome
+          else pkgs.esphome;
+      };
       # Voice Support image with Hey Google, built and loaded into ultraviolet (run from vermissian or gnomon).
       voice-support-image = pkgs.callPackage ./voice-support-image {};
     }

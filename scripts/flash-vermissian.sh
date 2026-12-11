@@ -72,7 +72,6 @@ PERSIST_DIRS=(
   /var/lib/nixos
   /var/lib/systemd
   /var/lib/tailscale
-  /var/lib/cloudflare-warp
   /var/lib/cloudflared
   /var/lib/containers
   /root
@@ -269,7 +268,7 @@ green "
 Next:
   1. Reboot; pick the new drive's 'Linux Boot Manager' entry (or set it
      first in BIOS). Enter the LUKS passphrase at the prompt.
-  2. Check identity survived: tailscale status, warp-cli status,
+  2. Check identity survived: tailscale status,
      systemctl status cloudflared-tunnel docker; docker images | head.
   3. Merge the vermissian-4tb branch to main and run 'update' once —
      proves the persisted sbctl keys sign a new generation.

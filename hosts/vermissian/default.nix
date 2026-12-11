@@ -16,11 +16,9 @@ in
       ../../modules/services/cleanup-services.nix
       ../../modules/services/private-store.nix
       ../../modules/services/cloudflare-tunnel.nix
-      ../../modules/services/cloudflare-warp-dns.nix
       ./disko.nix
       ./hardware-configuration.nix
       ./vpn-exit.nix
-      ./services/marvin-blackbox-reap.nix
       inputs.lanzaboote.nixosModules.lanzaboote
 
       # Headless-server hardening (BT module blacklist on top of fleet-wide)
@@ -44,50 +42,10 @@ in
 
     services.cleanup-services = {
       enable = true;
-      # The marvin-blackbox reaper (./services/marvin-blackbox-reap.nix) owns
-      # docker hygiene *for marvin-blackbox specifically* (idle kind clusters,
-      # aged build caches, registry tag GC) on this host; nightly `docker
-      # system prune -a --volumes` here wiped every unused image and all
-      # build cache regardless of source, making the first blackbox build of
-      # each day fully cold and undercutting that reaper's warm-cache design.
-      # docker-scoped-prune below is the narrow stopgap for everything else
-      # Docker on this host accumulates (Coder stack images, ad-hoc builds)
-      # now that the nightly global prune is gone.
-      dockerPrune = false;
       # Was 10G on the 884G disk (Sep 2026). On the 4TB drive, 50G per
       # project keeps months of warm objects and still bounds the total
       # (~250G across the usual five projects).
       homeBuildCacheMaxGB = 50;
-    };
-
-    # Docker hygiene stopgap for everything OTHER than marvin-blackbox (see
-    # the dockerPrune comment above). Deliberately narrow so it can't repeat
-    # the warm-cache wipe that got the nightly global prune disabled: no
-    # `-a` (only dangling/unreferenced images, not everything unused) and no
-    # volume pruning (never touch data) — just dangling images idle >72h and
-    # build cache idle >168h (1wk).
-    systemd.services.docker-scoped-prune = {
-      description = "Weekly scoped Docker prune (dangling images >72h, build cache >168h)";
-      after = ["docker.service"];
-      path = [pkgs.docker];
-      serviceConfig = {
-        Type = "oneshot";
-        ExecStart = pkgs.writeShellScript "docker-scoped-prune" ''
-          #!${pkgs.bash}/bin/bash
-          set -euo pipefail
-          ${pkgs.docker}/bin/docker image prune -f --filter until=72h
-          ${pkgs.docker}/bin/docker builder prune -f --filter until=168h
-        '';
-      };
-    };
-
-    systemd.timers.docker-scoped-prune = {
-      wantedBy = ["timers.target"];
-      timerConfig = {
-        OnCalendar = "weekly";
-        RandomizedDelaySec = "30m";
-        Persistent = true;
-      };
     };
 
     # Performance tuning
@@ -299,7 +257,7 @@ in
         ];
       };
 
-      # Docker for development tools (Kind, ctlptl, etc)
+      # Docker for development tools
       docker = {
         enable = true;
         enableOnBoot = true;
@@ -330,28 +288,6 @@ in
         enable = true;
         tokenFile = config.age.secrets."cloudflared-token".path;
       };
-
-      # Cloudflare Zero Trust client (WARP). Enrollment is interactive and
-      # lives in /var/lib/cloudflare-warp, never in this repo — headless flow:
-      # `warp-cli registration new <team>` prints an auth URL, finish login in
-      # a browser on another machine, then paste the com.cloudflare.warp://
-      # callback URL into `warp-cli registration token '<url>'`. Toggle with
-      # `warp-cli connect` / `warp-cli disconnect`; disconnected, WARP touches
-      # neither traffic nor DNS. Tailscale traffic coexists profile-side
-      # (100.64.0.0/10 is split-tunnel excluded by default); MagicDNS names
-      # never reach WARP, since cloudflareWarpDns routes them to quad100
-      # through a resolved delegate. Do not add ProtectSystem=strict hardening — gnomon
-      # hit EROFS applying DNS because the upstream unit only allow-lists
-      # /etc/resolv.conf itself, not its parent directory.
-      cloudflare-warp = {
-        enable = true;
-        openFirewall = false;
-      };
-
-      # WARP's own DNS handling stops at /etc/resolv.conf, which glibc never
-      # reads here; without this, Gateway sees no lookups and FQDN-based
-      # egress policies never match. See the module for the full reasoning.
-      cloudflareWarpDns.enable = true;
 
       savecraftDataRefresh.enable = true;
       savecraftDataRefresh.repoPath = "/home/joshsymonds/Personal/savecraft-worktrees/main";

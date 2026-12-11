@@ -105,7 +105,7 @@
     '';
   };
 
-  # Second, independent ingress for the tailnet (Claude Code / Bedrock).
+  # Second, independent ingress for the tailnet (Claude Code).
   # Auth is the tailscale-serve-injected Tailscale-User-Login header checked
   # against SHIMMER_TAILNET_ALLOWLIST. Bound to localhost only so the header
   # is reachable solely via `tailscale serve` (un-spoofable). Separate

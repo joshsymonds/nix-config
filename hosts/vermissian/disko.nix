@@ -32,17 +32,13 @@
       "/var/lib/systemd"
       "/var/lib/sbctl"
       "/var/lib/tailscale"
-      # WARP enrollment is interactive and headless-painful; keep it.
-      "/var/lib/cloudflare-warp"
       # cloudflared tunnel state (tmpfiles creates it cloudflared:cloudflared).
       "/var/lib/cloudflared"
-      # Docker is the biggest stateful thing on this host: ~110G of images,
-      # volumes (marvin-blackbox-nix-store among them) and build cache that
-      # the marvin-blackbox reaper's warm-cache design depends on. Root-owned
-      # so a plain entry works. The flash script runs `chattr +C` on the
-      # persist backing before the copy so overlay2 layers are nodatacow —
-      # CoW + zstd under kind/containerd churn is the wrong default, and
-      # btrfs skips compression on nodatacow files anyway.
+      # Docker images, volumes and build cache. Root-owned so a plain entry
+      # works. The flash script runs `chattr +C` on the persist backing before
+      # the copy so overlay2 layers are nodatacow — CoW + zstd under container
+      # churn is the wrong default, and btrfs skips compression on nodatacow
+      # files anyway.
       "/var/lib/docker"
       # System podman storage (rootless podman lives under ~/.local/share
       # and rides along with @home).

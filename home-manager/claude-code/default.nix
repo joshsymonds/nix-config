@@ -100,9 +100,6 @@
   # there means "no local gateway", leaving the vendor endpoint in place.
   #
   # The prefix-less base URL selects the personal context on either gateway.
-  # A project that bills elsewhere selects its context with a /ctx/<name>
-  # base URL in its own .claude/settings.json — activation.claudeAttainContext
-  # below stamps the Attain repos.
   claudeBaseUrl =
     if (config.services.orreryGateway.baseUrl or null) != null
     then config.services.orreryGateway.baseUrl
@@ -150,36 +147,6 @@
     };
   in
     map row ["fable" "opus" "sonnet" "haiku"];
-
-  # What a ~/Work/attain session runs: the registry's Fable 5.1 at its
-  # default effort, stamped into each Attain repo's project settings by
-  # activation.claudeAttainContext (below), where it beats the user-level
-  # default in settings.json. Works on either side of patchbay's
-  # attainBedrock toggle — the model id is Anthropic-side both ways. Fable
-  # 5.1 rather than 5.2: the Attain Bedrock model map has no Fable 5.2
-  # inference profile, so 5.2 would fail on the Bedrock Seat.
-  #
-  # [1m]: behind any base URL that is not api.anthropic.com Claude Code
-  # believes the Claude 5 models are 200k whatever the catalog says (verified
-  # 2026-09-17, CC 2.1.269); the suffix is stripped client-side and adds the
-  # context-1m beta, which is what keeps /context at 1000k there.
-  attainModel = modelRegistry."fable-5-1";
-  attainSettings = {
-    model = "${attainModel.model}[1m]";
-    effortLevel = attainModel.defaultEffort;
-  };
-
-  # Bedrock has no Message Threads, and patchbay's strip_betas drops only the
-  # header, not the body's `thread` field, so attain opts back out while its
-  # context rides the Bedrock Seat. The stamp only ever merges keys in, so it
-  # writes the value both ways: a stale "0" would outlive turning Bedrock off.
-  attainEnv = {
-    ANTHROPIC_BASE_URL = "${claudeBaseUrl}/ctx/attain";
-    CLAUDE_CODE_TETHER_LIVE =
-      if (config.services.patchbay.attainBedrock.enable or false)
-      then "0"
-      else "1";
-  };
 
   settingsJson = mkSettingsJson "base" (
     {
@@ -992,42 +959,6 @@ in {
         fi
       done
     '';
-
-    # Stamp each Attain repo's project settings with the /ctx/attain
-    # patchbay context and the attain model/effort (attainSettings above).
-    # Which account answers a request is registry policy, but WHICH context
-    # a session speaks to is the one fact patchbay cannot know — the base
-    # URL carries it, and a project's own .claude/settings.json is where
-    # Claude Code reads a per-project base URL from. Deep-merges the stamp
-    # into any existing file, preserving everything else; the file stays
-    # untracked in the employer repos.
-    activation.claudeAttainContext = lib.hm.dag.entryAfter ["writeBoundary"] (
-      lib.optionalString (claudeBaseUrl != null) ''
-        attain_root="$HOME/Work/attain"
-        attain_stamp=${lib.escapeShellArg (builtins.toJSON (attainSettings // {env = attainEnv;}))}
-        if [ -d "$attain_root" ]; then
-          for project in "$attain_root" "$attain_root"/*/; do
-            project="''${project%/}"
-            [ -d "$project" ] || continue
-            # The root itself (sessions launched at ~/Work/attain) and each
-            # git repo under it. Claude Code resolves a session's project
-            # root to the enclosing repo, so launches anywhere inside a repo
-            # read that repo's file.
-            if [ "$project" != "$attain_root" ] && [ ! -e "$project/.git" ]; then
-              continue
-            fi
-            sfile="$project/.claude/settings.json"
-            run mkdir -p "$project/.claude"
-            [ -f "$sfile" ] || echo '{}' > "$sfile"
-            # jq's `*` is a recursive merge, so the stamp's keys win and every
-            # other key (permissions, worktree, ...) survives.
-            if ! ${pkgs.jq}/bin/jq -e --argjson s "$attain_stamp" '(. * $s) == .' "$sfile" >/dev/null 2>&1; then
-              ${pkgs.jq}/bin/jq --argjson s "$attain_stamp" '. * $s' "$sfile" > "$sfile.tmp" && mv "$sfile.tmp" "$sfile"
-            fi
-          done
-        fi
-      ''
-    );
 
     activation.claudeDirectoryPermissions = lib.hm.dag.entryAfter ["writeBoundary" "claudeUnifiedState"] ''
       set -euo pipefail

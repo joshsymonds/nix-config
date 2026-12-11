@@ -11,28 +11,18 @@
 # GOOGLE_WORKSPACE_CLI_TOKEN, so there is no config dir, keyring, or
 # client_secret.json anywhere.
 #
-# One env var selects the Google account:
-#
-#   gws sheets spreadsheets get --params '{"spreadsheetId":"..."}'   # work
-#   GWS_ACCOUNT=personal gws drive files list                        # personal
-#
 # Google-hosted APIs called with a user token need a quota project that has
-# the API enabled; gws sends it as x-goog-user-project. Each account has a
+# the API enabled; gws sends it as x-goog-user-project. The account has a
 # dedicated project for that, with the Workspace APIs already enabled:
 #
-#   work     jsymonds@joinklover.com  -> gws-cli-jsymonds
-#   personal josh@joshsymonds.com     -> gws-cli-joshsymonds
+#   josh@joshsymonds.com -> gws-cli-joshsymonds
 #
 # gcloud is resolved from PATH on purpose: its closure is large and only
 # vermissian carries it (see flake.nix), so the wrapper is inert elsewhere.
 {pkgs, ...}: let
   gws = pkgs.writeShellScriptBin "gws" ''
-    account="''${GWS_ACCOUNT:-work}"
-    case "$account" in
-      work)     gacct=jsymonds@joinklover.com; quota=gws-cli-jsymonds ;;
-      personal) gacct=josh@joshsymonds.com;    quota=gws-cli-joshsymonds ;;
-      *) echo "gws: unknown GWS_ACCOUNT '$account' (work|personal)" >&2; exit 2 ;;
-    esac
+    gacct=josh@joshsymonds.com
+    quota=gws-cli-joshsymonds
     if [ -z "''${GOOGLE_WORKSPACE_CLI_TOKEN:-}" ]; then
       GOOGLE_WORKSPACE_CLI_TOKEN="$(gcloud auth print-access-token --account="$gacct")" || {
         echo "gws: no gcloud token for $gacct; run: gcloud auth login $gacct --enable-gdrive-access" >&2

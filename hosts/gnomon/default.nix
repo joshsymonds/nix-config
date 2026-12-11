@@ -18,7 +18,6 @@ in
       ../../modules/desktop/dms-niri.nix
       ../../modules/hardware/gpu-nvidia.nix
       ../../modules/linux-base/shutdown-hardening.nix
-      ../../modules/services/cloudflare-warp-dns.nix
       ../../modules/services/inference-stack.nix
       ../../modules/services/keyd.nix
       ../../modules/services/yubikey-auth.nix
@@ -448,17 +447,7 @@ in
     # /dev/i2c-* nodes exist but no monitor responds, so DMS shows the
     # brightness OSD but slider drags do nothing.
     hardware.i2c.enable = true;
-    users.users.joshsymonds.extraGroups = ["i2c" "docker"];
-
-    # Docker for kind/ctlptl (marvin-blackbox runs here when vermissian is
-    # busy). Same shape as vermissian; podman keeps the oci-containers
-    # backend (modules/services/vpn-exit.nix), Docker is only for
-    # dev tooling. /var/lib/docker is persisted in ./disko.nix.
-    virtualisation.docker = {
-      enable = true;
-      enableOnBoot = true;
-      storageDriver = "overlay2";
-    };
+    users.users.joshsymonds.extraGroups = ["i2c"];
 
     # gnomon's local login needs a password: the root filesystem is recreated
     # every boot, so /etc/shadow is rebuilt from this hash at each activation.
@@ -799,21 +788,6 @@ in
       useRoutingFeatures = "client";
       openFirewall = true;
     };
-
-    # WARP enrollment is interactive and local. In Traffic and DNS mode,
-    # Cloudflare processes system DNS while connected; tray Disconnect is the
-    # personal-DNS privacy boundary. Do not add ProtectSystem=strict here:
-    # Gnomon observed EROFS while WARP applied DNS because the upstream unit
-    # only allow-lists the existing /etc/resolv.conf, not its parent directory.
-    services.cloudflare-warp = {
-      enable = true;
-      openFirewall = false;
-    };
-
-    # WARP's own DNS handling stops at /etc/resolv.conf, which glibc never
-    # reads here; without this, Gateway sees no lookups and FQDN-based egress
-    # policies never match. See the module for the full reasoning.
-    services.cloudflareWarpDns.enable = true;
 
     environment.systemPackages = with pkgs; [sbctl tailscale unigine-superposition nvidia_oc];
 

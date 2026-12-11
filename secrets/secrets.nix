@@ -24,18 +24,7 @@ in {
   "secrets/user/ntfy-token.age".publicKeys = keys.joshsymonds;
   "secrets/user/morgen-api-key.age".publicKeys = keys.joshsymonds;
   "secrets/user/morgen-mirror-trigger-url.age".publicKeys = keys.joshsymonds;
-  # Personal omakase gateway key (llm.kloverinfrastructure.com), read by Pi
-  # through the models.json shell-command resolver (home-manager/pi).
-  "secrets/user/omakase-key.age".publicKeys = keys.joshsymonds;
   "secrets/user/tavily-key.age".publicKeys = keys.joshsymonds;
-  # Caller model id -> Attain application-inference-profile ARN, for
-  # patchbay's attain-bedrock Seat (home-manager/patchbay). The ARNs embed
-  # the Attain AWS account id, which is why the map is not in the clear.
-  "secrets/user/patchbay-bedrock-model-map.age".publicKeys = keys.joshsymonds;
-  # The attain AWS profile (static keys, shared credentials file format) the
-  # controller's orrery gateway signs its attain-bedrock seats with
-  # (home-manager/orrery/gateway.nix, home-manager/hosts/ultraviolet.nix).
-  "secrets/user/orrery-gateway-aws.age".publicKeys = keys.joshsymonds;
   # PKCS#12 keystore (store/key password "hexrain-wallpaper"; age is what
   # protects it) signing shrike's hexrain wallpaper APK. Read only by
   # `nix run .#hexrain-wallpaper-release`; never enters the Nix store. Its

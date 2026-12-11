@@ -30,10 +30,7 @@
     websocat
     mkcert
     awscli2
-    kind
     kubectl
-    ctlptl
-    tilt
     postgresql
     mongosh
     tcpdump
@@ -78,14 +75,7 @@
 
   programs.git.settings.user.signingkey = "0x7DD8F05131AEEC3A";
 
-  # The flag shapes patchbay's routes.json and the attain stamp's
-  # CLAUDE_CODE_TETHER_LIVE. While Claude goes through the controller's
-  # orrery gateway (viaController), attain's routing is its context in the
-  # controller's store, so this flag alone does not move attain's billing.
-  services.patchbay.attainBedrock.enable = true;
-
-  # Claude Code's settings base URL and the attain /ctx/attain stamp point at
-  # the controller's orrery gateway over the tailnet. vermissian is a node, so
+  # Claude Code's settings base URL points at the controller's orrery gateway over the tailnet. vermissian is a node, so
   # no orreryd migrates its local store and a local gateway would read stale
   # routes.
   services.orreryGateway.viaController = true;
@@ -114,13 +104,12 @@
     ## Google Workspace (Sheets, Drive, Docs)
     `gws` is on PATH and is the way to read and write Josh's Google
     documents; use it directly from the shell rather than looking for an
-    MCP. It defaults to the work account (jsymonds@joinklover.com); set
-    `GWS_ACCOUNT=personal` for josh@joshsymonds.com. Examples:
+    MCP. It uses josh@joshsymonds.com. Examples:
     `gws sheets spreadsheets values get --params '{"spreadsheetId":"...","range":"Sheet1!A1:D50"}'`,
     `gws drive files list --params '{"q":"name contains \"budget\""}'`,
     `gws schema sheets.spreadsheets.values.update` for any method's shape.
     Auth is borrowed from gcloud (Drive scope), so a failure naming
-    `--enable-gdrive-access` means that account needs a gcloud re-login.
+    `--enable-gdrive-access` means the account needs a gcloud re-login.
     Wrapper and account mapping: home-manager/gws/default.nix.
   '';
 

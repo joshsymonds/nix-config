@@ -198,11 +198,9 @@
   # Marked-subagent Seats, pinned on the context's own Claude path. Haiku 5.5
   # on the caller's subscription through the anthropic forward, on trial from
   # 2026-10-07 (Sonnet 5.5 held it from 2026-10-05, Luna before that); tiltyard
-  # ops/haiku55-screen measures it against Sonnet. The Attain Bedrock account
-  # stays on Sonnet 5.5: its model map has no Haiku 5.5 inference profile.
-  # These are subagent-only destinations, so they get no public selector:
-  # nothing outside the subagents policy below can name them, and /v1/models
-  # never lists them.
+  # ops/haiku55-screen measures it against Sonnet. These are subagent-only
+  # destinations, so they get no public selector: nothing outside the
+  # subagents policy below can name them, and /v1/models never lists them.
   subagentSeats = {
     anthropic-haiku55 = {
       upstream = "https://api.anthropic.com";
@@ -210,21 +208,13 @@
       model = "claude-haiku-5-5";
       strict_structured_output = true;
     };
-    # The Bedrock map is keyed by the Seat's pinned model when it has one, so
-    # this resolves through the claude-sonnet-5-5 entry like a caller's own.
-    attain-bedrock-sonnet55 = attainBedrockSeat // {model = "claude-sonnet-5-5";};
-    # The Attain map has no Fable 5.2 profile, and CC 2.1.321 resolves the bare
-    # `fable` alias to claude-fable-5-2, so attain's Fable subagents run 5.1.
-    attain-bedrock-fable51 = attainBedrockSeat // {model = "claude-fable-5-1";};
     # Opus subagents on the anthropic forward with the one-hour prompt-cache
     # lifetime. Claude Code writes five-minute markers for every subagent (the
     # main session already gets one-hour ones), and an orchestrator runs
     # on Opus and idles on its children longer than five minutes, so each wake
     # rewrote its whole context into the cache: in playroom, all 82 waits of
     # 5–60 minutes did. Short-lived Opus subagents pay the 2x write instead of
-    # 1.25x; the orchestrators' avoided rewrites outweigh it. Bedrock is not a
-    # path cache_ttl is admitted on, so attain
-    # keeps its Opus subagents on the context's own Claude Seat.
+    # 1.25x; the orchestrators' avoided rewrites outweigh it.
     anthropic-opus-1h = {
       upstream = "https://api.anthropic.com";
       auth_mode = "forward";
@@ -233,86 +223,9 @@
     };
   };
 
-  # The Attain Bedrock Seat: Claude models signed with SigV4 from the `attain`
-  # AWS profile instead of forwarded to Anthropic. No upstream (the endpoint
-  # derives from the region) and no model rewrite — the caller's Claude id is
-  # the key into the model map, which holds the per-user
-  # application-inference-profile ARNs. Those ARNs embed the Attain AWS
-  # account id and this repo is public, so they live in an agenix secret and
-  # only the env var naming that file appears here.
-  #
-  # Always declared: services.patchbay.attainBedrock.enable is then a one-line
-  # flip between billing the employer's Bedrock account and the personal
-  # Anthropic subscription, and the registry hot-reloads on rebuild. On a host
-  # with no `attain` AWS profile a request that reaches this Seat fails at
-  # credential export with a clear 502 rather than routing somewhere wrong.
-  #
-  # max_input_tokens is published metadata, not enforced.
-  #
-  # Beta flags: Bedrock reads them from the body's anthropic_beta list, never
-  # from the Anthropic-Beta header Claude Code sends, and patchbay's Bedrock
-  # translation moves them across. Bedrock then refuses the whole request over
-  # any flag it does not know — "Unexpected value(s) ... for the
-  # anthropic-beta header" — so strip_betas names every flag Claude Code can
-  # send that Bedrock rejects. The list is every dated beta string in the CC
-  # 2.1.269 binary probed one at a time against us-east-2 (2026-09-17) plus
-  # the four 2.1.280 added, probed the same way (2026-09-22), and the four
-  # 2.1.321 added (2026-11-09) — not the flags
-  # one session happened to send: print mode, OAuth login and interactive
-  # mode each add flags the others do not. When a CC upgrade adds a flag
-  # Bedrock lacks, the 400 names it and this list is the fix.
-  # context-1m-2025-08-07 rides through, which is what keeps the Claude 5
-  # models' 1M window here.
-  attainBedrockSeat = {
-    auth_mode = "sigv4";
-    aws_profile = "attain";
-    aws_region = "us-east-2";
-    model_map_env_file = "PATCHBAY_BEDROCK_MODEL_MAP_FILE";
-    max_input_tokens = 1000000;
-    strict_structured_output = true;
-    strip_betas = [
-      "advanced-tool-use-2025-11-20"
-      "advisor-tool-2026-03-01"
-      "agent-memory-2026-07-22"
-      "alpha-2026-08-05"
-      "cache-diagnosis-2026-04-07"
-      "ccr-byoc-2025-07-29"
-      "ccr-triggers-2026-01-30"
-      "claude-code-side-query-2026-09-29"
-      "context-hint-2026-04-09"
-      "dangerous-tool-use-2026-09-03"
-      "dreaming-2026-04-21"
-      "environments-2025-11-01"
-      "extended-cache-ttl-2025-04-11"
-      "fast-mode-2026-02-01"
-      "files-api-2025-04-14"
-      "inline-tools-2026-09-15"
-      "managed-agents-2026-04-01"
-      "mcp-servers-2025-12-04"
-      "mcp-tunnels-2026-06-22"
-      "message-batches-2024-09-24"
-      "message-threads-2026-08-12"
-      "oauth-2025-04-20"
-      "oidc-federation-2026-04-01"
-      "program-use-case-ids-2026-09-17"
-      "prompt-caching-evict-2026-05-12"
-      "prompt-caching-scope-2026-01-05"
-      "redact-thinking-2026-02-12"
-      "request-tags-2026-08-21"
-      "server-side-fallback-2026-07-01"
-      "skills-2025-10-02"
-      "thinking-resumption-2026-07-17"
-      "timing-2026-09-09"
-      "tool-provenance-2026-10-26"
-      "user-profiles-2026-03-24"
-    ];
-  };
-
-  # Every context binds the same selectors; what differs is the default Seat
-  # a Claude model rides — the anthropic forward on the caller's own OAuth
-  # credentials everywhere but attain, which the attainBedrock option can
-  # point at the employer's account — and the name the ledger records
-  # against each request, which is what keeps spend attributable per project.
+  # The personal context: every public selector bound to its Seat, and Claude
+  # models on the anthropic forward Seat with the caller's own OAuth
+  # credentials. The ledger records the context name against each request.
   #
   # Marked subagent traffic (x-claude-code-agent-id) that no public selector
   # already claims rides the model it asked for on the context's Claude Seat,
@@ -328,33 +241,21 @@
   #     claude-haiku-5-5, both Haiku 4.5 spellings still appear on the wire,
   #     and the role agents' Haiku profiles name claude-haiku-5-5. Bindings are exact,
   #     so each id is pinned.
-  #
-  # On Attain Bedrock the small-model Seat is Sonnet 5.5, so a Haiku dispatch
-  # or an Explore there runs Sonnet, and a Fable 5.2 dispatch runs Fable 5.1.
-  bindings = lib.mapAttrs (selector: _: seatID selector) subscriptionSeats;
-  mkContext = claudeSeat: smallSeat: opusSeat: {
-    default_seat = claudeSeat;
-    models = bindings;
+  context = {
+    default_seat = "anthropic";
+    models = lib.mapAttrs (selector: _: seatID selector) subscriptionSeats;
     subagents = {
-      default_seat = claudeSeat;
-      agent_types.Explore = smallSeat;
+      default_seat = "anthropic";
+      agent_types.Explore = "anthropic-haiku55";
       models =
         lib.genAttrs [
           "claude-haiku-5-5"
           "claude-haiku-4-5"
           "claude-haiku-4-5-20251001"
-        ] (_: smallSeat)
-        // {"claude-opus-5-5" = opusSeat;};
+        ] (_: "anthropic-haiku55")
+        // {"claude-opus-5-5" = "anthropic-opus-1h";};
     };
   };
-  context = mkContext "anthropic" "anthropic-haiku55" "anthropic-opus-1h";
-  attainContext =
-    if cfg.attainBedrock.enable
-    then
-      lib.recursiveUpdate
-      (mkContext "attain-bedrock" "attain-bedrock-sonnet55" "attain-bedrock")
-      {subagents.models."claude-fable-5-2" = "attain-bedrock-fable51";}
-    else context;
 
   # The tiltyard Seats get their own ID space rather than the selector-derived
   # one: the roster selectors are bare identifiers chosen for a results table,
@@ -393,7 +294,6 @@
           auth_mode = "forward";
           strict_structured_output = true;
         };
-        attain-bedrock = attainBedrockSeat;
       }
       // subagentSeats
       // lib.mapAttrs' (
@@ -405,25 +305,12 @@
       )
       tiltyardOwnSeats;
     contexts = {
-      # ~/.claude, and everything outside an Attain checkout.
       personal = context;
-      # ~/Work/attain: the employer's Bedrock account when attainBedrock is
-      # on, the personal subscription otherwise.
-      attain = attainContext;
       # The judgment roster, for tiltyard runs and anything else comparing
       # models by name.
       tiltyard = tiltyardContext;
     };
   };
-
-  # Bedrock model map: caller model id -> application-inference-profile ARN.
-  # Home-manager agenix, so its path is a literal "''${XDG_RUNTIME_DIR}/..."
-  # placeholder; systemd does NOT expand that in Environment=, but a user
-  # unit's %t specifier IS the runtime dir, so swap one for the other and the
-  # unit still derives its path from the secret declaration.
-  bedrockModelMapPath =
-    lib.replaceStrings ["\${XDG_RUNTIME_DIR}"] ["%t"]
-    config.age.secrets."patchbay-bedrock-model-map".path;
 
   # CLIProxyAPI: an Anthropic-compatible endpoint over the ChatGPT Codex
   # subscription. It runs as a user service bound to loopback. OAuth state
@@ -455,143 +342,66 @@
   # become tier-aware. DeepSeek V4 Flash has a single tier, so its card remains.
   # OpenRouter has one cache-write price for it; the 5m and 1h fields mirror that
   # price so TTL-bucketed writes price at the same rate if ever reported.
-  rateCardsFile = (pkgs.formats.json {}).generate "patchbay-rate-cards.json" ([
-      {
-        model = "deepseek/deepseek-v4-flash-0731";
-        effective_from = "2026-08-21T00:00:00Z";
-        source = "openrouter.ai/api/v1/models 2026-08-21; no separate cache-write price — writes billed as input";
-        rates_usd_per_million = {
-          input = "0.08";
-          output = "0.18";
-          cache_read = "0.016";
-          cache_creation = "0.08";
-          cache_creation_5m = "0.08";
-          cache_creation_1h = "0.08";
-        };
-      }
-      # The judgment roster's three OpenRouter candidates (tiltyard-seats.nix),
-      # so a graded run's rows carry a cost basis instead of unknown. Same
-      # conventions as the card above: where the listing gives no separate
-      # cache-write price the three cache_creation fields mirror the input price,
-      # and where it gives no cache-read price that field takes the input price.
-      # The source records which of those a card leans on.
-      {
-        model = "z-ai/glm-5.3-flash";
-        effective_from = "2026-09-11T00:00:00Z";
-        source = "openrouter.ai model listing 2026-09-11; no separate cache-read or cache-write price — both billed as input";
-        rates_usd_per_million = {
-          input = "0.15";
-          output = "0.50";
-          cache_read = "0.15";
-          cache_creation = "0.15";
-          cache_creation_5m = "0.15";
-          cache_creation_1h = "0.15";
-        };
-      }
-      {
-        model = "moonshotai/kimi-k3";
-        effective_from = "2026-09-11T00:00:00Z";
-        source = "openrouter.ai model listing 2026-09-11; no separate cache-write price — writes billed as input";
-        rates_usd_per_million = {
-          input = "2.34";
-          output = "11.70";
-          cache_read = "0.24";
-          cache_creation = "2.34";
-          cache_creation_5m = "2.34";
-          cache_creation_1h = "2.34";
-        };
-      }
-      {
-        model = "deepseek/deepseek-v4.1-flash";
-        effective_from = "2026-09-11T00:00:00Z";
-        source = "openrouter.ai model listing 2026-09-11; no separate cache-write price — writes billed as input";
-        rates_usd_per_million = {
-          input = "0.20";
-          output = "0.60";
-          cache_read = "0.006";
-          cache_creation = "0.20";
-          cache_creation_5m = "0.20";
-          cache_creation_1h = "0.20";
-        };
-      }
-    ]
-    ++ lib.mapAttrsToList bedrockClaudeCard attainBedrockCatalogKeys);
-
-  # Claude cards price the only metered Claude route: the attain-bedrock Seat,
-  # whose rows resolve to the caller's Anthropic id. Forward Seats on OAuth are
-  # subscription rows and never reach a card. The rates come from LiteLLM's
-  # price catalog, pinned by rev: each card is the us. cross-region Bedrock
-  # entry (1.1x the Anthropic list price), and the unbucketed cache_creation
-  # field takes the 5m write price. A caller id missing from the catalog fails
-  # evaluation rather than leaving its rows unpriced.
-  #
-  # Cards are immutable per (model, effective_from), and patchbay refuses to
-  # start on a conflicting one. The source names the rev, so a rev bump must
-  # also move effectiveFrom (to the bump date); reusing it is a conflict on
-  # every host. The first snapshot is backdated to 2026-09-11, the ledger's
-  # first metered Claude row, so repricing can reach the whole history.
-  litellmPrices = {
-    rev = "6b387e84b5fc487a2c4ed9e2eeef0c6dc008a98b";
-    sha256 = "00snkxww3dmmzpadm90dmlf8f0154qv6a5jgvdvfarxqad43nfg9";
-    effectiveFrom = "2026-10-19T00:00:00Z";
-  };
-  litellmCatalog = lib.importJSON (builtins.fetchurl {
-    url = "https://raw.githubusercontent.com/BerriAI/litellm/${litellmPrices.rev}/model_prices_and_context_window.json";
-    inherit (litellmPrices) sha256;
-  });
-
-  # Caller id -> catalog entry. The Seat's model map is an encrypted secret, so
-  # this mirrors its keys by hand. Its profiles are us. cross-region (three US
-  # regions) except jsymonds-sonnet55, which is global and bills at list
-  # price. That card carries a later effectiveFrom floor because a us. card
-  # for claude-sonnet-5-5 was already recorded at 2026-09-11 and 2026-09-28;
-  # the model was unmapped then, so no row was ever priced by those.
-  attainBedrockCatalogKeys =
-    lib.genAttrs [
-      "claude-fable-5"
-      "claude-fable-5-1"
-      "claude-haiku-5-5"
-      "claude-opus-4-7"
-      "claude-opus-4-8"
-      "claude-opus-5"
-      "claude-opus-5-5"
-      "claude-sonnet-4-6"
-      "claude-sonnet-5"
-    ] (model: {catalogKey = "us.anthropic.${model}";})
-    // lib.genAttrs ["claude-haiku-4-5" "claude-haiku-4-5-20251001"]
-    (_: {catalogKey = "us.anthropic.claude-haiku-4-5-20251001-v1:0";})
-    // {
-      claude-sonnet-5-5 = {
-        catalogKey = "global.anthropic.claude-sonnet-5-5";
-        effectiveFloor = "2026-09-29T00:00:00Z";
+  rateCardsFile = (pkgs.formats.json {}).generate "patchbay-rate-cards.json" [
+    {
+      model = "deepseek/deepseek-v4-flash-0731";
+      effective_from = "2026-08-21T00:00:00Z";
+      source = "openrouter.ai/api/v1/models 2026-08-21; no separate cache-write price — writes billed as input";
+      rates_usd_per_million = {
+        input = "0.08";
+        output = "0.18";
+        cache_read = "0.016";
+        cache_creation = "0.08";
+        cache_creation_5m = "0.08";
+        cache_creation_1h = "0.08";
       };
-    };
-
-  # toString renders six decimals, exact for any per-million price here.
-  perMillion = perToken: toString (perToken * 1000000);
-  # ISO-8601 UTC strings of one shape order lexically, so a floor is a max.
-  laterOf = a: b:
-    if a < b
-    then b
-    else a;
-  bedrockClaudeCard = model: {
-    catalogKey,
-    effectiveFloor ? litellmPrices.effectiveFrom,
-  }: let
-    entry = litellmCatalog.${catalogKey};
-  in {
-    inherit model;
-    effective_from = laterOf litellmPrices.effectiveFrom effectiveFloor;
-    source = "LiteLLM model_prices_and_context_window.json @ ${litellmPrices.rev}: ${catalogKey}";
-    rates_usd_per_million = {
-      input = perMillion entry.input_cost_per_token;
-      output = perMillion entry.output_cost_per_token;
-      cache_read = perMillion entry.cache_read_input_token_cost;
-      cache_creation = perMillion entry.cache_creation_input_token_cost;
-      cache_creation_5m = perMillion entry.cache_creation_input_token_cost;
-      cache_creation_1h = perMillion entry.cache_creation_input_token_cost_above_1hr;
-    };
-  };
+    }
+    # The judgment roster's three OpenRouter candidates (tiltyard-seats.nix),
+    # so a graded run's rows carry a cost basis instead of unknown. Same
+    # conventions as the card above: where the listing gives no separate
+    # cache-write price the three cache_creation fields mirror the input price,
+    # and where it gives no cache-read price that field takes the input price.
+    # The source records which of those a card leans on.
+    {
+      model = "z-ai/glm-5.3-flash";
+      effective_from = "2026-09-11T00:00:00Z";
+      source = "openrouter.ai model listing 2026-09-11; no separate cache-read or cache-write price — both billed as input";
+      rates_usd_per_million = {
+        input = "0.15";
+        output = "0.50";
+        cache_read = "0.15";
+        cache_creation = "0.15";
+        cache_creation_5m = "0.15";
+        cache_creation_1h = "0.15";
+      };
+    }
+    {
+      model = "moonshotai/kimi-k3";
+      effective_from = "2026-09-11T00:00:00Z";
+      source = "openrouter.ai model listing 2026-09-11; no separate cache-write price — writes billed as input";
+      rates_usd_per_million = {
+        input = "2.34";
+        output = "11.70";
+        cache_read = "0.24";
+        cache_creation = "2.34";
+        cache_creation_5m = "2.34";
+        cache_creation_1h = "2.34";
+      };
+    }
+    {
+      model = "deepseek/deepseek-v4.1-flash";
+      effective_from = "2026-09-11T00:00:00Z";
+      source = "openrouter.ai model listing 2026-09-11; no separate cache-write price — writes billed as input";
+      rates_usd_per_million = {
+        input = "0.20";
+        output = "0.60";
+        cache_read = "0.006";
+        cache_creation = "0.20";
+        cache_creation_5m = "0.20";
+        cache_creation_1h = "0.20";
+      };
+    }
+  ];
 
   # Systemd user units do not inherit the session's XDG_STATE_HOME. Shared
   # strings keep the unit's paths and the NFS shippers in agreement.
@@ -674,25 +484,9 @@ in {
       routes at it. Enable only on hosts holding Codex OAuth creds in
       ~/.cli-proxy-api
     '';
-
-    attainBedrock.enable = lib.mkEnableOption ''
-      routing the attain context's Claude models to the employer's Bedrock
-      account: the attain-bedrock sigv4 Seat becomes that context's default
-      Seat (and its opus/sonnet subagent pins), signed from the `attain` AWS
-      profile and metered there. Off, attain rides the anthropic forward Seat
-      like every other context. The Seat and its model-map secret ship
-      either way, so flipping this is the whole switch
-    '';
   };
 
   config = lib.mkIf cfg.enable {
-    # Caller model id -> Attain application-inference-profile ARN, for the
-    # attain-bedrock Seat. Encrypted because the ARNs embed the Attain AWS
-    # account id and this repo is public.
-    age.secrets."patchbay-bedrock-model-map" = {
-      file = ../../secrets/user/patchbay-bedrock-model-map.age;
-    };
-
     # cliproxyapi is also the one-time login CLI:
     #   cli-proxy-api --config ~/.config/cliproxyapi/config.yaml --codex-login
     # (--codex-device-login on headless hosts), so it belongs on PATH wherever
@@ -731,15 +525,9 @@ in {
         RestartSec = 5;
         Environment =
           [
-            # The sigv4 Seat exports AWS credentials by running
-            # `aws configure export-credentials`, so the aws CLI must be on
-            # the unit's PATH. Nothing else here needs a PATH: patchbay
-            # itself is started by absolute store path.
-            "PATH=${lib.makeBinPath [pkgs.awscli2]}"
             "PATCHBAY_LISTEN=127.0.0.1:${toString cfg.port}"
             "PATCHBAY_OPENROUTER_KEY_FILE=/run/agenix/patchbay-openrouter-key"
             "PATCHBAY_CALLER_KEY_FILE=/run/agenix/patchbay-caller-key"
-            "PATCHBAY_BEDROCK_MODEL_MAP_FILE=${bedrockModelMapPath}"
             # Unconditional: tiltyard's scripts/runpod-qwen.sh writes this key
             # when it launches the pod, and patchbay reads key files per
             # request — so on a host where it never appears, the cost is a 500

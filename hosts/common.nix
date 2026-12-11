@@ -322,14 +322,12 @@ in {
     after = ["mnt-claude.mount"];
   };
 
-  # Stop nix-daemon before the network (and WARP, where it runs) goes away.
-  # determinate-nixd keeps HTTPS connections open to FlakeHub's CDN; with
-  # nothing ordering it against the network, shutdown tore down WARP and
-  # networkd first and the daemon took 15.7s to stop (vermissian, 2026-10-20)
-  # against 0.4s with the network up.
-  systemd.services.nix-daemon.after =
-    ["network.target"]
-    ++ lib.optional config.services.cloudflare-warp.enable "cloudflare-warp.service";
+  # Stop nix-daemon before the network goes away. determinate-nixd keeps
+  # HTTPS connections open to FlakeHub's CDN; with nothing ordering it
+  # against the network, shutdown tore down networkd first and the daemon
+  # took 15.7s to stop (vermissian, 2026-10-20) against 0.4s with the
+  # network up.
+  systemd.services.nix-daemon.after = ["network.target"];
 
   services.openssh.settings.AcceptEnv = lib.mkBefore ["TERM" "COLORTERM" "TERM_PROGRAM" "TERM_PROGRAM_VERSION"];
 

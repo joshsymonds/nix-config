@@ -54,11 +54,6 @@ in {
   # runs its work beside orreryd.
   services.orreryNode.enable = true;
 
-  # The attain-bedrock seats sign with the attain AWS profile, kept here as an
-  # agenix secret holding that one profile.
-  age.secrets."orrery-gateway-aws".file = ../../secrets/user/orrery-gateway-aws.age;
-  services.orreryGateway.awsCredentialsFile = config.age.secrets."orrery-gateway-aws".path;
-
   # Per-host Anthropic API gateway. Mounts /mnt/claude, so it also ships its
   # request ledger to the NAS bucket.
   services.patchbay = {

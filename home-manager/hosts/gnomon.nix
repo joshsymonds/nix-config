@@ -806,31 +806,6 @@
 
   systemd.user.services.dms.Service.Environment = "QS_ICON_THEME=Papirus-Dark";
 
-  xdg.dataFile."icons/hicolor/scalable/status/zero-trust-connected.svg".source =
-    ../assets/cloudflare-warp/zero-trust-connected.svg;
-  xdg.dataFile."icons/hicolor/scalable/status/zero-trust-disconnected.svg".source =
-    ../assets/cloudflare-warp/zero-trust-disconnected.svg;
-  xdg.dataFile."icons/hicolor/scalable/status/zero-trust-error.svg".source =
-    ../assets/cloudflare-warp/zero-trust-error.svg;
-
-  # Cloudflare's packaged tray client. Keep the package unit's graphical
-  # session lifecycle and its /usr runtime mapping intact for niri/DMS.
-  systemd.user.services.warp-taskbar = {
-    Unit = {
-      Description = "Cloudflare Zero Trust Client Taskbar";
-      Requires = ["dbus.socket"];
-      After = ["dbus.socket"];
-      PartOf = ["graphical-session.target"];
-    };
-    Service = {
-      Type = "simple";
-      ExecStart = "${pkgs.cloudflare-warp}/bin/warp-taskbar";
-      Restart = "always";
-      BindReadOnlyPaths = ["${pkgs.cloudflare-warp}:/usr:"];
-    };
-    Install.WantedBy = ["graphical-session.target"];
-  };
-
   # Trash retention: prune anything trashed >7 days ago, once a day. 7 (vs
   # the GNOME/KDE-conventional 30) because nothing here cares about the
   # trash — a tighter bound keeps silent disk use low and the recovery

@@ -175,15 +175,27 @@ def http_post_json(path, token, body):
         raise VoiceTimingError(f"HA POST {path} failed: {err}") from err
 
 
+def is_living_room_assistant(state):
+    """Whether a state is a living-room assistant select (see the caller)."""
+    entity_id = state["entity_id"]
+    attributes = state.get("attributes") or {}
+    friendly_name = attributes.get("friendly_name") or ""
+    if not entity_id.startswith("select."):
+        return False
+    if not entity_id.endswith(("_assistant", "_pipeline")):
+        return False
+    return "living" in entity_id.lower() or "living" in friendly_name.lower()
+
+
 def living_room_assistant(states):
-    """The one select entity holding the living-room satellite's pipeline."""
-    matches = [
-        state
-        for state in states
-        if state["entity_id"].startswith("select.")
-        and "living" in state["entity_id"]
-        and state["entity_id"].endswith(("_assistant", "_pipeline"))
-    ]
+    """The one select entity holding the living-room satellite's pipeline.
+
+    A state matches when its entity_id starts with "select.", ends with
+    "_assistant" or "_pipeline", and "living" appears case-insensitively in
+    its entity_id or in attributes.friendly_name. A state without attributes
+    or without a friendly_name is matched on its entity_id alone.
+    """
+    matches = [state for state in states if is_living_room_assistant(state)]
     if len(matches) != 1:
         found = ", ".join(state["entity_id"] for state in matches) or "none"
         raise VoiceTimingError(

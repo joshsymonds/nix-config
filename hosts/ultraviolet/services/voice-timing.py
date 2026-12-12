@@ -14,6 +14,7 @@ import datetime as dt
 import json
 import math
 import os
+import secrets
 import subprocess
 import sys
 import time
@@ -392,7 +393,11 @@ def tts_first_audio_byte(token, pipeline):
         raise VoiceTimingError(
             f"pipeline {pipeline['name']!r} has no TTS engine"
         )
-    body = {"engine_id": engine, "message": TTS_SENTENCE, "cache": False}
+    # HA's memory cache keys on the message text, so a repeated sentence is
+    # served from memory and never synthesized. A per-run suffix forces a
+    # fresh synthesis; "cache": False keeps these one-off sentences off disk.
+    message = f"{TTS_SENTENCE} Run {secrets.randbelow(10**6):06d}."
+    body = {"engine_id": engine, "message": message, "cache": False}
     if pipeline.get("tts_language"):
         body["language"] = pipeline["tts_language"]
     if pipeline.get("tts_voice"):

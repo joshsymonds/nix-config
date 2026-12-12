@@ -1030,6 +1030,7 @@ in {
       # Use Git-tracked, directory-merged automations
       automation = "!include_dir_merge_list automations";
       script = "!include scripts.yaml";
+      "script manual" = "!include_dir_merge_named scripts";
       scene = "!include scenes.yaml";
     };
 
@@ -1149,6 +1150,18 @@ in {
             echo "No automations directory found in Nix repo; skipping copy"
           ''}
 
+              # Sync Git-managed scripts directory (merged named include)
+              rm -rf /var/lib/hass/scripts
+              mkdir -p /var/lib/hass/scripts
+          ${lib.optionalString (builtins.pathExists ../../home-assistant/scripts) ''
+            cp -r ${../../home-assistant/scripts}/* /var/lib/hass/scripts/
+            find /var/lib/hass/scripts -type f -exec chmod 644 {} \;
+            find /var/lib/hass/scripts -type d -exec chmod 755 {} \;
+          ''}
+          ${lib.optionalString (!(builtins.pathExists ../../home-assistant/scripts)) ''
+            echo "No scripts directory found in Nix repo; skipping copy"
+          ''}
+
               # Sync Git-managed blueprints directory
               rm -rf /var/lib/hass/blueprints
               mkdir -p /var/lib/hass/blueprints
@@ -1175,6 +1188,7 @@ in {
           ../../home-assistant/dashboards
           ../../home-assistant/automations
           ../../home-assistant/blueprints
+          ../../home-assistant/scripts
         ];
       };
 

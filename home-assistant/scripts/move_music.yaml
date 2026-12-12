@@ -1,0 +1,39 @@
+move_music:
+  alias: Move music
+  description: >-
+    Moves the music playing now to another Music Assistant player or group
+    (for example Whole House), keeping the queue and position.
+  mode: single
+  fields:
+    target:
+      name: Target player
+      description: >-
+        Music Assistant player or group to move the music to. Exposed players:
+        media_player.living_room_ma (Living Room), media_player.whole_house
+        (Whole House), media_player.gnomon (Gnomon).
+      required: true
+      selector:
+        entity:
+          filter:
+            - domain: media_player
+              integration: music_assistant
+    source:
+      name: Source player
+      description: >-
+        Music Assistant player the music is playing from now. Exposed players:
+        media_player.living_room_ma (Living Room), media_player.whole_house
+        (Whole House), media_player.gnomon (Gnomon). Defaults to the Music
+        Assistant player that is playing now.
+      required: false
+      selector:
+        entity:
+          filter:
+            - domain: media_player
+              integration: music_assistant
+  sequence:
+    - action: music_assistant.transfer_queue
+      target:
+        entity_id: "{{ target }}"
+      data:
+        source_player: "{{ source if source is defined and source else (integration_entities('music_assistant') | select('is_state', 'playing') | first) }}"
+        auto_play: true

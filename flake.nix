@@ -768,9 +768,13 @@
           role-agents = import ./tests/role-agents.nix {
             pkgs = checkPkgs;
           };
+          orrery-fleet-routing = import ./tests/orrery-fleet-routing.nix {
+            pkgs = checkPkgs;
+            home = host: self.nixosConfigurations.${host}.config.home-manager.users.joshsymonds;
+          };
           orrery-role-agents = import ./tests/orrery-role-agents.nix {
             pkgs = checkPkgs;
-            homeFiles = self.nixosConfigurations.ultraviolet.config.home-manager.users.joshsymonds.home-files;
+            home = self.nixosConfigurations.ultraviolet.config.home-manager.users.joshsymonds;
           };
           installer-kit-fixture = import ./tests/installer-kit-fixture.nix {
             inherit pkgs;

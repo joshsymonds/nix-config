@@ -19,17 +19,22 @@
   # profile by subagent_type and passes the real contract by path in the
   # prompt, so these bodies stay deliberately generic and minimal.
   #
-  # Every profile runs its `claudeModel` on Claude Code. Its Pi twin runs
-  # `route` instead, since Pi has no Anthropic provider: each `route` must be
-  # a route key patchbay publishes under codexUpstream
-  # (home-manager/patchbay/chatgpt-models.nix owns that list and the check
-  # asserts the two agree), and a route whose Seat carries speed = "fast"
-  # makes the Pi twin load the codex-fast extension below. No profile
-  # dispatches a Codex or third-party route on Claude Code.
-  #
-  # The Implementer role is entry-only, at the effort the tiltyard screen
-  # measured to close the corpus.
+  # A profile runs its Claude model when set, otherwise its gateway route.
+  # Pi always uses the route's upstream model. chatgpt-models.nix owns the
+  # routes and their speeds; only fast seats need Pi's codex-fast extension.
   roleProfiles = {
+    astra-low = {
+      route = "chatgpt/astra";
+      effort = "low";
+    };
+    astra-medium = {
+      route = "chatgpt/astra";
+      effort = "medium";
+    };
+    astra-high = {
+      route = "chatgpt/astra";
+      effort = "high";
+    };
     # Implementer entry profile: Haiku 5.5 at medium effort on Claude Code,
     # Luna at medium effort on Pi. Tiltyard's Haiku screen (2026-10-07,
     # ops/haiku55-screen, the same 56 scenarios x 2) measured Haiku first-try
@@ -150,36 +155,32 @@
     "failing output. It counts as the continuation attempt, not a new one."
   ];
 
-  # A profile agent's parts: the model id, effort, disallowedTools and body that
-  # both its Claude Code subagent file and its Orrery role carry, so the two
-  # cannot drift apart.
+  # Orrery dispatches its own work. All its profiles are leaves, even the
+  # one that delegates when called from an interactive Claude Code session.
   profileAgentParts = profile: let
     spec = roleProfiles.${profile};
-    orchestrator = profile == orchestratorProfile;
   in {
     inherit (spec) effort;
-    inherit orchestrator;
-    # The model id the Claude Code agent sends. It carries [1m] because behind
-    # patchbay's base URL Claude Code takes Claude 5 models for 200k (verified
-    # 2026-09-17, CC 2.1.269), and a child opens ~150k deep, so a bare id
-    # compacted every Sonnet child within a few calls (2026-10-05/06). The
-    # suffix is stripped client-side and adds the context-1m beta.
-    model = "${spec.claudeModel}[1m]";
-    description = spec.claudeModel;
-    deny =
-      if orchestrator
-      then orchestratorAgentDeny
-      else leafDenylist;
-    body =
-      if orchestrator
-      then orchestratorDirective
-      else ["You are a model-profile agent. Follow the contract and brief given in your prompt exactly."];
+    # Behind patchbay Claude Code takes a bare Claude 5 id for 200k. [1m]
+    # opts into the full context; gateway selectors must stay literal.
+    model =
+      if spec ? claudeModel
+      then "${spec.claudeModel}[1m]"
+      else spec.route;
+    description = spec.claudeModel or spec.route;
+    deny = leafDenylist;
+    body = ["You are a model-profile agent. Follow the contract and brief given in your prompt exactly."];
   };
 
   # The description is quoted because it contains a colon; an unquoted YAML
   # plain scalar cannot carry ": ".
   mkProfileAgent = profile: let
-    parts = profileAgentParts profile;
+    parts =
+      profileAgentParts profile
+      // lib.optionalAttrs (profile == orchestratorProfile) {
+        deny = orchestratorAgentDeny;
+        body = orchestratorDirective;
+      };
   in
     pkgs.writeText "role-agent-${profile}.md" (lib.concatStringsSep "\n" (
       [
@@ -196,9 +197,7 @@
       ++ [""]
     ));
 
-  # The same profile agent as an Orrery role (contract orrery-0668c87/orrery-roles):
-  # the agent file's model, effort and body as prompt, no allow list, and its
-  # disallowedTools as the deny list.
+  # The profile as an Orrery leaf: no allow list, disallowedTools as deny.
   mkProfileRole = profile: let
     parts = profileAgentParts profile;
   in {
@@ -212,11 +211,10 @@
   profileRoles = lib.genAttrs (lib.attrNames roleProfiles) mkProfileRole;
 
   # Every profile agent, as linkFarm entries.
-  profileAgentEntries =
-    map (profile: {
-      name = "${profile}.md";
-      path = mkProfileAgent profile;
-    }) (lib.attrNames roleProfiles);
+  profileAgentEntries = map (profile: {
+    name = "${profile}.md";
+    path = mkProfileAgent profile;
+  }) (lib.attrNames roleProfiles);
 
   # ── Pi twins of the Orchestrator's children ────────────────────────────────
   # The agents a Pi Orchestrator may dispatch: each role's profile. Nested
@@ -288,9 +286,8 @@
       ++ [""]
     ));
 
-  piProfileAgentEntries =
-    map (profile: {
-      name = "${profile}.md";
-      path = mkPiProfileAgent profile;
-    }) (lib.attrNames roleProfiles);
+  piProfileAgentEntries = map (profile: {
+    name = "${profile}.md";
+    path = mkPiProfileAgent profile;
+  }) (lib.attrNames roleProfiles);
 }

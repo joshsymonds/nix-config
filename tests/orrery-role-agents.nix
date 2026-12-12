@@ -1,51 +1,121 @@
-# Checks that every agent named in the rendered ~/.config/orrery/roles.toml is a
-# regular file in the built home, under ~/.claude/agents, and that each such file
-# resolves to the role-agent store file for that agent. The roles are read from
-# the rendered file, so a role added later is checked without touching this
-# check. The report goes to $out, one line per role.
+# Read the controller's built home, not the Nix declarations: this checks the
+# deployed registry, agent store links, interactive default and Codex listener.
 {
   pkgs,
-  homeFiles,
+  home,
 }: let
+  homeFiles = home.home-files;
   checker = pkgs.writeText "orrery-role-agents.py" ''
-    import os
+    import json
+    import re
     import sys
     import tomllib
+    from pathlib import Path
 
-    home = sys.argv[1]
+    import yaml
+
+    home = Path(sys.argv[1])
 
     def die(message):
         sys.exit(f"orrery-role-agents: {message}")
 
-    roles_path = os.path.join(home, ".config/orrery/roles.toml")
-    if not os.path.isfile(roles_path):
-        die(f"{roles_path} is missing")
-    try:
-        with open(roles_path, "rb") as f:
-            roles = tomllib.load(f)
-    except tomllib.TOMLDecodeError as e:
-        die(f"{roles_path} is not valid TOML: {e}")
-    if not roles:
-        die(f"{roles_path} names no role")
+    config = home / ".config/orrery"
+    if (config / "roles.toml").exists():
+        die("the retired roles.toml is still installed")
+    with (config / "role-definitions.toml").open("rb") as f:
+        roles = tomllib.load(f)
+    if roles.get("director") != {"harness": "claude"}:
+        die("director must inherit the interactive settings")
+    settings = json.loads((home / ".claude/settings.base.json").read_text())
+    model = settings["model"]
+    if model != "chatgpt/astra" or settings["modelSettings"][model]["effortLevel"] != "high":
+        die("the interactive default must be chatgpt/astra at high effort")
 
-    for role, agent in roles.items():
-        if not isinstance(agent, str) or not agent or "/" in agent:
-            die(f"role {role} does not name an agent: {agent!r}")
-        rel = f".claude/agents/{agent}.md"
-        path = os.path.join(home, rel)
-        if not os.path.isfile(path):
-            die(f"role {role} names agent {agent}, but {rel} is not a regular file")
-        resolved = os.path.realpath(path)
-        name = os.path.basename(resolved)
-        expected = f"role-agent-{agent}.md"
-        if not os.path.isfile(resolved) or len(name) < 34 or name[32] != "-" or name[33:] != expected:
-            die(f"role {role} names agent {agent}, but {rel} resolves to {resolved}, not a regular store file named <hash>-{expected}")
-        print(f"{role} = {agent} -> {rel} -> {resolved}")
+    proxy_file = home / ".config/cliproxyapi/config.yaml"
+    unit = (home / ".config/systemd/user/cli-proxy-api.service").read_text()
+    if not any(line.startswith("ExecStart=") and f"--config {proxy_file.resolve()}" in line for line in unit.splitlines()):
+        die("the proxy service must restart on a new config store path")
+    proxy = yaml.safe_load(proxy_file.read_text())
+    if proxy["host"] != "127.0.0.1" or proxy["remote-management"]["secret-key"] != "":
+        die("Codex proxy must stay on loopback with management disabled")
+    if proxy["requests"]["passthrough-headers"] is not True:
+        die("Codex quota headers are not forwarded to the gateway")
+
+    catalog_path = Path(proxy["models"]["catalog"])
+    if catalog_path != Path("${pkgs.cliproxyapi.modelCatalog}"):
+        die("general catalog refresh must use the snapshot embedded in CLIProxyAPI")
+    catalog = json.loads(catalog_path.read_text())
+    routes = json.loads((home / ".config/patchbay/routes.json").read_text())
+    chatgpt = {
+        selector: routes["seats"][seat]
+        for selector, seat in routes["contexts"]["personal"]["models"].items()
+        if selector.startswith("chatgpt/")
+    }
+    if chatgpt[model]["model"] != "gpt-6.3-astra":
+        die("the interactive default must reach gpt-6.3-astra")
+    listener = f"http://{proxy['host']}:{proxy['port']}"
+    for selector, seat in chatgpt.items():
+        if seat["upstream"] != listener:
+            die(f"{selector} must use the local Codex listener")
+    for plan in ("codex-plus", "codex-team", "codex-pro"):
+        missing = {seat["model"] for seat in chatgpt.values()} - {entry["id"] for entry in catalog[plan]}
+        if missing:
+            die(f"{plan} catalog lacks routed models: {sorted(missing)}")
+
+    assignments = {
+        "astra-high": ["planner", "exceptional", "fleet_warden", "steelman_closure"],
+        "astra-medium": ["orchestrator", "integrator"],
+        "astra-low": ["triage"],
+        "opus-high": ["release"],
+        "fable-high": ["steelman"],
+        "haiku-high": ["scout", "evidence"],
+        "sonnet-high": ["warden", "judge", "verify", "verifier"],
+        "haiku-medium": ["test_runner", "implementer"],
+    }
+    profiles = set(assignments) | {"sonnet-low", "opus-xhigh"}
+    expected = profiles | {"director"} | {name for names in assignments.values() for name in names}
+    if roles.keys() != expected:
+        die(f"missing roles {expected - roles.keys()}, unexpected roles {roles.keys() - expected}")
+    writers = {"haiku-medium", "astra-low", "astra-medium", "astra-high", "opus-high"}
+    if {name for name, role in roles.items() if "writer_guide" in role} != writers:
+        die("wrong writer profiles, or a role alias offered as another writer")
+    for name in writers:
+        guide = roles[name]["writer_guide"]
+        if not isinstance(guide, str) or not guide.strip():
+            die(f"{name} has no writer guidance")
+    if "substantial" not in roles["astra-medium"]["writer_guide"].lower():
+        die("astra-medium should be the preferred substantial writer")
+
+    for profile in sorted(profiles):
+        agent = home / ".claude/agents" / f"{profile}.md"
+        resolved = agent.resolve(strict=True)
+        if not resolved.is_file() or not re.fullmatch(r"[a-z0-9]{32}-role-agent-" + re.escape(agent.name), resolved.name):
+            die(f"{agent} does not resolve to the profile store file: {resolved}")
+        _, front, body = agent.read_text().split("---\n", 2)
+        fields = yaml.safe_load(front)
+        role = roles[profile].copy()
+        role.pop("writer_guide", None)
+        if role["harness"] != "claude" or (role["model"], role["effort"]) != (fields["model"], fields["effort"]):
+            die(f"{profile} does not run its agent's model and effort")
+        # The interactive opus-high agent delegates. In Orrery the engine
+        # dispatches children; writers and release must stay leaves too.
+        leaf = roles["haiku-medium"]
+        if role["prompt"] != leaf["prompt"] or role["tools"] != leaf["tools"]:
+            die(f"{profile} does not use the Orrery leaf brief and tools")
+        if profile != "opus-high" and (role["prompt"] != body.strip() or
+                role["tools"] != {"deny": fields["disallowedTools"].split(", ")}):
+            die(f"{profile} does not match its leaf agent")
+        print(f"{profile} -> {resolved}")
+        for name in assignments.get(profile, []):
+            if roles[name] != role:
+                die(f"{name} must run {profile}")
+            print(f"{name} = {profile}")
   '';
 in
   pkgs.runCommand "orrery-role-agents-check" {
-    nativeBuildInputs = [pkgs.python3];
+    nativeBuildInputs = [(pkgs.python3.withPackages (ps: [ps.pyyaml]))];
   } ''
     set -eu
+    ${home.programs.orrery.package}/bin/orrery roles --file ${homeFiles}/.config/orrery/role-definitions.toml > /dev/null
     python3 -I ${checker} ${homeFiles} > $out
   ''

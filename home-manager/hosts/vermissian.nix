@@ -8,7 +8,6 @@
     ../ec2-fleet
     ../go
     ../orrery
-    ../orrery/gateway.nix
     ../parlor
     ../patchbay
     ../patchbay/singularity.nix
@@ -74,11 +73,6 @@
   ];
 
   programs.git.settings.user.signingkey = "0x7DD8F05131AEEC3A";
-
-  # Claude Code's settings base URL points at the controller's orrery gateway over the tailnet. vermissian is a node, so
-  # no orreryd migrates its local store and a local gateway would read stale
-  # routes.
-  services.orreryGateway.viaController = true;
 
   # An agent of the fleet's controller: runs `orrery node` in place of orreryd.
   services.orreryNode.enable = true;

@@ -2,6 +2,7 @@
   lib,
   buildGoModule,
   fetchFromGitHub,
+  fetchurl,
 }:
 buildGoModule (finalAttrs: {
   pname = "cliproxyapi";
@@ -25,6 +26,17 @@ buildGoModule (finalAttrs: {
   # downstream, when the auth enables websockets. Carries its own tests.
   patches = [./priority-over-websocket.patch];
 
+  # 8.0.36's embedded general catalog predates gpt-6.3-astra. Registration
+  # runs before the asynchronous catalog refresh can be relied on. Embed the
+  # same snapshot that Home Manager supplies to the refresher.
+  passthru.modelCatalog = fetchurl {
+    url = "https://raw.githubusercontent.com/router-for-me/models/b30df53b3983d148b88c6cd3e35437ba1f5ea1ee/models.json";
+    hash = "sha256-0EpPZwG54/hRNR7wE+uQwbFaM16tKX4o1TJ+g70cxcg=";
+  };
+  postPatch = ''
+    cp ${finalAttrs.passthru.modelCatalog} internal/registry/models/models.json
+  '';
+
   vendorHash = "sha256-r3yWkdMcM40G9jV7MxW/qNv3E9WrHavFilW24quEf+8=";
 
   subPackages = ["cmd/server"];
@@ -35,9 +47,14 @@ buildGoModule (finalAttrs: {
     "-X main.Version=${finalAttrs.version}"
   ];
 
-  # The package the patch touches is tested where the patch is developed;
-  # upstream's full suite wants network and minutes this build should not.
-  doCheck = false;
+  # Exercise cold-start registration with no network or credential files.
+  # The full upstream suite requires network access.
+  checkPhase = ''
+    runHook preCheck
+    cp ${./catalog_test.go} sdk/cliproxy/pinned_catalog_test.go
+    go test -v -run '^TestPinnedCodexCatalog$' ./sdk/cliproxy
+    runHook postCheck
+  '';
 
   postInstall = ''
     mv "$out/bin/server" "$out/bin/cli-proxy-api"

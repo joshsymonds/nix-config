@@ -4,37 +4,18 @@
   pkgs,
   ...
 }: let
-  # The agent each orreryd role runs under (2026-12-11 role corrections):
-  # haiku-medium implements, haiku-high gathers evidence and scouts, sonnet-high
-  # verifies, judges and wardens a host, opus plans, orchestrates, rules,
-  # integrates and releases, and fable steelmans. There are no read-only
-  # profiles; a role told to change nothing is told so in its brief.
-  orreryRoleAgents = {
-    planner = "opus-high";
-    orchestrator = "opus-high";
-    attempt = "opus-high";
-    integrator = "opus-high";
-    release = "opus-high";
-    exceptional = "opus-high";
-    fleet_warden = "opus-high";
-    steelman_closure = "opus-high";
-    steelman = "fable-high";
-    implementer = "haiku-medium";
-    evidence = "haiku-high";
-    scout = "haiku-high";
-    judge = "sonnet-high";
-    verifier = "sonnet-high";
-    warden = "sonnet-high";
-  };
-
-  # Orrery's role file (contract orrery-0668c87/orrery-roles): every profile agent
-  # by its own name, each epic role above as its agent's role, and `director`
-  # with nothing set, which leaves a Director conversation's argv as it is.
   inherit (import ../claude-code/role-agents.nix {inherit lib pkgs;}) profileRoles;
-  orreryRoleDefinitions =
-    profileRoles
-    // lib.mapAttrs (_: agent: profileRoles.${agent}) orreryRoleAgents
-    // {director.harness = "claude";};
+
+  # Selection guidance belongs to the named profiles only, never the pipeline
+  # roles that use them. AA = Artificial Analysis Intelligence Index v5.0.2,
+  # 2026-12-11; these are general benchmarks, not Orrery completion rates.
+  writerGuides = {
+    haiku-medium = "Cheap for mechanical edits with a clear local pattern (AA 25).";
+    astra-low = "Fast for a well-specified change needing some reasoning (AA 43).";
+    astra-medium = "Preferred for substantial changes spanning interfaces, behavior and tests (AA 57).";
+    astra-high = "For difficult reasoning, ambiguous failures or tightly coupled invariants.";
+    opus-high = "For a fresh approach when Claude's strengths justify scarce allowance (AA 52).";
+  };
 in {
   imports = [
     ../headless-x86_64-linux.nix
@@ -43,7 +24,6 @@ in {
     ../orrery
     ../orrery/serve.nix
     ../orrery/backup.nix
-    ../orrery/gateway.nix
     ../patchbay
     ../patchbay/singularity.nix
   ];
@@ -77,15 +57,29 @@ in {
     inetutils
   ];
 
-  # Both role files are written here, not through programs.orrery.roles, while
-  # orrery-roles releases (its D1): the orreryd before it reads roles.toml, the
-  # one after reads role-definitions.toml, and the release retypes that option.
-  # Once orrery-roles' after-release check passes, the definitions move onto the
-  # retyped option and roles.toml goes.
-  xdg.configFile."orrery/roles.toml".source =
-    (pkgs.formats.toml {}).generate "orrery-roles.toml" orreryRoleAgents;
-  xdg.configFile."orrery/role-definitions.toml".source =
-    (pkgs.formats.toml {}).generate "orrery-role-definitions.toml" orreryRoleDefinitions;
+  # The Director inherits the interactive session's model and effort.
+  programs.orrery.roles =
+    lib.mapAttrs (name: role: role // {writer_guide = writerGuides.${name} or null;}) profileRoles
+    // {
+      director.harness = "claude";
+      planner = profileRoles.astra-high;
+      exceptional = profileRoles.astra-high;
+      fleet_warden = profileRoles.astra-high;
+      steelman_closure = profileRoles.astra-high;
+      orchestrator = profileRoles.astra-medium;
+      integrator = profileRoles.astra-medium;
+      triage = profileRoles.astra-low;
+      release = profileRoles.opus-high;
+      steelman = profileRoles.fable-high;
+      scout = profileRoles.haiku-high;
+      evidence = profileRoles.haiku-high;
+      warden = profileRoles.sonnet-high;
+      judge = profileRoles.sonnet-high;
+      verify = profileRoles.sonnet-high;
+      verifier = profileRoles.sonnet-high;
+      test_runner = profileRoles.haiku-medium;
+      implementer = profileRoles.haiku-medium;
+    };
 
   programs.git.settings.user.signingkey = "0x374165B74CF6A70C";
 

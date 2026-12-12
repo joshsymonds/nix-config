@@ -135,15 +135,22 @@ in
       and .["fable-high"] == {"claudeModel":"claude-fable-5-2","route":"chatgpt/astra","effort":"high"}
     ' ${profilesJson} >/dev/null
 
-    # Every profile names a Claude model: none dispatches a Codex or
-    # third-party route on Claude Code.
-    jq -e 'all(.[]; (.claudeModel | type) == "string" and (.claudeModel | startswith("claude-")))' ${profilesJson} >/dev/null
+    # Only the three Astra profiles use a gateway selector on Claude Code.
+    jq -e '
+      .["astra-low"] == {"route":"chatgpt/astra","effort":"low"}
+      and .["astra-medium"] == {"route":"chatgpt/astra","effort":"medium"}
+      and .["astra-high"] == {"route":"chatgpt/astra","effort":"high"}
+      and all(to_entries[] | select(.key | startswith("astra-") | not);
+        (.value.claudeModel | type) == "string" and (.value.claudeModel | startswith("claude-")))
+    ' ${profilesJson} >/dev/null
 
     for profile in $(jq -r 'keys[]' ${profilesJson}); do
       route=$(jq -r --arg r "$profile" '.[$r].route' ${profilesJson})
-      # Every profile renders its Claude model with [1m], so Claude Code behind
-      # patchbay keeps the 1M window.
-      claude_model=$(jq -r --arg r "$profile" '.[$r].claudeModel + "[1m]"' ${profilesJson})
+      # Only Claude ids take the [1m] suffix. Astra must reach the gateway verbatim.
+      case "$profile" in
+        astra-*) claude_model=chatgpt/astra ;;
+        *) claude_model=$(jq -r --arg r "$profile" '.[$r].claudeModel + "[1m]"' ${profilesJson}) ;;
+      esac
       effort=$(jq -r --arg r "$profile" '.[$r].effort' ${profilesJson})
 
       plain="${agentsDir}/$profile.md"

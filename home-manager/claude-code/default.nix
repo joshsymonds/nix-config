@@ -60,11 +60,9 @@
     }
   ];
 
-  # Whether this host runs the ChatGPT/Codex upstream, and therefore whether
-  # patchbay publishes the chatgpt/* routes model-profile agents use.
-  # `or false` keeps hosts that never import home-manager/patchbay — darwin
-  # (ninuan), echelon — evaluating.
-  codexUpstream = config.services.patchbay.codexUpstream.enable or false;
+  # Fleet agents get the same model selectors through the controller without
+  # needing their own Codex listener or OAuth credentials.
+  codexProfiles = (config.services.orreryGateway.viaController or false) || (config.services.patchbay.codexUpstream.enable or false);
 
   # Generate settings.json with the local marketplaces' entries injected at
   # build time, pointing at their Nix store paths. Keeps a single source of
@@ -123,13 +121,12 @@
   # here as written: on 2.1.321 a modelSettings."chatgpt/astra".effortLevel
   # reached the request as output_config.effort (probed 2026-12-12).
   modelEffortSettings = let
-    perModel =
-      lib.mapAttrs' (_: entry:
-        lib.nameValuePair entry.model (
-          {effortLevel = entry.defaultEffort;}
-          // lib.optionalAttrs (entry ? autoCompactWindow) {inherit (entry) autoCompactWindow;}
-        ))
-      modelRegistry;
+    perModel = lib.mapAttrs' (_: entry:
+      lib.nameValuePair entry.model (
+        {effortLevel = entry.defaultEffort;}
+        // lib.optionalAttrs (entry ? autoCompactWindow) {inherit (entry) autoCompactWindow;}
+      ))
+    modelRegistry;
   in
     perModel
     // {
@@ -631,7 +628,7 @@
           path = ./agents + "/${n}";
         })
         staticAgents)
-      ++ lib.optionals codexUpstream profileAgentEntries
+      ++ lib.optionals codexProfiles profileAgentEntries
     );
 
   # Skills dir as a linkFarm derivation: nix-managed skills + the

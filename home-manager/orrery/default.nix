@@ -12,10 +12,8 @@
   pushArgs = lib.optionalString (pushHost != null) " --push-host ${pushHost}";
   metricsListen = config.services.orreryd.metricsListen;
   metricsArgs = lib.optionalString (metricsListen != null) " --metrics-listen ${metricsListen}";
-  # The gateway orreryd sends Claude traffic through, on the same host as
-  # claude-code's claudeBaseUrl. `or false` keeps hosts without gateway.nix
-  # evaluating as they do today.
-  gatewayArgs = lib.optionalString (config.services.orreryGateway.serveClaude or false) " --gateway http://127.0.0.1:${toString config.services.orreryGateway.port}";
+  # The controller probes the same gateway its sessions use.
+  gatewayArgs = lib.optionalString config.services.orreryGateway.serveClaude " --gateway ${config.services.orreryGateway.baseUrl}";
 
   # The controller's relay admits the hosts.toml agents. It binds the
   # controller's tailnet address, so only the controller passes these flags.
@@ -117,7 +115,7 @@
     exec ${config.programs.tmux-status.package}/bin/tmux-status --json
   '';
 in {
-  imports = [./fleet.nix];
+  imports = [./fleet.nix ./gateway.nix];
 
   options.services.orreryFleet.hostStatusCmd = lib.mkOption {
     type = lib.types.str;

@@ -50,15 +50,11 @@
   # Do not install the standalone qBittorrent app here: it bypasses the VPN.
   # Use the system's VPN-isolated instance at http://localhost:8080 instead.
 
-  # Per-host Anthropic API gateway. The personal Claude Code profile points
-  # ANTHROPIC_BASE_URL here; gnomon mounts /mnt/claude, so it also ships its
-  # request ledger to the NAS bucket.
+  # Keep Patchbay for explicit local contexts. Claude Code uses the fleet
+  # gateway and its Codex login through the node configuration below.
   services.patchbay = {
     enable = true;
     ledgerShipper.enable = true;
-    # Holds Codex OAuth creds in ~/.cli-proxy-api, so it runs the CLIProxyAPI
-    # upstream and publishes the chatgpt/* routes.
-    codexUpstream.enable = true;
   };
 
   # Watch this gaming box's game saves (Satisfactory et al.) and push parsed

@@ -324,6 +324,12 @@
     port = codexPort;
     auth-dir = "~/.cli-proxy-api";
     api-keys = [codexListenerKey];
+    # OAuth plan registrations come from the general catalog. Keep refreshes
+    # on the embedded snapshot; codex-catalog only supplies client metadata.
+    models.catalog = toString pkgs.cliproxyapi.modelCatalog;
+    # Let the gateway observe X-Codex-* quota windows on ordinary responses.
+    # CLIProxyAPI v8 forwards all filtered response headers on this listener.
+    requests.passthrough-headers = true;
     # Empty secret-key disables the management API and its control panel
     # (which otherwise auto-downloads a web UI from GitHub at runtime).
     remote-management = {
@@ -506,7 +512,9 @@ in {
         Wants = ["network-online.target"];
       };
       Service = {
-        ExecStart = "${lib.getExe pkgs.cliproxyapi} --config ${config.xdg.configHome}/cliproxyapi/config.yaml";
+        # CLIProxyAPI watches the file, not its parent. Put the store path in
+        # the unit so sd-switch restarts it when Home Manager swaps the link.
+        ExecStart = "${lib.getExe pkgs.cliproxyapi} --config ${proxyConfig}";
         Restart = "on-failure";
         RestartSec = 5;
       };

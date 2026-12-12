@@ -33,7 +33,8 @@ in {
 
   options.services.orreryGateway.viaController = lib.mkOption {
     type = lib.types.bool;
-    default = false;
+    readOnly = true;
+    default = config.services.orreryNode.enable && !cfg.serveClaude;
     description = "When true, Claude Code's base URLs on this host point at the controller's gateway over the tailnet, so its credentials are injected and its usage is recorded there.";
   };
 
@@ -51,13 +52,6 @@ in {
       else null;
     description = "Base URL of the orrery gateway Claude Code on this host uses, or null for none.";
   };
-
-  config.assertions = [
-    {
-      assertion = !(cfg.serveClaude && cfg.viaController);
-      message = "services.orreryGateway: serveClaude and viaController exclude each other: a host either runs the gateway or uses the controller's.";
-    }
-  ];
 
   config.systemd.user.services.orrery-gateway = lib.mkIf cfg.serveClaude {
     Unit = {

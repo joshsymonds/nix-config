@@ -19,11 +19,7 @@
   # Spelled out here rather than imported from role-agents.nix: importing the
   # constant would make the assertion tautological — it would prove the file
   # says whatever the module says, not that the module denies the right tools.
-  # Edit/Write/NotebookEdit are the file mutators, mcp__* removes every MCP
-  # server (shimmer alone reaches Jira, GitLab, Todoist and Monarch write
-  # APIs), and the leaf tools follow.
-  expectedDenylist = "disallowedTools: Edit, Write, NotebookEdit, mcp__*, Agent, SendMessage, ListAgents, TaskStop, Skill, EnterWorktree, ExitWorktree, PushNotification, RemoteTrigger, CronCreate, CronDelete, CronList, DesignSync, ReportFindings";
-  # Every writing variant except the Orchestrator's is a leaf: it returns to
+  # Every profile except the Orchestrator's is a leaf: it returns to
   # its dispatcher, so it cannot dispatch, message or stop other agents, load
   # skills, switch the session's worktree, notify the phone, touch cloud
   # routines or scheduled prompts, write design projects, or render findings
@@ -123,10 +119,9 @@ in
       all(.[]; .route as $route | ($routes | index($route)) != null)
     ' ${profilesJson} >/dev/null
 
-    # The rendered subagents: model/effort match the declaration, the
-    # read-only variant carries the full denylist and its bounded-Bash
-    # directive, a writing leaf carries the leaf denylist, and the
-    # Orchestrator's writing variant keeps dispatch but cannot send messages,
+    # The rendered subagents: model/effort match the declaration, a leaf
+    # carries the leaf denylist, and the Orchestrator's profile keeps
+    # dispatch but cannot send messages,
     # since a resumed child's reply goes to the Director, not to it.
     # A profile naming a Claude model runs it on Claude Code; its Pi twin still
     # dispatches the route's Codex model, since Pi has no Anthropic provider.
@@ -152,23 +147,20 @@ in
       effort=$(jq -r --arg r "$profile" '.[$r].effort' ${profilesJson})
 
       plain="${agentsDir}/$profile.md"
-      ro="${agentsDir}/$profile-ro.md"
       test -f "$plain"
-      test -f "$ro"
+      # The read-only variants are gone: no profile renders one.
+      if [ -e "${agentsDir}/$profile-ro.md" ]; then
+        echo "profile $profile still renders a read-only variant" >&2
+        exit 1
+      fi
 
-      for f in "$plain" "$ro"; do
-        grep -qxF "model: $claude_model" "$f"
-        grep -qxF "effort: $effort" "$f"
-        grep -qF "Model profile:" "$f"
-        if grep -qF "rung" "$f"; then
-          echo "generated profile $f retains rung wording" >&2
-          exit 1
-        fi
-      done
-
-      grep -qxF ${lib.escapeShellArg expectedDenylist} "$ro"
-      grep -qF "READ-ONLY advisory variant" "$ro"
-      grep -qF "Never run:" "$ro"
+      grep -qxF "model: $claude_model" "$plain"
+      grep -qxF "effort: $effort" "$plain"
+      grep -qF "Model profile:" "$plain"
+      if grep -qF "rung" "$plain"; then
+        echo "generated profile $plain retains rung wording" >&2
+        exit 1
+      fi
 
       if [ "$profile" = opus-high ]; then
         grep -qxF 'disallowedTools: SendMessage, ListAgents' "$plain"
@@ -187,33 +179,34 @@ in
         fi
       fi
       if grep -qF "READ-ONLY" "$plain"; then
-        echo "writing variant $profile.md carries the read-only directive" >&2
+        echo "profile $profile.md carries a read-only directive" >&2
         exit 1
       fi
 
       # Pi gets the same named profiles rendered in pi-subagents frontmatter.
-      # Its direct Codex provider replaces Claude's patchbay route, `thinking`
-      # replaces `effort`, and read-only variants expose inspection tools only.
+      # Its direct Codex provider replaces Claude's patchbay route, and
+      # `thinking` replaces `effort`.
       pi_model="openai-codex/$(jq -r --arg r "$route" '.[$r].model' ${routeModelsJson})"
       speed=$(jq -r --arg r "$route" '.[$r].speed // ""' ${routeModelsJson})
       pi_plain="${piAgentsDir}/$profile.md"
-      pi_ro="${piAgentsDir}/$profile-ro.md"
-      for f in "$pi_plain" "$pi_ro"; do
-        test -f "$f"
-        grep -qxF "model: $pi_model" "$f"
-        grep -qxF "thinking: $effort" "$f"
-        grep -qxF "skills: false" "$f"
-        grep -qF "Model profile:" "$f"
-        if grep -qF "disallowedTools:" "$f"; then
-          echo "Pi profile $f leaked Claude-only frontmatter" >&2
-          exit 1
-        fi
-      done
+      if [ -e "${piAgentsDir}/$profile-ro.md" ]; then
+        echo "Pi profile $profile still renders a read-only variant" >&2
+        exit 1
+      fi
+      test -f "$pi_plain"
+      grep -qxF "model: $pi_model" "$pi_plain"
+      grep -qxF "thinking: $effort" "$pi_plain"
+      grep -qxF "skills: false" "$pi_plain"
+      grep -qF "Model profile:" "$pi_plain"
+      if grep -qF "disallowedTools:" "$pi_plain"; then
+        echo "Pi profile $pi_plain leaked Claude-only frontmatter" >&2
+        exit 1
+      fi
       # An Orchestrator is not a leaf Implementer: it needs scoped child
       # dispatch and task-state tools. Keep the expected privileges independent
       # of the renderer, including the absence of task RPC dispatch.
       if [ "$profile" = opus-high ]; then
-        grep -qxF 'allowed_subagents: "fable-high-ro, haiku-high-ro, haiku-medium, opus-high, opus-high-ro, sonnet-high-ro, sonnet-low"' "$pi_plain"
+        grep -qxF 'allowed_subagents: "fable-high, haiku-high, haiku-medium, opus-high, sonnet-high, sonnet-low"' "$pi_plain"
         grep -qxF 'extensions: ["pi-tasks", "${orchestratorProcessExtension}"]' "$pi_plain"
         grep -qE '^extensions: \["pi-tasks", "/nix/store/[^"/]+/orchestrator-processes/index.ts"\]$' "$pi_plain"
         test -f '${orchestratorProcessExtension}'
@@ -239,16 +232,8 @@ in
         fi
         grep -qxF 'tools: "*"' "$pi_plain"
       fi
-      if grep -q '^allowed_subagents:' "$pi_ro"; then
-        echo "read-only $profile unexpectedly grants delegation" >&2
-        exit 1
-      fi
-      grep -qxF "extensions: false" "$pi_ro"
-      grep -qxF 'tools: "read, bash, grep, find, ls"' "$pi_ro"
-      grep -qxF 'isolated: true' "$pi_ro"
-      grep -qF "READ-ONLY advisory variant" "$pi_ro"
       if grep -qF "isolated: true" "$pi_plain"; then
-        echo "writing Pi variant $profile.md is isolated read-only" >&2
+        echo "Pi profile $profile.md is isolated read-only" >&2
         exit 1
       fi
     done

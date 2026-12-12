@@ -112,10 +112,6 @@
   # store path from the profile frontmatter, so only fast profiles ever load it.
   codexFastExtension = ../pi/codex-fast.ts;
 
-  # The naming contract: a profile's writing agent is the profile name, its
-  # advisory agent is the profile name plus "-ro".
-  profileAgentName = profile: readonly: profile + lib.optionalString readonly "-ro";
-
   # The tools a leaf never needs: a leaf returns its result to the agent that
   # dispatched it and nothing else. With these present, workers messaged the
   # Director (`main`/`team-lead`) instead of returning, stopped other tasks,
@@ -124,18 +120,11 @@
   # SendMessages to the Director, 258 Skill loads). The rest reach outside the
   # dispatch: phone notifications, cloud routines, scheduled prompts, design
   # projects, and host-rendered findings that would bypass the dispatcher.
-  # Every profile except the Orchestrator's writing variant is a leaf.
-  # A writing leaf keeps its editing tools and loses only these.
+  # Every profile except the Orchestrator's is a leaf.
+  # A leaf keeps its editing tools and loses only these.
   leafDenylist = ["Agent" "SendMessage" "ListAgents" "TaskStop" "Skill" "EnterWorktree" "ExitWorktree" "PushNotification" "RemoteTrigger" "CronCreate" "CronDelete" "CronList" "DesignSync" "ReportFindings"];
 
-  # The read-only denylist. `disallowedTools` is resolved before any `tools`
-  # allowlist (Claude Code sub-agents reference), so this removes the
-  # mutating tools outright: file edits, every MCP server (shimmer reaches
-  # Jira, GitLab, Todoist, Monarch — all write-capable), and the leaf tools
-  # above, whose Agent entry stops sub-dispatch of a writing agent.
-  profileAgentDeny = ["Edit" "Write" "NotebookEdit" "mcp__*"] ++ leafDenylist;
-
-  # The Orchestrator's writing variant is the one Claude Code profile that
+  # The Orchestrator's profile is the one Claude Code profile that
   # dispatches and stops children. It sends no messages (see its directive).
   orchestratorProfile = "opus-high";
   orchestratorAgentDeny = ["SendMessage" "ListAgents"];
@@ -161,41 +150,12 @@
     "failing output. It counts as the continuation attempt, not a new one."
   ];
 
-  # What the -ro variants are told, over and above the denylist. Bash
-  # survives the denylist because the read-only contracts (scout, steelman,
-  # and reviewers) are useless without git and search, so the bound on it has
-  # to be stated in the body — a prompt-level rule, not a sandbox.
-  readonlyDirective = [
-    "You are a model-profile agent in its READ-ONLY advisory variant. Follow the"
-    "contract and brief given in your prompt exactly."
-    ""
-    "You inspect and report; you never change the workspace or any other"
-    "system. The editing tools are denied to you outright. Bash is still"
-    "available, and it is bounded by this rule: use it only for read-only"
-    "inspection, here or over the network. That covers `git diff`, `git log`,"
-    "`git show`, `git status`, `rg`, `grep`, `cat`, `sed -n`, `ls`, `find`,"
-    "`head`, `tail`, `orrery epic get`, which reads an epic's record from"
-    "orreryd by part and changes nothing, and reads on other hosts and"
-    "services: `ssh HOST` running a read-only command, `sqlite3 -readonly`"
-    "against a `file:...?mode=ro` URI, HTTP GETs with `curl`, web search and"
-    "fetch, and `nix shell` or `nix run` to bring a read-only tool into its own"
-    "process. Scratch files of your own under `/tmp`, such as a query to feed a"
-    "command on stdin, are allowed."
-    ""
-    "Never run: anything that mutates the workspace or a file outside `/tmp`,"
-    "`sed -i`, `tee` into the workspace, `git commit`/`reset`/`checkout`/"
-    "`merge`/`worktree`, package installs into a profile, or anything that"
-    "changes state elsewhere: a push, an HTTP POST, PUT, PATCH or DELETE, a"
-    "remote command that writes, or a service action. If the brief seems to"
-    "require one of these, stop and report instead of running it."
-  ];
-
   # A profile agent's parts: the model id, effort, disallowedTools and body that
   # both its Claude Code subagent file and its Orrery role carry, so the two
   # cannot drift apart.
-  profileAgentParts = profile: readonly: let
+  profileAgentParts = profile: let
     spec = roleProfiles.${profile};
-    orchestrator = !readonly && profile == orchestratorProfile;
+    orchestrator = profile == orchestratorProfile;
   in {
     inherit (spec) effort;
     inherit orchestrator;
@@ -207,30 +167,25 @@
     model = "${spec.claudeModel}[1m]";
     description = spec.claudeModel;
     deny =
-      if readonly
-      then profileAgentDeny
-      else if orchestrator
+      if orchestrator
       then orchestratorAgentDeny
       else leafDenylist;
     body =
-      if readonly
-      then readonlyDirective
-      else if orchestrator
+      if orchestrator
       then orchestratorDirective
       else ["You are a model-profile agent. Follow the contract and brief given in your prompt exactly."];
   };
 
   # The description is quoted because it contains a colon; an unquoted YAML
   # plain scalar cannot carry ": ".
-  mkProfileAgent = profile: readonly: let
-    parts = profileAgentParts profile readonly;
-    agentName = profileAgentName profile readonly;
+  mkProfileAgent = profile: let
+    parts = profileAgentParts profile;
   in
-    pkgs.writeText "role-agent-${agentName}.md" (lib.concatStringsSep "\n" (
+    pkgs.writeText "role-agent-${profile}.md" (lib.concatStringsSep "\n" (
       [
         "---"
-        "name: ${agentName}"
-        ''description: "Model profile: ${parts.description} at ${parts.effort} effort via patchbay${lib.optionalString readonly ", read-only advisory variant"}"''
+        "name: ${profile}"
+        ''description: "Model profile: ${parts.description} at ${parts.effort} effort via patchbay"''
         "model: ${parts.model}"
         "effort: ${parts.effort}"
         "disallowedTools: ${lib.concatStringsSep ", " parts.deny}"
@@ -244,8 +199,8 @@
   # The same profile agent as an Orrery role (contract orrery-0668c87/orrery-roles):
   # the agent file's model, effort and body as prompt, no allow list, and its
   # disallowedTools as the deny list.
-  mkProfileRole = profile: readonly: let
-    parts = profileAgentParts profile readonly;
+  mkProfileRole = profile: let
+    parts = profileAgentParts profile;
   in {
     harness = "claude";
     inherit (parts) model effort;
@@ -253,37 +208,26 @@
     tools.deny = parts.deny;
   };
 
-  # Every profile agent, writing and -ro, as Orrery roles keyed by agent name.
-  profileRoles = lib.listToAttrs (lib.concatMap (
-    profile:
-      map (readonly: {
-        name = profileAgentName profile readonly;
-        value = mkProfileRole profile readonly;
-      }) [false true]
-  ) (lib.attrNames roleProfiles));
+  # Every profile agent as an Orrery role keyed by agent name.
+  profileRoles = lib.genAttrs (lib.attrNames roleProfiles) mkProfileRole;
 
-  # Both variants of every profile, as linkFarm entries.
-  profileAgentEntries = lib.concatMap (
-    profile:
-      map (readonly: {
-        name = "${profileAgentName profile readonly}.md";
-        path = mkProfileAgent profile readonly;
-      }) [false true]
-  ) (lib.attrNames roleProfiles);
+  # Every profile agent, as linkFarm entries.
+  profileAgentEntries =
+    map (profile: {
+      name = "${profile}.md";
+      path = mkProfileAgent profile;
+    }) (lib.attrNames roleProfiles);
 
   # ── Pi twins of the Orchestrator's children ────────────────────────────────
-  # The non-Orchestrator agents a Pi Orchestrator may dispatch: each role's
-  # profile, as its writing agent and, where the role is read-only, its
-  # advisory agent. Nested dispatch is opt-in independently of extension
-  # loading, and it reaches exactly these targets, not arbitrary agents or the
-  # Orchestrator itself.
+  # The agents a Pi Orchestrator may dispatch: each role's profile. Nested
+  # dispatch is opt-in independently of extension loading, and it reaches
+  # exactly these targets, not arbitrary agents.
   piOrchestratorChildren = [
-    "fable-high-ro"
-    "haiku-high-ro"
+    "fable-high"
+    "haiku-high"
     "haiku-medium"
     "opus-high"
-    "opus-high-ro"
-    "sonnet-high-ro"
+    "sonnet-high"
     "sonnet-low"
   ];
 
@@ -291,25 +235,22 @@
   # Leaf agents keep extensions off except the fast-tier hook. Orchestrators
   # need task-state and process tools as well as ownership-scoped nested Agent;
   # do not expose pi-tasks' separate RPC dispatch/control tools. Skills remain
-  # explicit contract-path loads. Read-only variants stay isolated leaves.
-  mkPiProfileAgent = profile: readonly: let
+  # explicit contract-path loads.
+  mkPiProfileAgent = profile: let
     inherit (roleProfiles.${profile}) route effort;
-    agentName = profileAgentName profile readonly;
     model = "openai-codex/${routeModel route}";
-    fast = routeFast route && !readonly;
-    orchestrator = !readonly && profile == orchestratorProfile;
+    fast = routeFast route;
+    orchestrator = profile == orchestratorProfile;
   in
-    pkgs.writeText "pi-role-agent-${agentName}.md" (lib.concatStringsSep "\n" (
+    pkgs.writeText "pi-role-agent-${profile}.md" (lib.concatStringsSep "\n" (
       [
         "---"
-        "name: ${agentName}"
-        ''description: "Model profile: ${model} at ${effort} thinking${lib.optionalString fast ", fast tier"}${lib.optionalString readonly ", read-only advisory variant"}"''
+        "name: ${profile}"
+        ''description: "Model profile: ${model} at ${effort} thinking${lib.optionalString fast ", fast tier"}"''
         "model: ${model}"
         "thinking: ${effort}"
         ''tools: "${
-            if readonly
-            then "read, bash, grep, find, ls"
-            else if orchestrator
+            if orchestrator
             then "*, ext:pi-tasks/TaskCreate, ext:pi-tasks/TaskGet, ext:pi-tasks/TaskList, ext:pi-tasks/TaskUpdate, ext:pi-processes"
             else "*"
           }"''
@@ -323,15 +264,12 @@
         "skills: false"
       ]
       ++ lib.optional orchestrator ''allowed_subagents: "${lib.concatStringsSep ", " piOrchestratorChildren}"''
-      ++ lib.optional readonly "isolated: true"
       ++ [
         "---"
         ""
       ]
       ++ (
-        if readonly
-        then readonlyDirective
-        else if orchestrator
+        if orchestrator
         then [
           "You are an Orchestrator. Follow the contract and phase brief exactly."
           "Dispatch children with run_in_background: true and record the returned IDs."
@@ -350,11 +288,9 @@
       ++ [""]
     ));
 
-  piProfileAgentEntries = lib.concatMap (
-    profile:
-      map (readonly: {
-        name = "${profileAgentName profile readonly}.md";
-        path = mkPiProfileAgent profile readonly;
-      }) [false true]
-  ) (lib.attrNames roleProfiles);
+  piProfileAgentEntries =
+    map (profile: {
+      name = "${profile}.md";
+      path = mkPiProfileAgent profile;
+    }) (lib.attrNames roleProfiles);
 }

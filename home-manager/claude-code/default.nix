@@ -581,16 +581,8 @@
   # ── Model profiles ─────────────────────────────────────────────────────────
   # The model-profile definitions and subagent renderer live in ./role-agents.nix
   # so the role-agents check can import the same data this module installs.
-  #
-  # On the -ro variants: "read-only" here is a denylist plus a prompt-level
-  # directive, and that is strictly weaker than the OS-level
-  # `sandbox = "read-only"` the deleted Codex executor path used to get.
-  # `disallowedTools` removes the editing tools, every MCP server, and the
-  # leaf tools (sub-dispatch, messaging, skills), but Bash survives — the read-only contracts (scout, steelman,
-  # and reviewers) need git and search inspection, so the variant's body
-  # spells out the bounded command set instead. A determined prompt could
-  # still talk Bash into writing; the destructive-guard hook is what backstops
-  # the worst of that.
+  # There are no read-only variants: a step told to change nothing is told so
+  # in its brief, and a change it makes anyway is backed out.
   inherit
     (import ./role-agents.nix {inherit lib pkgs;})
     profileAgentEntries

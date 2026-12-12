@@ -4,23 +4,27 @@
   pkgs,
   ...
 }: let
-  # The agent each orreryd epic role runs under: haiku-medium implements,
-  # sonnet-high-ro verifies and judges, opus plans and releases.
+  # The agent each orreryd role runs under (2026-12-11 role corrections):
+  # haiku-medium implements, haiku-high gathers evidence and scouts, sonnet-high
+  # verifies, judges and wardens a host, opus plans, orchestrates, rules,
+  # integrates and releases, and fable steelmans. There are no read-only
+  # profiles; a role told to change nothing is told so in its brief.
   orreryRoleAgents = {
-    planner = "opus-high-ro";
-    implementer = "haiku-medium";
-    verifier = "sonnet-high-ro";
-    judge = "sonnet-high-ro";
-    release = "opus-high";
-    integrator = "opus-high";
-    orchestrator = "opus-high-ro";
+    planner = "opus-high";
+    orchestrator = "opus-high";
     attempt = "opus-high";
-    test_runner = "sonnet-low";
-    scout = "haiku-high-ro";
-    steelman = "fable-high-ro";
-    # The failure-ledger keeper (orrery-0668c87/lean-ledger) files findings and
-    # folds repeats; a judge-sized model, not the planner's.
-    keeper = "sonnet-high-ro";
+    integrator = "opus-high";
+    release = "opus-high";
+    exceptional = "opus-high";
+    fleet_warden = "opus-high";
+    steelman_closure = "opus-high";
+    steelman = "fable-high";
+    implementer = "haiku-medium";
+    evidence = "haiku-high";
+    scout = "haiku-high";
+    judge = "sonnet-high";
+    verifier = "sonnet-high";
+    warden = "sonnet-high";
   };
 
   # Orrery's role file (contract orrery-0668c87/orrery-roles): every profile agent

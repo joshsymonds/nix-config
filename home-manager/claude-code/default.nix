@@ -116,14 +116,26 @@
   # built-in default — observed 2026-11-09 as a fable-5-2 session starting at
   # medium under effortLevel "high" (see CZe and gEo in the binary).
   #
-  # Each model in the registry gets its defaultEffort, and the session model
-  # gets the effort settings.json names, so cmswitch's `.model`/`.effortLevel`
-  # pair stays the one switch.
-  modelEffortSettings =
-    lib.mapAttrs' (_: entry: lib.nameValuePair entry.model {effortLevel = entry.defaultEffort;})
-    modelRegistry
+  # Each model in the registry gets its defaultEffort, and its
+  # autoCompactWindow when the entry names one, and the session model gets the
+  # effort settings.json names, so cmswitch's `.model`/`.effortLevel` pair
+  # stays the one switch. A gateway id Claude Code does not recognise is keyed
+  # here as written: on 2.1.321 a modelSettings."chatgpt/astra".effortLevel
+  # reached the request as output_config.effort (probed 2026-12-12).
+  modelEffortSettings = let
+    perModel =
+      lib.mapAttrs' (_: entry:
+        lib.nameValuePair entry.model (
+          {effortLevel = entry.defaultEffort;}
+          // lib.optionalAttrs (entry ? autoCompactWindow) {inherit (entry) autoCompactWindow;}
+        ))
+      modelRegistry;
+  in
+    perModel
     // {
-      ${settingsJsonBase.model} = {inherit (settingsJsonBase) effortLevel;};
+      ${settingsJsonBase.model} =
+        (perModel.${settingsJsonBase.model} or {})
+        // {inherit (settingsJsonBase) effortLevel;};
     };
 
   # The rows of the /model picker: the registry entry that owns each family
@@ -146,7 +158,7 @@
       description = "${capitalize family} ${version} · ${modelEffortSettings.${entry.model}.effortLevel} effort by default";
     };
   in
-    map row ["fable" "opus" "sonnet" "haiku"];
+    map row ["astra" "fable" "opus" "sonnet" "haiku"];
 
   settingsJson = mkSettingsJson "base" (
     {
@@ -276,6 +288,20 @@
   # start at its defaultEffort and — if unpinKey is non-null — for
   # activation to clear its launch-default effort pin.
   modelRegistry = {
+    "astra-6-3" = {
+      # GPT-6.3 Astra on the ChatGPT subscription, through the gateway's
+      # chatgpt/astra selector; the owner's default from 2026-12-12. Claude
+      # Code assumes a 1M window for an id it does not recognise, but the
+      # Codex seat takes 372,000 input tokens (patchbay's chatgptSeat), so the
+      # session compacts at 340,000, below that limit by the 32,000 output
+      # tokens Claude Code asks for on this id, where the global 400,000
+      # would overflow it.
+      model = "chatgpt/astra";
+      defaultEffort = "high";
+      autoCompactWindow = 340000;
+      unpinKey = null;
+      aliases = ["astra"];
+    };
     "fable-5-2" = {
       # `fable` follows Claude Code's own alias: CC 2.1.321 resolves the bare
       # name to claude-fable-5-2 (native 1M window). No unpinKey: 2.1.321

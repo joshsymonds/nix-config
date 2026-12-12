@@ -392,7 +392,7 @@ def tts_first_audio_byte(token, pipeline):
         raise VoiceTimingError(
             f"pipeline {pipeline['name']!r} has no TTS engine"
         )
-    body = {"engine_id": engine, "message": TTS_SENTENCE}
+    body = {"engine_id": engine, "message": TTS_SENTENCE, "cache": False}
     if pipeline.get("tts_language"):
         body["language"] = pipeline["tts_language"]
     if pipeline.get("tts_voice"):

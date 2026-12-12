@@ -18,13 +18,14 @@
 # pkgs/cliproxyapi is built from source with the patch that routes priority
 # requests there (upstream #4586, closed as not planned).
 {
-  # GPT-6 Astra: the Claude Code default model on Codex-upstream hosts
+  # GPT-6.3 Astra (gpt-6.3-astra, in the codex channel's /v1/models on
+  # 2026-12-11; was gpt-6-astra): the Claude Code default model on Codex-upstream hosts
   # (home-manager/claude-code/settings.json names this key), and the terminal
   # worker rung. Effort rides Claude Code's output_config.effort, which
   # CLIProxyAPI translates to the Responses reasoning effort — verified
   # 2026-09-05 by comparing reasoning tokens at low vs xhigh, same step as the
   # "(xhigh)" model-id suffix.
-  "chatgpt/astra" = {model = "gpt-6-astra";};
+  "chatgpt/astra" = {model = "gpt-6.3-astra";};
   # The capable tier at standard speed: the review finders and verifier, and
   # the brainstorming steelman's neighbour. GPT-6 Sol and Luna are listed by
   # the Codex backend only to clients at 0.155.0 or newer, and CLIProxyAPI's

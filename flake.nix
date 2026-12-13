@@ -189,8 +189,8 @@
     steward.url = "github:joshsymonds/steward/54aeb1c561a998d1a014170b2c1da2745edc1fee";
     steward.inputs.nixpkgs.follows = "nixpkgs";
 
-    # Orrery - Claude Code session launcher, pinned to a signed release tag.
-    orrery.url = "github:joshsymonds/orrery/v0.86.375";
+    # Orrery - Claude Code and Codex session launcher, pinned to a signed release tag.
+    orrery.url = "github:joshsymonds/orrery/v0.86.376";
     orrery.inputs.nixpkgs.follows = "nixpkgs";
 
     # dms-claudecode — DMS plugin showing Claude Code subscription usage

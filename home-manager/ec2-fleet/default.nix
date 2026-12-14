@@ -15,7 +15,10 @@
   # ${XDG_RUNTIME_DIR}, which the user manager sets for the node.
   #   launch <class>: `ec2 up <class> --spot-only` (never on-demand); its output
   #     goes to stderr and the new box's name is the last line of stdout.
-  #   retire <name>: `ec2 down <name>`.
+  #   Protected calls append a single-use operation ID to launch, or an
+  #   operation ID, expected region and instance ID to retire. The controller
+  #   can recover the provider tokens via operation even after a disconnect.
+  #   Older clients still use retire <name> and launch <class> while draining.
   #   list <class>: the names of the class's pending and running boxes, one a
   #     line. It fails when `ec2 ls` fails, so a failed list is never empty.
   orreryFleetClass = pkgs.writeShellApplication {
@@ -27,16 +30,22 @@
       export EC2_FLEET_TOFU_PASSPHRASE_FILE="${secretEnv.EC2_FLEET_TOFU_PASSPHRASE_FILE}"
 
       usage() {
-        echo "usage: orrery-fleet-class launch <class> | retire <name> | list <class>" >&2
+        echo "usage: orrery-fleet-class launch <class> [op] | retire <name> [op region instance] | operation <op> | list <class>" >&2
         exit 2
       }
 
-      [ $# -eq 2 ] || usage
+      [ $# -ge 2 ] || usage
       case "$1" in
         launch)
+          args=()
+          case $# in
+            2) ;;
+            3) args=(--operation "$3") ;;
+            *) usage ;;
+          esac
           out=$(mktemp)
           trap 'rm -f -- "$out"' EXIT
-          ec2 up "$2" --spot-only 2>&1 | tee "$out" >&2
+          ec2 up "$2" --spot-only "''${args[@]}" 2>&1 | tee "$out" >&2
           name=$(sed -n "s/^\($2-[a-z0-9]*\) ready$/\1/p" "$out" | tail -n 1)
           if [ -z "$name" ]; then
             echo "orrery-fleet-class: ec2 up printed no ready line for class $2" >&2
@@ -45,9 +54,18 @@
           printf '%s\n' "$name"
           ;;
         retire)
-          ec2 down "$2"
+          case $# in
+            2) ec2 down "$2" ;;
+            5) ec2 down "$2" --operation "$3" "$4" "$5" ;;
+            *) usage ;;
+          esac
+          ;;
+        operation)
+          [ $# -eq 2 ] || usage
+          ec2 operation "$2"
           ;;
         list)
+          [ $# -eq 2 ] || usage
           listing=$(ec2 ls)
           awk -v class="$2" 'NR > 1 && $2 == class { print $1 }' <<<"$listing"
           ;;

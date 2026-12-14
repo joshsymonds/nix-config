@@ -264,9 +264,59 @@ cmd_ls() {
   done
 }
 
+# A controller operation is single-use, including across signals and restarts.
+# Claim its name atomically and publish each update before issuing the effect.
+# A missing or partial receipt never proves vacancy. Reconcile using provider
+# observations and the recorded fleet-launch tag, region and instance ID.
+operation_dir=""
+operation_path() {
+  [[ $1 =~ ^[a-zA-Z0-9_-]{1,128}$ ]] || die "invalid operation ID"
+  operation_dir=${XDG_STATE_HOME:-$HOME/.local/state}/ec2-fleet/operations/$1
+}
+
+begin_operation() {
+  operation_path "$1"
+  (umask 077; mkdir -p -- "${operation_dir%/*}")
+  mkdir -m 700 -- "$operation_dir" || die "cannot claim operation $1; reconcile before retrying"
+  jq -cn --arg operation "$1" --arg action "$2" \
+    '{operation:$operation,action:$action,events:[]}' >"$operation_dir/next"
+  publish_operation
+  sync "${operation_dir%/*}" "${operation_dir%/*/*}"
+}
+
+publish_operation() {
+  sync "$operation_dir/next"
+  mv -T -- "$operation_dir/next" "$operation_dir/record"
+  sync "$operation_dir"
+}
+
+record_effect() {
+  [ -n "$operation_dir" ] || return 0
+  jq -ce --arg phase "$1" --arg region "$2" --arg name "$3" --arg instance "$4" --arg token "$5" \
+    '.events += [{$phase,$region,$name,$instance,$token}]' "$operation_dir/record" >"$operation_dir/next"
+  publish_operation
+}
+
+# TerminateInstances returning success only acknowledges the request.
+confirm_termination() {
+  local region=$1 instance=$2 described
+  ec2_in "$region" wait instance-terminated --instance-ids "$instance" ||
+    die "termination unresolved for $instance in $region"
+  described=$(ec2_in "$region" describe-instances --instance-ids "$instance" --output json) ||
+    die "cannot confirm destruction of $instance in $region"
+  jq -e --arg id "$instance" '
+    [.Reservations[].Instances[]] | length == 1 and
+      (.[0].InstanceId == $id and .[0].State.Name == "terminated")
+  ' <<<"$described" >/dev/null || die "unconfirmed destruction of $instance in $region"
+}
+
 cmd_down() {
   local name region described ids matches=""
-  [ $# -eq 1 ] || die "usage: ec2 down <name>"
+  if [ $# -eq 5 ] && [ "$2" = --operation ]; then
+    begin_operation "$3" retire
+  elif [ $# -ne 1 ]; then
+    die "usage: ec2 down <name> [--operation <id> <region> <instance-id>]"
+  fi
   name=$1
   load_aws_env
   # Each match is one "<region> <instance id>" line, collected across both regions.
@@ -292,8 +342,18 @@ cmd_down() {
     *$'\n'*) die "more than one fleet box named $name; refusing to terminate" ;;
   esac
   read -r region ids <<<"$matches"
+  if [ -n "$operation_dir" ]; then
+    [ "$region" = "$4" ] && [ "$ids" = "$5" ] || die "refusing to retire a different instance"
+    record_effect retiring "$region" "$name" "$ids" ""
+  fi
   ec2_in "$region" terminate-instances --instance-ids "$ids" >/dev/null
-  echo "terminating $ids ($name)"
+  if [ -n "$operation_dir" ]; then
+    confirm_termination "$region" "$ids"
+    record_effect terminated "$region" "$name" "$ids" ""
+    echo "terminated $ids ($name)"
+  else
+    echo "terminating $ids ($name)"
+  fi
 }
 
 # console_text <region> <instance id> [--latest]: prints the box's console text.
@@ -789,6 +849,7 @@ spot_fleet() {
     die "cannot write the fleet's launch template configs"
   # The instance and volume tags go on the request as well as in the template: IAM reads
   # aws:RequestTag from the request, which is what the launcher's policy conditions on.
+  record_effect issuing "$r" "$name" "" "$tok"
   arm_lookup "$r" "fleet-launch tag $tok" "Name=tag:Name,Values=$name" "Name=tag:fleet-launch,Values=$tok"
   signalled=""
   set_note_traps
@@ -820,6 +881,7 @@ spot_fleet() {
     read -r -a ids <<<"$ids_line"
     [ ${#ids[@]} -eq 1 ] || die "create-fleet launched ${#ids[@]} instances in $r; want one"
     id=${ids[0]}
+    record_effect launched "$r" "$name" "$id" "$tok"
     out_type=$(jq -r '.Instances[0].InstanceType // .Instances[0].LaunchTemplateAndOverrides.Overrides.InstanceType // empty' <<<"$reply") || out_type=""
     out_subnet=$(jq -r '.Instances[0].LaunchTemplateAndOverrides.Overrides.SubnetId // empty' <<<"$reply") || out_subnet=""
     out_zone=${zone_of["$r $out_subnet"]:-$r}
@@ -830,14 +892,14 @@ spot_fleet() {
     if ec2_in "$r" wait instance-running --instance-ids "$id"; then
       return 0
     fi
-    # A box that does not reach running is terminated in its region. It is forgotten as
-    # the launched box only once that terminate has returned, so a signal or failure
-    # during the terminate leaves on_exit to end it. The launch goes on to the next
-    # region with a fresh name, key and user-data.
+    # Never fall through to another purchase while the first box drains.
+    record_effect retiring "$r" "$name" "$id" "$tok"
     ec2_in "$r" terminate-instances --instance-ids "$id" >/dev/null ||
       die "could not terminate $id; terminate it by hand"
     launched=""
     launched_region=""
+    confirm_termination "$r" "$id"
+    record_effect terminated "$r" "$name" "$id" "$tok"
     echo "ec2: $id did not reach running in $r; terminated it" >&2
     id=""
     market_line=""
@@ -853,6 +915,7 @@ spot_fleet() {
     die "create-fleet in $r launched nothing and named no error; check for a new fleet=ec2 box"
   fi
   # The answer lists every pool that failed, so nothing was launched.
+  record_effect refused "$r" "$name" "" "$tok"
   disarm_lookup
   delete_template
   for code in $codes; do
@@ -877,6 +940,7 @@ spot_fleet() {
 # box on that type instead of the class's own. --spot-only makes spot attempts only; an
 # ad-hoc box implies --spot.
 cmd_up() {
+  local operation=""
   local class="" type="" disk="" spot=no spot_only=no timeout poll_interval
   local classes row itype disk_gb spot_req max_hours reboot_req cache_req fleet_class prefix fallbacks=""
   local known_dir deadline name="" toplevel base_path id="" market_line=""
@@ -900,6 +964,11 @@ cmd_up() {
       --spot)
         spot=yes
         shift
+        ;;
+      --operation)
+        [ $# -ge 2 ] && [ -n "$2" ] && [ -z "$operation" ] || die "--operation needs one ID"
+        operation=$2
+        shift 2
         ;;
       --spot-only)
         spot_only=yes
@@ -974,6 +1043,10 @@ cmd_up() {
     prefix=ec2
   fi
 
+  if [ -n "$operation" ]; then
+    [ "$spot_only" = yes ] || die "--operation requires --spot-only"
+    begin_operation "$operation" launch
+  fi
   load_aws_env
   load_ts_env
   known_dir=${XDG_STATE_HOME:-$HOME/.local/state}/ec2-fleet
@@ -1223,6 +1296,7 @@ cmd_up() {
     fi
   fi
 
+  record_effect ready "$launched_region" "$name" "$id" ""
   launched=""
   launched_region=""
   echo "$name ready"
@@ -1237,6 +1311,9 @@ ec2 - launch, list, and terminate fleet boxes in us-west-2 and eu-west-1
 Usage:
   ec2 up <class> [--type <t>]             start a box of a class, on type t with --type
   ec2 up --type <t> --disk <gb> [--spot]  start an ad-hoc box
+  ec2 up <class> --spot-only --operation <id>  claim a single-use launch ID
+  ec2 down <name> --operation <id> <region> <instance-id>  retire only this instance
+  ec2 operation <id>                      read operation JSON for reconciliation
   ec2 ls                                  list pending and running fleet boxes
   ec2 down <name>                         terminate a fleet box
   ec2 console <name>                      print a fleet box's serial console
@@ -1290,6 +1367,11 @@ trap on_exit EXIT
 case "${1:-help}" in
   help) cmd_help ;;
   ls) cmd_ls ;;
+  operation)
+    [ $# -eq 2 ] || die "usage: ec2 operation <id>"
+    operation_path "$2"
+    cat -- "$operation_dir/record"
+    ;;
   down) cmd_down "${@:2}" ;;
   console) cmd_console "${@:2}" ;;
   up) cmd_up "${@:2}" ;;

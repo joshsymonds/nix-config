@@ -123,6 +123,14 @@ esac
 printf '%s %s\n' "$AWS_REGION" "$*" >>"$STUB_REGION_LOG"
 case "$2" in
   describe-instances)
+    if [ "$3" = --instance-ids ]; then
+      state=shutting-down
+      if [ ! -e "$STUB_FIXTURES/still-draining" ] && grep -Fxq "$4" "$STUB_FIXTURES/terminated"; then
+        state=terminated
+      fi
+      printf '{"Reservations":[{"Instances":[{"InstanceId":"%s","State":{"Name":"%s"}}]}]}\n' "$4" "$state"
+      exit 0
+    fi
     # A client-token filter answers only with the boxes recorded under that token
     # in this region, and a fleet-launch tag filter only with the boxes recorded
     # under that tag; any other describe answers with the fixture fleet.
@@ -266,6 +274,9 @@ case "$2" in
       if [ "$prev" = --launch-template-configs ]; then configs=$a; fi
       prev=$a
     done
+    if [ -n "${CHECK_OPERATION:-}" ]; then
+      jq -e --arg token "$tok" --arg region "$AWS_REGION"         '.events[-1] | .phase == "issuing" and .region == $region and .token == $token'         "$XDG_STATE_HOME/ec2-fleet/operations/$CHECK_OPERATION/record" >/dev/null || exit 1
+    fi
     # fleet-fail refuses the request outright with an error that is not a capacity
     # one. fleet-timeout and fleet-empty start a box recorded under the request's
     # token in the region's by-launch directory, so a fleet-launch tag lookup sees it
@@ -431,6 +442,8 @@ case "$2" in
     fi
     ;;
   wait)
+    if [ "$3" = instance-terminated ] && [ -e "$STUB_FIXTURES/fail-termination-wait" ]; then exit 255; fi
+    if [ "$3" = instance-running ] && [ -e "$STUB_FIXTURES/fail-running-wait" ]; then exit 255; fi
     # running-fail-left holds how many more instance-running waits fail.
     if [ "$3" = instance-running ] && [ -e "$STUB_FIXTURES/running-fail-left" ]; then
       left=$(cat "$STUB_FIXTURES/running-fail-left")
@@ -3024,6 +3037,78 @@ expect_no_fixed "systemctl reboot" "up reboot-probe with the boot switch failing
 expect_no_fixed "switch-to-configuration switch" "up reboot-probe with the boot switch failing switches in place"
 clear_faults
 
+# Warden operations: a single request must not overlap its own regional fallback.
+echo 1 >"$STUB_FIXTURES/running-fail-left"
+: >"$STUB_FIXTURES/fail-termination-wait"
+run up --type g4dn.xlarge --disk 40 --spot-only
+expect_nonzero "draining first region"
+expect_fleet_count "no second purchase while draining" 1
+expect_region "wait in issuing region" us-west-2 "wait instance-terminated --instance-ids i-0launched00000001"
+rm -f "$STUB_FIXTURES/fail-termination-wait"
+
+echo 1 >"$STUB_FIXTURES/running-fail-left"
+: >"$STUB_FIXTURES/still-draining"
+run up --type g4dn.xlarge --disk 40 --spot-only --operation draining
+expect_nonzero "waiter alone cannot establish destruction"
+expect_fleet_count "draining instance despite waiter success" 1
+rm -f "$STUB_FIXTURES/still-draining"
+
+echo 1 >"$STUB_FIXTURES/running-fail-left"
+CHECK_OPERATION=regional run up --type g4dn.xlarge --disk 40 --spot-only --operation regional
+expect_status 0 "fallback after destruction"
+expect_fleet_regions "fallback after destruction" us-west-2 eu-west-1
+first_token=$(fleet_token_of 1)
+second_token=$(fleet_token_of 2)
+wait_line=$(grep -n 'wait instance-terminated' "$STUB_LOG" | head -1 | cut -d: -f1)
+purchase_line=$(grep -n 'ec2 create-fleet ' "$STUB_LOG" | sed -n '2p' | cut -d: -f1)
+[ -n "$wait_line" ] && [ -n "$purchase_line" ] && [ "$wait_line" -lt "$purchase_line" ] ||
+  fail "fallback before destruction barrier"
+run operation regional
+expect_status 0 "read durable launch attempts"
+jq -e --arg a "$first_token" --arg b "$second_token" '
+  .operation == "regional" and .action == "launch" and
+  ([.events[] | select(.phase == "issuing") | .token] == [$a,$b]) and
+  any(.events[]; .phase == "terminated" and .region == "us-west-2") and
+  (.events[-1] | .phase == "ready" and .region == "eu-west-1" and .instance == "i-0launched00000001")
+' "$OUT" >/dev/null || fail "incomplete regional operation history"
+run up --type g4dn.xlarge --disk 40 --spot-only --operation regional
+expect_nonzero "replay after success"
+expect_no_log 'create-fleet' "no second dispatch on replay"
+
+: >"$STUB_FIXTURES/fleet-timeout"
+run up --type g4dn.xlarge --disk 40 --spot-only --operation ambiguous
+expect_nonzero "uncertain purchase"
+lost_token=$(fleet_token_of 1)
+rm -f "$STUB_FIXTURES/fleet-timeout"
+run operation ambiguous
+expect_status 0 "recover uncertain operation"
+jq -e --arg token "$lost_token" '.events[-1] | .phase == "issuing" and .token == $token and .region == "us-west-2"' "$OUT" >/dev/null ||
+  fail "uncertain purchase lost its correlation"
+run up --type g4dn.xlarge --disk 40 --spot-only --operation ambiguous
+expect_nonzero "refuse blind retry"
+expect_no_log 'create-fleet' "no second purchase after timeout"
+run operation ../outside
+expect_nonzero "reject traversal"
+
+run down commonframe-gate-a1b --operation wrong-id us-west-2 i-original
+expect_nonzero "reject same-name replacement"
+expect_no_log 'terminate-instances' "replacement untouched"
+run down commonframe-gate-a1b --operation wrong-region eu-west-1 i-0fixture00000001
+expect_nonzero "reject wrong region"
+expect_no_log 'terminate-instances' "wrong region untouched"
+run down commonframe-gate-a1b --operation exact us-west-2 i-0fixture00000001
+expect_status 0 "retire exact instance"
+expect_region "retire verified instance" us-west-2 "terminate-instances --instance-ids i-0fixture00000001"
+expect_region "wait for verified instance" us-west-2 "wait instance-terminated --instance-ids i-0fixture00000001"
+run operation exact
+expect_status 0 "recover retirement"
+jq -e '.action == "retire" and (.events[-1] | .phase == "terminated" and .instance == "i-0fixture00000001")' "$OUT" >/dev/null ||
+  fail "retirement receipt lost"
+run down commonframe-gate-a1b --operation exact us-west-2 i-0fixture00000001
+expect_nonzero "reject retirement replay"
+expect_no_log 'terminate-instances' "no second retirement"
+# End Warden operations
+
 # A box whose running wait fails is terminated once, in its region, and the launch goes
 # on to the next region with a fresh name, key and user-data. Oregon's request launches
 # a box whose running wait fails once; Ireland's request launches one that reaches
@@ -3085,38 +3170,46 @@ clear_faults
 # running-wait failure fails every attempt: the fleet's box and each run-instances
 # call's box is terminated once, and the walk ends.
 export EC2_FLEET_READY_TIMEOUT=0
-for fault in ec2-wait ssh-probe nix-copy ssh-nix-env ssh-switch; do
+for fault in running-wait ssh-probe nix-copy ssh-nix-env ssh-switch; do
   inject "$fault"
   run up commonframe-gate
   expect_nonzero "up commonframe-gate with $fault failing"
-  if [ "$fault" = ec2-wait ]; then
-    expect_fleet_count "up commonframe-gate with ec2-wait failing" 1
-    expect_run_count "up commonframe-gate with ec2-wait failing" 4
-    expect_terminations "up commonframe-gate with ec2-wait failing" 5
+  if [ "$fault" = running-wait ]; then
+    expect_fleet_count "up commonframe-gate with running-wait failing" 1
+    expect_run_count "up commonframe-gate with running-wait failing" 4
+    expect_terminations "up commonframe-gate with running-wait failing" 5
   else
     expect_terminated "up commonframe-gate with $fault failing"
   fi
   case "$fault" in
-    ec2-wait | ssh-probe) expect_no_fixed "nix copy" "up with $fault failing does not copy" ;;
+    running-wait | ssh-probe) expect_no_fixed "nix copy" "up with $fault failing does not copy" ;;
     nix-copy) expect_no_fixed "nix-env" "up with nix-copy failing does not set the profile" ;;
     ssh-nix-env) expect_no_fixed "switch-to-configuration" "up with ssh-nix-env failing does not switch" ;;
   esac
   clear_faults
 done
 
-for fault in ec2-wait ssh-probe; do
+for fault in running-wait ssh-probe; do
   inject "$fault"
   run up --type c8a.large --disk 40 --spot
   expect_nonzero "ad-hoc up with $fault failing"
-  if [ "$fault" = ec2-wait ]; then
-    expect_fleet_count "ad-hoc up with ec2-wait failing" 1
-    expect_run_count "ad-hoc up with ec2-wait failing" 3
-    expect_terminations "ad-hoc up with ec2-wait failing" 4
+  if [ "$fault" = running-wait ]; then
+    expect_fleet_count "ad-hoc up with running-wait failing" 1
+    expect_run_count "ad-hoc up with running-wait failing" 3
+    expect_terminations "ad-hoc up with running-wait failing" 4
   else
     expect_terminated "ad-hoc up with $fault failing"
   fi
   clear_faults
 done
+# If even the termination wait fails we cannot proceed to on-demand either.
+inject ec2-wait
+run up commonframe-gate
+expect_nonzero "no confirmed termination"
+expect_fleet_count "no confirmed termination" 1
+expect_run_count "no on-demand purchase without confirmed termination" 0
+expect_terminations "terminate once when both waits fail" 1
+clear_faults
 unset EC2_FLEET_READY_TIMEOUT
 
 # A refused create-fleet or run-instances call launched nothing: the lookup finds no

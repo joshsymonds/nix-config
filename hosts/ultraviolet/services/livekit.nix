@@ -1,7 +1,7 @@
 # LiveKit — the self-hosted SFU carrying voice between browser clients and
 # the Mentat voice agent. Tailnet-only by construction: signaling is
 # loopback-bound behind `tailscale serve`, media is firewalled to
-# tailscale0, and ICE advertises nothing but the 100.x address.
+# tailscale0, and ICE gathers candidates only on the Tailscale interface.
 {
   pkgs,
   config,
@@ -62,18 +62,12 @@ in {
         # to have any effect.
         use_external_ip = false;
         node_ip = tailnetIPv4;
-        # node_ip alone does not stop candidate gathering on other
-        # interfaces: first live test (2026-08-19) showed the server pairing
-        # against LAN IPv6 ULAs and the client's public srflx (a NAT hairpin
-        # that never answers) while ICE failed to converge. Gather on the
-        # tailnet interface only — plus loopback, which the co-located
-        # mentat-voice agent needs for its own media (its data channels died
-        # in the same test).
-        interfaces.includes = [
-          "tailscale0"
-          "lo"
-        ];
-        enable_loopback_candidate = true;
+        # With both lo and tailscale0, LiveKit can bind UDP to 127.0.0.1
+        # while advertising the tailnet IP for that port. The local agent
+        # can reach this host's own tailnet IP directly. Only signaling
+        # needs the loopback listener above.
+        interfaces.includes = ["tailscale0"];
+        enable_loopback_candidate = false;
       };
     };
   };

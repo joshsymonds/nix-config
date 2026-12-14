@@ -33,6 +33,7 @@ CASES = (
     "test_pinned_ha_owner_and_verified_start", "test_only_living_room_route",
     "test_no_provider_dispatch_or_recording", "test_local_playback_and_mic_overlap",
     "test_stop_preserves_mute_and_alarms", "test_abort_and_recovery",
+    "test_late_probe_audio_does_not_block_readmission",
 )
 
 
@@ -373,7 +374,7 @@ class Probe(unittest.IsolatedAsyncioTestCase):
         self.assertNotEqual(first.wake_id, self.r.admission.wake_id)
         self.assertFalse(self.r.active)
         await self.audio(b"ab")
-        self.assertEqual(self.sat._audio_queue.get_nowait(), b"ab")
+        self.assertTrue(self.sat._audio_queue.empty())
         self.assertEqual(self.session.cleanup(self.id, 900000000), recovery)
         with self.assertRaises(RuntimeError):
             await self.arm()
@@ -390,6 +391,55 @@ class Probe(unittest.IsolatedAsyncioTestCase):
         self.assertIs(self.hass.async_add_executor_job.call_args.args[0], self.controller)
         self.assertTrue(pending.cancelled())
         self.assertFalse(self.data.disconnect_callbacks)
+        start = self.spy(self.sat, "handle_pipeline_start", return_value=0)
+        await self.request()
+        start.assert_awaited_once()
+        await self.audio(b"ab")
+        self.assertEqual(self.sat._audio_queue.get_nowait(), b"ab")
+
+    async def test_late_probe_audio_does_not_block_readmission(self):
+        async def late_callbacks():
+            await self.audio(b"late")
+            await self.request(start=False)
+            self.assertTrue(self.sat._audio_queue.empty())
+            self.assertFalse(self.r.prefix)
+            self.assertTrue(self.r.frames.empty())
+
+        await self.accept()
+        cleanup = asyncio.create_task(self.r.cleanup(self.id, 900000000))
+        await asyncio.sleep(0)
+        self.r.clock.monotonic_ns.return_value = 101
+        await self.wake()
+        self.assertTrue((await cleanup).assist_verified)
+        await late_callbacks()
+
+        installed = self.session.inspect()
+        self.session.check(ha.EXPECTED, installed)
+        self.id = uuid4()
+        self.r.clock.monotonic_ns.return_value = 102
+        self.verify.reset_mock()
+        accepted = await self.accept()
+        self.assertEqual(accepted.attempt_id, self.id)
+        self.verify.assert_awaited_with(bytes(57600))
+        self.assertTrue(self.r.frames.empty())
+        await self.audio(b"new!")
+        frame = self.session.microphone(accepted, 8192, 900000000)
+        self.assertEqual((frame.sequence, bytes(frame.samples)), (0, b"new!"))
+
+        with self.assertLogs(ha._LOG, "CRITICAL"):
+            await self.request(start=False)
+        self.assertFalse(self.r.recovery.assist_verified)
+        await late_callbacks()
+
+        start = self.spy(self.sat, "handle_pipeline_start", return_value=0)
+        await self.request()
+        self.assertEqual(start.await_args.args[4].audio_bytes, 48000)
+        await self.audio(b"ordinary")
+        await self.request(start=False)
+        with self.assertRaises(RuntimeError):
+            self.session.inspect()
+        self.assertEqual(self.sat._audio_queue.get_nowait(), b"ordinary")
+        self.assertIsNone(self.sat._audio_queue.get_nowait())
 
 
 if __name__ == "__main__":
@@ -397,4 +447,4 @@ if __name__ == "__main__":
     result = unittest.TextTestRunner(stream=sys.stdout, verbosity=2).run(suite)
     if not result.wasSuccessful() or result.skipped or result.testsRun != len(CASES):
         sys.exit(1)
-    print("All six HA checks passed with zero skips")
+    print("All seven HA checks passed with zero skips")

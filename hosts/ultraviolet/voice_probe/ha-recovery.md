@@ -107,9 +107,13 @@ while the controller is blocked. If anything is unexpected, **physically mute
 and hold**. Do not send another command or change a timer, alarm or volume.
 The HA loop independently expires admission within 30 seconds, a candidate
 within 1.85 seconds and an admitted session within 15 seconds. Disconnect,
-controller exit and errors also revoke it. The hook drops queued audio,
-ends the claimed voice run and delegates subsequent requests to the exact
-original HA handlers. It never changes the selected pipeline or wake words.
+controller exit and errors also revoke it. The hook clears only probe buffers and
+ends the claimed voice run. After abort or verified handback, it ignores
+late audio and stop callbacks until a fresh ordinary start on the original
+subscription. HA then receives the start with wake pre-roll and subsequent
+audio and stop callbacks. The selected pipeline and wake words stay unchanged.
+Inspection requires an empty HA queue. Cleanup never drains it to allow
+another probe.
 
 Normally call cleanup in finally with time for a handback wake. Wait for
 the handback prompt and idle media, then say only a fresh Hey Google.

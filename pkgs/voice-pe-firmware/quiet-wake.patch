@@ -1,0 +1,54 @@
+--- a/home-assistant-voice.yaml
++++ b/home-assistant-voice.yaml
+@@ -1818,25 +1818,25 @@
+                                 id: external_media_player
+                           # Start the voice assistant and play the wake sound, if enabled
+                           else:
++                            # STT_START lights the ring after HA accepts. Without
++                            # verification, skip both chime and start for Hey Google.
+                             - if:
+                                 condition:
+-                                  lambda: return id(va).is_wake_word_audio_active();
++                                  lambda: return wake_word != "Hey Google" || id(va).is_wake_word_audio_active();
+                                 then:
+-                                  - lambda: id(voice_assistant_phase) = ${voice_assist_waiting_for_command_phase_id};
+-                                  - script.execute: control_leds
+-                            - if:
+-                                condition:
+-                                  and:
+-                                    - switch.is_on: wake_sound
+-                                    - lambda: return !id(va).is_wake_word_audio_active();
+-                                then:
+-                                  - script.execute:
+-                                      id: play_sound
+-                                      priority: true
+-                                      sound_file: "wake_word_triggered_sound"
+-                                  - delay: 300ms
+-                            - voice_assistant.start:
+-                                wake_word: !lambda return wake_word;
++                                  - if:
++                                      condition:
++                                        and:
++                                          - switch.is_on: wake_sound
++                                          - lambda: return !id(va).is_wake_word_audio_active();
++                                      then:
++                                        - script.execute:
++                                            id: play_sound
++                                            priority: true
++                                            sound_file: "wake_word_triggered_sound"
++                                        - delay: 300ms
++                                  - voice_assistant.start:
++                                      wake_word: !lambda return wake_word;
+
+ select:
+   - platform: template
+@@ -1921,6 +1921,9 @@
+               decibel_reduction: 20  # Number of dB quieter; higher implies more quiet, 0 implies full volume
+               duration: 0.0s         # The duration of the transition (default is no transition)
+   on_wake_word_detected:
++    # A continued conversation starts another STT run without a fresh detection.
++    # Do not label that run as a new, unverified wake.
++    - lambda: id(va).set_wake_word("");
+     - if:
+         condition:
+           lambda: return id(va).is_wake_word_audio_active();

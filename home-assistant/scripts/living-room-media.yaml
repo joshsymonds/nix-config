@@ -1,0 +1,193 @@
+olive_rainforest:
+  alias: Play Olive's rainforest music
+  description: >-
+    Play Olive's Rainforest Sounds playlist on Whole House. Use for Olive's
+    or Olivia's rainforest music, including requests without a player name.
+  mode: single
+  sequence:
+    - action: music_assistant.play_media
+      target:
+        entity_id: media_player.whole_house
+      data:
+        media_id: "builtin://playlist/Olive's Rainforest Music"
+        media_type: playlist
+        enqueue: replace
+
+living_room_tv:
+  alias: Living room TV and receiver
+  description: >-
+    Use for any request to watch Apple TV or use the Steam Machine (Steam Deck)
+    in the living room. One call powers on the TV and receiver, selects the
+    requested input and corrects input changes for ten seconds. Off shuts down
+    the TV system. Does not boot the gaming computer.
+  mode: restart
+  fields:
+    source:
+      name: TV input or power off
+      required: true
+      selector:
+        select:
+          options:
+            - Steam Machine
+            - Apple TV
+            - "Off"
+  sequence:
+    # A new command supersedes the previous selection, even during startup.
+    - action: script.turn_off
+      target:
+        entity_id: script.living_room_hold_tv_input
+    - variables:
+        tv: media_player.lg_webos_tv_oled65g2pua
+        avr: media_player.denon_avr_x1700h
+        apple: media_player.living_room_apple_tv
+        inputs:
+          Steam Machine: Steam Deck
+          Apple TV: Apple TV
+    - if: "{{ source == 'Off' }}"
+      then:
+        # LG power-off normally puts both HDMI devices in standby via CEC.
+        - if: "{{ is_state(tv, 'on') }}"
+          then:
+            - action: media_player.turn_off
+              target:
+                entity_id: "{{ tv }}"
+        - wait_template: "{{ not is_state(avr, 'on') or is_state_attr(avr, 'source', 'WiiM') }}"
+          timeout: "00:00:05"
+        - if: "{{ is_state(avr, 'on') and state_attr(avr, 'source') in inputs.values() }}"
+          then:
+            - action: media_player.turn_off
+              target:
+                entity_id: "{{ avr }}"
+        - stop: TV off
+    - variables:
+        receiver_input: "{{ inputs[source] }}"
+    - if: "{{ not is_state(tv, 'on') }}"
+      then:
+        - action: media_player.turn_on
+          target:
+            entity_id: "{{ tv }}"
+    - if: "{{ source == 'Apple TV' and is_state(apple, 'off') }}"
+      then:
+        - action: media_player.turn_on
+          target:
+            entity_id: "{{ apple }}"
+    # Repeating power-on to an active Denon costs five seconds. Always send
+    # it on a cold start because the receiver can report on in standby.
+    - if: "{{ not is_state(tv, 'on') or not is_state(avr, 'on') }}"
+      then:
+        - action: media_player.turn_on
+          target:
+            entity_id: "{{ avr }}"
+    - wait_template: "{{ is_state(tv, 'on') and is_state(avr, 'on') }}"
+      timeout: "00:00:30"
+      continue_on_timeout: false
+    # Both devices feed HDMI 2 via the Denon. The LG's Apple TV source is an app.
+    - if: "{{ not is_state_attr(tv, 'app_id', 'com.webos.app.hdmi2') }}"
+      then:
+        - action: media_player.select_source
+          target:
+            entity_id: "{{ tv }}"
+          data:
+            source: AVR-X1700H
+    - if: "{{ not is_state_attr(avr, 'source', receiver_input) }}"
+      then:
+        - action: media_player.select_source
+          target:
+            entity_id: "{{ avr }}"
+          data:
+            source: "{{ receiver_input }}"
+    # Let Assist finish and accept another command while CEC settles.
+    - action: script.turn_on
+      target:
+        entity_id: script.living_room_hold_tv_input
+      data:
+        variables:
+          receiver_input: "{{ receiver_input }}"
+
+living_room_hold_tv_input:
+  alias: Keep the requested Denon input during HDMI startup
+  mode: restart
+  sequence:
+    - variables:
+        avr: media_player.denon_avr_x1700h
+        deadline: "{{ now().timestamp() + 10 }}"
+    - condition: template
+      value_template: "{{ receiver_input in ['Steam Deck', 'Apple TV'] }}"
+    - repeat:
+        while: >-
+          {{ now().timestamp() < deadline and is_state(avr, 'on')
+             and is_state('media_player.lg_webos_tv_oled65g2pua', 'on') }}
+        sequence:
+          # A direct HA input command is intentional. CEC only changes state.
+          - wait_for_trigger:
+              - trigger: event
+                event_type: call_service
+                event_data:
+                  domain: media_player
+                  service: select_source
+              - trigger: state
+                entity_id: media_player.denon_avr_x1700h
+                attribute: source
+            timeout:
+              milliseconds: "{{ clamp((deadline - now().timestamp()) * 1000, 1, 1000) | int }}"
+          - if: >-
+              {{ wait.trigger is not none and wait.trigger.platform == 'event'
+                 and avr in wait.trigger.event.data.service_data.get('entity_id', [])
+                 and wait.trigger.event.data.service_data.get('source') != receiver_input }}
+            then:
+              - stop: Another command selected a different Denon input
+          - if: >-
+              {{ now().timestamp() < deadline and is_state(avr, 'on')
+                 and is_state('media_player.lg_webos_tv_oled65g2pua', 'on')
+                 and not is_state_attr(avr, 'source', receiver_input) }}
+            then:
+              - action: media_player.select_source
+                target:
+                  entity_id: "{{ avr }}"
+                data:
+                  source: "{{ receiver_input }}"
+
+living_room_volume:
+  alias: Adjust TV or music volume
+  description: >-
+    Raise or lower the TV volume on the Denon, or adjust the music currently
+    playing. The music group takes precedence over its individual speakers.
+  mode: queued
+  fields:
+    audio:
+      name: Audio to adjust
+      required: true
+      selector:
+        select:
+          options: [TV, music]
+    direction:
+      name: Direction
+      required: true
+      selector:
+        select:
+          options: [up, down]
+  sequence:
+    - variables:
+        avr: media_player.denon_avr_x1700h
+        music: >-
+          {{ ['media_player.whole_house', 'media_player.living_room_ma',
+              'media_player.living_room', 'media_player.gnomon']
+             | select('is_state', 'playing') | first | default('') }}
+    - choose:
+        - conditions: >-
+            {{ audio == 'TV' and is_state(avr, 'on')
+               and not is_state_attr(avr, 'source', 'WiiM')
+               and state_attr(avr, 'volume_level') is number }}
+          sequence:
+            # The Denon maps 0.01 to 1 dB. Keep changes small.
+            - action: media_player.volume_set
+              target:
+                entity_id: "{{ avr }}"
+              data:
+                volume_level: >-
+                  {{ clamp(state_attr(avr, 'volume_level') + (0.02 if direction == 'up' else -0.02), 0, 0.98) | round(2) }}
+        - conditions: "{{ audio == 'music' and music != '' }}"
+          sequence:
+            - action: "media_player.volume_{{ direction }}"
+              target:
+                entity_id: "{{ music }}"

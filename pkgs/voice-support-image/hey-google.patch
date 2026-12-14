@@ -1,0 +1,144 @@
+--- a/voice/ctc_wake.py
++++ b/voice/ctc_wake.py
+@@ -152,6 +152,10 @@
+
+     def __init__(self, model: CtcModel, wake_words: dict[str, WakeWordCtc]) -> None:
+         self.model = model
++        # A veto only. Keep this out of WAKE_WORDS: that path can rescue
++        # Kaldi rejections and changes the command boundary.
++        self.google_ratio = WakeRatio("hey google")
++        self.google_ratio.train(model)
+         self.wake_words = wake_words
+         self._ratios: dict[str, WakeRatio] = {}
+         self._placers: dict[str, WakeVerifier] = {}
+@@ -174,6 +178,9 @@
+         model.warm_up()
+         release_memory()
+         return cls(model, {w: WAKE_WORDS[w] for w in wake_ids if w in WAKE_WORDS})
++
++    async def google_score(self, pcm: bytes) -> float | None:
++        return await self._in_thread("Hey Google confirmation", self.google_ratio.score, pcm)
+
+     def knows(self, wake_id: str) -> bool:
+         return wake_id in self._placers
+--- a/voice/verify.py
++++ b/voice/verify.py
+@@ -60,7 +60,9 @@
+     None leaves the boundary where the satellite put it."""
+
+     detail: dict[str, Any] = field(default_factory=dict)
+-    """Scores and timings for the log. Nothing branches on it."""
++    """Decoder scores and timings, including the margin for confirmation."""
++
++    hey_google_verified: bool = False
+
+
+ @dataclass(frozen=True)
+--- a/voice/wake_kaldi.py
++++ b/voice/wake_kaldi.py
+@@ -44,6 +44,7 @@
+ import asyncio
+ import hashlib
+ import logging
++import math
+ import shutil
+ import tempfile
+ import wave
+@@ -276,7 +277,45 @@
+             raise
+         if isinstance(verdict, Verdict):
+             self._drop(speculative)
++            if wake.id == "hey_google" and verdict.accepted:
++                return await self._confirm_google(request, verdict, pcm, final)
+         return verdict
++
++    async def _confirm_google(
++        self, request: VerifyRequest, verdict: Verdict, pcm: bytes, final: bool
++    ) -> Verdict | MoreAudio:
++        """Confirm borderline Kaldi accepts on the original detection window."""
++        def reject(reason: str) -> Verdict:
++            return replace(verdict, accepted=False, reason=reason)
++
++        margin = verdict.detail.get("confusable_margin")
++        if (
++            verdict.reason
++            or not verdict.wake_word_audio_ms
++            or margin is None
++            or not math.isfinite(margin)
++            or margin < 0
++        ):
++            return reject("unverified")
++        if margin > 0.01:
++            # These scores depend on a full 1.5 s pre-roll AND 100 ms of
++            # command audio. Never substitute the end of a shifted Kaldi retry.
++            end = ms_to_bytes(request.wake_word_audio_ms)
++            start = end - ms_to_bytes(1500)
++            stop = end + ms_to_bytes(100)
++            if start < 0 or self.ctc is None:
++                return reject("confirmation_unavailable")
++            if len(pcm) < stop:
++                if final:
++                    return reject("short_audio")
++                return MoreAudio(ms=math.ceil((stop - len(pcm)) / ms_to_bytes(1)))
++            score = await self.ctc.google_score(pcm[start:stop])
++            if score is None or not math.isfinite(score):
++                return reject("confirmation_unavailable")
++            verdict.detail["google_ctc_score"] = float(score)
++            if score > 0.70:
++                return reject("google_ctc")
++        return replace(verdict, hey_google_verified=True)
+
+     async def _judged(
+         self,
+--- a/voice/protocol.py
++++ b/voice/protocol.py
+@@ -130,6 +130,7 @@
+
+     wake_word_phrase: str
+     wake_word_audio_ms: int
++    hey_google_verified: bool = False
+
+     def to_json(self) -> dict[str, Any]:
+         return {
+@@ -137,6 +138,7 @@
+             "wake_word_output": {
+                 "wake_word_phrase": self.wake_word_phrase,
+                 "wake_word_audio_ms": self.wake_word_audio_ms,
++                **({"hey_google_verified": True} if self.hey_google_verified else {}),
+             },
+         }
+
+--- a/voice/server.py
++++ b/voice/server.py
+@@ -7,7 +7,7 @@
+ keeps arriving, so the handler does nothing but drain the socket and
+ ``_Run`` consumes the buffer behind it.
+
+-Every failure path accepts the detection -- an unparseable message, a decode
++Except for Hey Google, every failure path accepts the detection -- an unparseable message, a decode
+ that raises or overruns -- because wrongly accepting costs one unwanted
+ command and wrongly refusing costs a device that no longer answers its name.
+ Only a verifier that ran and said no refuses -- or another satellite that
+@@ -398,6 +398,14 @@
+                 wake_word_audio_ms=start.wake_word_audio_ms,
+             )
+             verdict = await self._judge_unless_decided(utterance, key, request)
++            # Do not let upstream error/timeout fallbacks win arbitration.
++            if (
++                wake_word_id == "hey_google"
++                and verdict is not None
++                and verdict.accepted
++                and not verdict.hey_google_verified
++            ):
++                verdict = Verdict(False, reason=verdict.reason or "unverified")
+             if self.recording is not None:
+                 self.recording.verdict = verdict
+             if verdict is None:
+@@ -428,6 +436,7 @@
+                     start.wake_word_audio_ms
+                     if verdict.wake_word_audio_ms is None
+                     else verdict.wake_word_audio_ms,
++                    hey_google_verified=verdict.hey_google_verified,
+                 )
+             )
+         else:

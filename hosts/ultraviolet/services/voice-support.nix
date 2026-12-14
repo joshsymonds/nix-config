@@ -1,6 +1,6 @@
 # Voice Support: OHF-Voice's app-voice-support with a "Hey Google" wake word, run as a container
-# on loopback. Home Assistant's voice_support integration points at 127.0.0.1:10900 and fails open
-# after 2 s.
+# on loopback. Home Assistant's voice_support integration points at 127.0.0.1:10900 and waits up to
+# 2 s. The HA patch requires explicit confirmation for Hey Google before cloud STT.
 #
 # The image is built and loaded by voice-support-image from vermissian, and must be loaded before
 # this config is switched to. The container never pulls: `nix run .#voice-support-image -- load`

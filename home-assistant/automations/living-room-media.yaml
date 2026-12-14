@@ -1,0 +1,79 @@
+# The LG cannot receive webOS commands while asleep. Register its wired MAC
+# as the turn-on action so both Assist and the media player card can wake it.
+- id: living_room_tv_wake
+  alias: "Living room: Wake the LG TV"
+  triggers:
+    - trigger: webostv.turn_on
+      options:
+        entity_id: media_player.lg_webos_tv_oled65g2pua
+  actions:
+    - action: wake_on_lan.send_magic_packet
+      data:
+        mac: "ac:5a:f0:fa:be:76"
+        broadcast_address: "172.31.0.255"
+
+# Resolve these phrases locally before generic media search or Mentat.
+- id: living_room_voice_media
+  alias: "Living room: Voice control for TV and music"
+  mode: parallel
+  triggers:
+    - trigger: conversation
+      id: rainforest
+      command:
+        - "[please] play (Olive's|Olives|Olivia's|Olivias) (rainforest|rain forest) (music|sounds|playlist) [on [the] whole house] [please]"
+        - "[please] play [the] (rainforest|rain forest) (music|sounds) for (Olive|Olivia) [please]"
+    - trigger: conversation
+      id: Steam Machine
+      command:
+        - "[please] (turn on|start|switch on) [the] [living room] (TV|television) (on|to|and [then] (switch|change|set) [inputs|input] to) [the] (Steam Machine|Steam Deck) [input] [please]"
+        - "[please] (switch|change|set) [[the] (TV|television)] [inputs|input] to [the] (Steam Machine|Steam Deck) [input] [please]"
+    - trigger: conversation
+      id: Apple TV
+      command:
+        - "[please] (turn on|start|switch on) [the] [living room] (TV|television) (on|to|and [then] (switch|change|set) [inputs|input] to) [the] Apple TV [input] [please]"
+        - "[please] (switch|change|set) [[the] (TV|television)] [inputs|input] to [the] Apple TV [input] [please]"
+        - "[please] (turn on|start) [the] Apple TV [please]"
+    - trigger: conversation
+      id: "Off"
+      command:
+        - "[please] (turn|switch|shut) off [the] [living room] (TV|television) [please]"
+        - "[please] (turn|switch|shut) [the] [living room] (TV|television) off [please]"
+    - trigger: conversation
+      id: TV_up
+      command:
+        - "[please] (raise|increase|turn up) [the] (TV|television) [volume] [please]"
+        - "[please] turn [the] (TV|television) [volume] up [please]"
+        - "[please] (raise|increase|turn up) [the] volume (on|of) [the] (TV|television) [please]"
+    - trigger: conversation
+      id: TV_down
+      command:
+        - "[please] (lower|decrease|turn down) [the] (TV|television) [volume] [please]"
+        - "[please] turn [the] (TV|television) [volume] down [please]"
+        - "[please] (lower|decrease|turn down) [the] volume (on|of) [the] (TV|television) [please]"
+    - trigger: conversation
+      id: music_up
+      command:
+        - "[please] (raise|increase|turn up) [the] music [volume] [please]"
+        - "[please] turn [the] music [volume] up [please]"
+        - "[please] (raise|increase|turn up) [the] volume (on|of) [the] music [please]"
+    - trigger: conversation
+      id: music_down
+      command:
+        - "[please] (lower|decrease|turn down) [the] music [volume] [please]"
+        - "[please] turn [the] music [volume] down [please]"
+        - "[please] (lower|decrease|turn down) [the] volume (on|of) [the] music [please]"
+  actions:
+    - choose:
+        - conditions: "{{ trigger.id == 'rainforest' }}"
+          sequence:
+            - action: script.olive_rainforest
+        - conditions: "{{ trigger.id in ['Steam Machine', 'Apple TV', 'Off'] }}"
+          sequence:
+            - action: script.living_room_tv
+              data:
+                source: "{{ trigger.id }}"
+      default:
+        - action: script.living_room_volume
+          data:
+            audio: "{{ trigger.id.split('_')[0] }}"
+            direction: "{{ trigger.id.split('_')[1] }}"

@@ -1,0 +1,45 @@
+--- a/homeassistant/components/voice_support/client.py
++++ b/homeassistant/components/voice_support/client.py
+@@ -128,6 +128,8 @@
+
+     wake_word_audio_ms: int
+     """The verified boundary replaces the satellite detection time."""
++
++    hey_google_verified: bool = False
+
+
+ @dataclass(frozen=True)
+@@ -262,7 +264,9 @@
+
+         if event_type == "wake-word-end":
+             output = event["wake_word_output"]
+-            self.wake_word = WakeWordAccepted(output["wake_word_audio_ms"])
++            self.wake_word = WakeWordAccepted(
++                output["wake_word_audio_ms"], output.get("hey_google_verified") is True
++            )
+             self._wake_word_known.set()
+         elif event_type == "wake-word-rejected":
+             output = event["wake_word_output"]
+--- a/homeassistant/components/assist_pipeline/default_pipeline.py
++++ b/homeassistant/components/assist_pipeline/default_pipeline.py
+@@ -1335,6 +1335,20 @@
+             if (self.host.start_stage == PipelineStage.STT) and (
+                 request.wake_word_phrase is not None
+             ):
++                # Only the patched Voice Support service confirms Hey Google.
++                # A timeout, missing pre-roll or legacy fail-open answer must
++                # end the run before the STT provider sees any audio.
++                phrase = request.wake_word_phrase.casefold().replace("-", " ").replace("_", " ")
++                if phrase.split() == ["hey", "google"] and not (
++                    request.wake_word_audio_ms is not None
++                    and request.wake_word_audio_ms > 0
++                    and isinstance(wake_word_verdict, voice_support.WakeWordAccepted)
++                    and wake_word_verdict.hey_google_verified
++                    and wake_word_verdict.wake_word_audio_ms > 0
++                ):
++                    if not isinstance(wake_word_verdict, voice_support.WakeWordRejected):
++                        wake_word_verdict = voice_support.WakeWordRejected("unverified")
++                    wake_word_audio_ms = request.wake_word_audio_ms or 0
+                 if wake_word_audio_ms is not None:
+                     if not self._accept_wake_word_audio(
+                         request.wake_word_phrase,

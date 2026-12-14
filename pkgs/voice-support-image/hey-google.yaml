@@ -15,8 +15,8 @@
 # pronounce. "googly" and "gargle" are not in the lexicon, so they have pronunciations below, in
 # the phone set of nonsilence_phones.txt and written like the lexicon's "giggly" and "goodly".
 #
-# Nothing here has been run against recordings. Whether these are the right rivals for "hey google"
-# is for the first live tests to show.
+# Keep the initial Kaldi thresholds. hey-google.patch checks ambiguous accepts with
+# Parakeet and preserves the Kaldi command boundary.
 
 model: en_US-rhasspy
 description: Hey Google

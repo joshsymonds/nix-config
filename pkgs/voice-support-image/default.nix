@@ -9,7 +9,7 @@
 # Release step 2 is `nix run .#voice-support-image -- load`. The tag must be loaded on ultraviolet
 # before ultraviolet's update, because its container never pulls.
 #
-# The image reference depends only on the pinned revision and on ./hey-google.yaml, so a nixpkgs
+# The image reference depends only on the pinned revision and the Hey Google config and patch, so a nixpkgs
 # bump does not change it. ultraviolet's module reads it as `.passthru.imageRef` without building
 # anything.
 {
@@ -32,11 +32,15 @@
 
   heyGoogle = ./hey-google.yaml;
 
+  googlePatch = ./hey-google.patch;
+  digest = builtins.hashString "sha256" (builtins.readFile heyGoogle + builtins.readFile googlePatch);
+
   # The build context: upstream's voice_support/, with hey_google merged under wake_words in its
-  # wake.yaml. The Dockerfile and every other file are upstream's, unchanged.
+  # wake.yaml. The patch adds the local CTC check and explicit confirmation to HA.
   context = runCommand "voice-support-context-${builtins.substring 0 7 rev}" {nativeBuildInputs = [yq-go];} ''
     cp -r ${upstream}/voice_support $out
     chmod -R u+w $out
+    patch -d "$out" -p1 --fuzz=0 < ${googlePatch}
 
     present=$(yq '.wake_words | has("hey_google")' $out/wake.yaml)
     if [ "$present" != false ]; then
@@ -54,7 +58,7 @@
     done
   '';
 
-  imageRef = "localhost/voice-support:${builtins.substring 0 7 rev}-${builtins.substring 0 12 (builtins.hashString "sha256" (builtins.readFile heyGoogle))}";
+  imageRef = "localhost/voice-support:${builtins.substring 0 7 rev}-${builtins.substring 0 12 digest}";
 in
   writeShellApplication {
     name = "voice-support-image";

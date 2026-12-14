@@ -53,6 +53,7 @@
     mkdir -p $out/wake_words
     cp ${firmwareSrc}/home-assistant-voice.yaml $out/
     chmod u+w $out/home-assistant-voice.yaml
+    patch -d "$out" -p1 --fuzz=0 < ${./quiet-wake.patch}
     substituteInPlace $out/home-assistant-voice.yaml --replace-fail \
       '  - source:
           type: git
@@ -123,7 +124,9 @@
       mkdir -p "$work"
       # Refresh the config from the store, keeping ESPHome's build cache (.esphome) between runs.
       # No owner/group: inside the FHS sandbox the store's group maps to an id rsync can't set.
-      rsync -rltp --delete --chmod=u+w --exclude .esphome ${configTree}/ "$work/"
+      # Nix store timestamps are fixed. Equal-length edits (such as a version bump)
+      # would otherwise leave stale YAML or model files in the build directory.
+      rsync -rltp --checksum --delete --chmod=u+w --exclude .esphome ${configTree}/ "$work/"
       cd "$work"
       # The host's global git config can rewrite clone URLs (insteadOf), which breaks ESPHome's https
       # clones of external components inside this sandbox. Build without it.

@@ -584,6 +584,8 @@ in {
   services.home-assistant = {
     enable = true;
     package = haPkgs.home-assistant.overrideAttrs (old: {
+      patches = (old.patches or []) ++ [./hey-google-verification.patch];
+
       # ElevenLabs Scribe v3 (Nov 2026) isn't in the integration's hard-coded speech-to-text model
       # list yet, so the options form can't select it. The integration hands the chosen ID to
       # ElevenLabs' batch endpoint unchanged, so adding it to the list is the whole change.
@@ -682,6 +684,7 @@ in {
       # Local media integration
       "jellyfin" # Your Jellyfin server
       "webostv" # LG WebOS TV control
+      "wake_on_lan" # The living room TV sleeps with its network API offline
       "denonavr" # Denon/Marantz AVR receivers
       "radarr" # Movie collection manager
       "sonarr" # TV show collection manager
@@ -726,6 +729,7 @@ in {
     config = {
       # Basic configuration
       default_config = {};
+      wake_on_lan = {};
 
       homeassistant = {
         name = "Home";

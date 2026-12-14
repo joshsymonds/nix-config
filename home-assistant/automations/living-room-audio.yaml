@@ -9,6 +9,12 @@
       entity_id: media_player.living_room
       to: playing
   actions:
+    # New playback supersedes a TV request, including any pending HDMI correction.
+    - action: script.turn_off
+      target:
+        entity_id:
+          - script.living_room_tv
+          - script.living_room_hold_tv_input
     # Power on unconditionally: the Denon's network side can keep reporting "on" while the
     # unit sits in standby, and PWON on a receiver that is already on is a no-op.
     - action: media_player.turn_on

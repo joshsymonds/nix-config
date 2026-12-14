@@ -29,7 +29,7 @@ async def check(hass):
         ("Play Olive's rainforest music", "rainforest"),
         ("Play Olive’s rain forest music on Whole House", "rainforest"),
         ("Start the TV on the Steam Machine input", "Steam Machine"),
-        ("Turn on the TV and then switch inputs to Steam Deck", "Steam Machine"),
+        ("Turn on the TV and then switch inputs to Steam Machine", "Steam Machine"),
         ("Start the TV and switch to the Apple TV", "Apple TV"),
         ("Switch inputs to the Apple TV", "Apple TV"),
         ("Turn the TV off", "Off"),
@@ -40,6 +40,7 @@ async def check(hass):
     ]:
         result = recognize(phrase, intents)
         assert result and result.intent.name == expected, phrase
+    assert recognize("Switch to Steam Deck", intents) is None
 
     calls = []
 
@@ -89,8 +90,15 @@ async def check(hass):
     hold = scripts["living_room_hold_tv_input"]
     hold["sequence"] = await async_validate_actions_config(hass, hold["sequence"])
     hass.services.async_register("media_player", "select_source", record)
-    hass.states.async_set("media_player.lg_webos_tv_oled65g2pua", "on")
+    hass.services.async_register("script", "turn_off", record)
+    hass.services.async_register("script", "turn_on", record)
+    hass.states.async_set(
+        "media_player.lg_webos_tv_oled65g2pua", "on", {"app_id": "com.webos.app.hdmi2"}
+    )
     hass.states.async_set(denon, "on", {"source": "Apple TV"})
+    await run("living_room_tv", source="Steam Machine")
+    assert calls[1] == ("select_source", {"entity_id": [denon], "source": "Steam Machine"})
+    assert calls[2][1]["variables"] == {"receiver_input": "Steam Machine"}
     listeners = hass.bus.async_listeners().get("call_service", 0)
 
     async def wait_for_watch(expected_calls):
@@ -103,15 +111,15 @@ async def check(hass):
 
     task = asyncio.create_task(run("living_room_hold_tv_input", receiver_input="Apple TV"))
     await wait_for_watch(0)
-    hass.states.async_set(denon, "on", {"source": "Steam Deck"})
+    hass.states.async_set(denon, "on", {"source": "Steam Machine"})
     await wait_for_watch(1)
     assert calls == [("select_source", {"entity_id": [denon], "source": "Apple TV"})]
     await hass.services.async_call(
         "media_player", "select_source",
-        {"entity_id": denon, "source": "Steam Deck"}, blocking=True,
+        {"entity_id": denon, "source": "Steam Machine"}, blocking=True,
     )
     await asyncio.wait_for(task, timeout=2)
-    assert len(calls) == 2 and calls[-1][1]["source"] == "Steam Deck"
+    assert len(calls) == 2 and calls[-1][1]["source"] == "Steam Machine"
 
 
 async def main():

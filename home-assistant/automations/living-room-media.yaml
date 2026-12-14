@@ -25,8 +25,8 @@
     - trigger: conversation
       id: Steam Machine
       command:
-        - "[please] (turn on|start|switch on) [the] [living room] (TV|television) (on|to|and [then] (switch|change|set) [inputs|input] to) [the] (Steam Machine|Steam Deck) [input] [please]"
-        - "[please] (switch|change|set) [[the] (TV|television)] [inputs|input] to [the] (Steam Machine|Steam Deck) [input] [please]"
+        - "[please] (turn on|start|switch on) [the] [living room] (TV|television) (on|to|and [then] (switch|change|set) [inputs|input] to) [the] Steam Machine [input] [please]"
+        - "[please] (switch|change|set) [[the] (TV|television)] [inputs|input] to [the] Steam Machine [input] [please]"
     - trigger: conversation
       id: Apple TV
       command:

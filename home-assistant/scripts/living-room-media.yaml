@@ -16,7 +16,7 @@ olive_rainforest:
 living_room_tv:
   alias: Living room TV and receiver
   description: >-
-    Use for any request to watch Apple TV or use the Steam Machine (Steam Deck)
+    Use for any request to watch Apple TV or use the Steam Machine
     in the living room. One call powers on the TV and receiver, selects the
     requested input and corrects input changes for ten seconds. Off shuts down
     the TV system. Does not boot the gaming computer.
@@ -40,9 +40,7 @@ living_room_tv:
         tv: media_player.lg_webos_tv_oled65g2pua
         avr: media_player.denon_avr_x1700h
         apple: media_player.living_room_apple_tv
-        inputs:
-          Steam Machine: Steam Deck
-          Apple TV: Apple TV
+        inputs: [Steam Machine, Apple TV]
     - if: "{{ source == 'Off' }}"
       then:
         # LG power-off normally puts both HDMI devices in standby via CEC.
@@ -53,14 +51,14 @@ living_room_tv:
                 entity_id: "{{ tv }}"
         - wait_template: "{{ not is_state(avr, 'on') or is_state_attr(avr, 'source', 'WiiM') }}"
           timeout: "00:00:05"
-        - if: "{{ is_state(avr, 'on') and state_attr(avr, 'source') in inputs.values() }}"
+        - if: "{{ is_state(avr, 'on') and state_attr(avr, 'source') in inputs }}"
           then:
             - action: media_player.turn_off
               target:
                 entity_id: "{{ avr }}"
         - stop: TV off
-    - variables:
-        receiver_input: "{{ inputs[source] }}"
+    - condition: template
+      value_template: "{{ source in inputs }}"
     - if: "{{ not is_state(tv, 'on') }}"
       then:
         - action: media_player.turn_on
@@ -89,20 +87,20 @@ living_room_tv:
             entity_id: "{{ tv }}"
           data:
             source: AVR-X1700H
-    - if: "{{ not is_state_attr(avr, 'source', receiver_input) }}"
+    - if: "{{ not is_state_attr(avr, 'source', source) }}"
       then:
         - action: media_player.select_source
           target:
             entity_id: "{{ avr }}"
           data:
-            source: "{{ receiver_input }}"
+            source: "{{ source }}"
     # Let Assist finish and accept another command while CEC settles.
     - action: script.turn_on
       target:
         entity_id: script.living_room_hold_tv_input
       data:
         variables:
-          receiver_input: "{{ receiver_input }}"
+          receiver_input: "{{ source }}"
 
 living_room_hold_tv_input:
   alias: Keep the requested Denon input during HDMI startup
@@ -112,7 +110,7 @@ living_room_hold_tv_input:
         avr: media_player.denon_avr_x1700h
         deadline: "{{ now().timestamp() + 10 }}"
     - condition: template
-      value_template: "{{ receiver_input in ['Steam Deck', 'Apple TV'] }}"
+      value_template: "{{ receiver_input in ['Steam Machine', 'Apple TV'] }}"
     - repeat:
         while: >-
           {{ now().timestamp() < deadline and is_state(avr, 'on')

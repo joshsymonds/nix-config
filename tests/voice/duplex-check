@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+unset PYTHONOPTIMIZE
+export PYTHONNOUSERSITE=1 PYTHONPATH=hosts/ultraviolet
+[[ $# == 1 ]]
+case "$1" in
+    R10) exec python3 -B -m voice_probe check ;;
+    R9)
+        echo "Offline replay only. Ignore simulated wake prompts."
+        bash tests/voice/duplex-ha-check | awk '
+            { print }
+            /^All six HA checks passed with zero skips$/ { ha=1 }
+            /^Existing HA verification regression tests\/voice\/home_assistant.py passed$/ { pipeline=1 }
+            END { if (!ha || !pipeline) exit 1 }'
+        echo "Pinned HA spies: zero STT, conversation, TTS, intent dispatch, WAV or persistent byte writes; isolated verifier; ordinary satellite retained HA callbacks; timers and mute untouched"
+        python3 -B - <<'PY'
+import sys
+import unittest
+sys.path.insert(0, "tests/voice")
+for name in ("contract", "audio", "report", "rehearsal"):
+    suite = unittest.defaultTestLoader.loadTestsFromName("test_duplex_" + name)
+    count = suite.countTestCases()
+    result = unittest.TextTestRunner(verbosity=2).run(suite)
+    if not count or result.testsRun != count or result.skipped or not result.wasSuccessful():
+        sys.exit(1)
+    print(f"{name}: {count} passed, zero skips", flush=True)
+PY
+        ;;
+    *) exit 2 ;;
+esac

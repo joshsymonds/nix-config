@@ -41,6 +41,17 @@ in {
 
   services.livekit = {
     enable = true;
+    # Drop the override once nixpkgs includes the 1.14 security fixes.
+    package = pkgs.livekit.overrideAttrs (final: _: {
+      version = "1.14.0";
+      src = pkgs.fetchFromGitHub {
+        owner = "livekit";
+        repo = "livekit";
+        rev = "v${final.version}";
+        hash = "sha256-D1KKSnkfSazhBE6Ew/1rEDe4jz2ogz+BT7/f16pLyBE=";
+      };
+      vendorHash = "sha256-8yo4zfZ9RddZEv2MW9wV2OMWQ9n+u1au8lMG97/njOI=";
+    });
     keyFile = config.age.secrets."livekit-keys".path;
 
     # Media ports are opened on tailscale0 only, below. openFirewall would

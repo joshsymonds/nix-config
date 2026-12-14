@@ -86,7 +86,9 @@ class Route:
         self.rejected = self.stale = self.sequence = 0
         self.active = True
         self.sat._entry_data.disconnect_callbacks.add(self.abort)
-        return self.wait_wake(after, deadline)
+        pending = self.wait_wake(after, deadline)
+        _LOG.warning("Probe armed. Say only Hey Google now")
+        return pending
 
     def wait_wake(self, after, deadline):
         self.after = after

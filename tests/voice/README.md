@@ -55,3 +55,212 @@ If false accepts recur, unplug or mute the satellite and review the local
 verdict and CTC score. Rolling back the HA patch removes the requirement
 for a verified result. For a rollback, keep the satellite muted until HA,
 the image and the firmware are on compatible versions.
+
+## Duplex feasibility rehearsal (separate release step 2)
+
+**Do not follow Room trial above for this check.** No flash, activation,
+deployment, second ESPHome client, permanent pipeline change or endpoint.
+Only the existing living-room Voice PE (172.31.0.83) and foreground HA on
+ultraviolet (172.31.0.200) participate. No corrected answer is generated.
+Hardware overlap and audible stop are unknown until measured.
+
+### Release and stop authority
+
+The Director must pause and confirm **both** `mentat-353f343/house-live-worker`
+and `nix-config-2c8df73/voice-pe-duplex-adapter` before the attended step.
+Refuse the window without both confirmations. Neither checker manages pauses.
+Brief everyone first. **Press Enter in the foreground HA terminal to stop,
+physically mute and hold on any doubt.** Assign a second person to the
+switch throughout. Obtain consent, exclude bystanders, check other alarms,
+calls, players, timers and Assist are idle. Never cancel an alarm or timer,
+override mute, change a volume or send a global stop. Reserve a maintenance
+window for stopping and restarting HA. Keep mute on during startup/shutdown.
+
+On **vermissian**, as the account running the release check, use a clean
+checkout of the exact published main revision. For *every* attempt, even
+after failure, run this first. It invalidates the previous selection and
+creates independent release expectations, including twelve ordered random
+case IDs. Never reuse a selection, even on the same SHA. Supply the full
+released SHA and independently inventoried digest from
+[report.identify](../../hosts/ultraviolet/voice_probe/report.py) (SHA-256 of
+Python `json.dumps([entry_id, device_id, formatted_mac]).encode()` in HA
+registry order, lowercase colon MAC). Keep raw IDs private. Confirm HA
+2026.12.0, ESPHome 2026.11.2, API 1.19, joshsymonds.voice-pe 26.11.0-2
+and the verifier image below against inventory. See the
+[private report contract](../../hosts/ultraviolet/voice_probe/report.md).
+Here the coordinator retains Expected in a private file across machines.
+
+```sh
+set -eu
+test -z "$(git status --porcelain)"
+PYTHONPATH=hosts/ultraviolet python3 -B -m voice_probe prepare
+ssh ultraviolet 'umask 077; mkdir "$HOME/duplex-window"'
+scp ~/.voice-pe-rehearsal/current ultraviolet:duplex-window/current
+```
+
+### Ultraviolet setup and foreground command
+
+Follow **Prepare the isolated verifier** in
+[HA setup and emergency recovery](../../hosts/ultraviolet/voice_probe/ha-recovery.md)
+exactly, including the root socket, tmpfs, read-only model cache and
+networkless pinned image. Keep its terminal open. Do **not** use that
+guide's example trial.py wrapper. Use the commands below instead. Confirm
+the installed service configuration, known compatible restart path and
+a working second terminal with sudo before stopping HA.
+
+Follow [acoustic calibration](../../hosts/ultraviolet/voice_probe/acoustics.md)
+including common transients, bounded transport delay and drift, echo alignment
+and background RMS. Use a local volatile two-channel reference instrument
+with calibrated monotonic timestamps on ultraviolet. Put one mic by the unit
+and the other by the talker. Keep only the current trial in RAM. Clear after
+each assessment and on every exit. If calibration, local headphones or the
+independent timeline are unavailable, hold. Select a dedicated wired ALSA
+headphone output already accessible to hass and test it privately. Set
+`HEADPHONES` to its numeric plughw device, e.g. `plughw:2,0`. Set `APLAY`
+to the absolute installed alsa-utils aplay path. Set `REPLY` to an auditioned
+local regular WAV outside Git, 3–6 seconds of continuous speech with a
+distinct ending, canonical 44-byte header, mono signed little-endian PCM16
+at 16 kHz. Do not include a wake phrase. Use this same file for all cases.
+
+From the matching clean released checkout in a dedicated bash shell on
+ultraviolet, prepare the controller and answer pipe.
+
+```bash
+set -euo pipefail
+: "${HEADPHONES:?}" "${APLAY:?}" "${REPLY:?}"
+test -z "$(git status --porcelain)"
+d=/run/voice-probe
+test "$(hostname -s)" = ultraviolet
+sudo test -S "$d/verify"
+test -f "$REPLY"
+sudo -u hass test -x "$APLAY"
+read -r sha digest run cases < ~/duplex-window/current
+test "$sha" = "$(git rev-parse HEAD)"
+git archive "$sha" hosts/ultraviolet/voice_probe |
+  sudo tar -x -C "$d" --strip-components=2
+printf '%s\n' "$sha" | sudo tee "$d/revision" >/dev/null
+sudo install -g hass -m 0640 ~/duplex-window/current "$d/current"
+sudo install -g hass -m 0640 "$REPLY" "$d/reply.wav"
+sudo mkfifo -m 0640 "$d/answers"
+sudo chgrp hass "$d/answers"
+ha=$(nix build --no-link --print-out-paths .#nixosConfigurations.ultraviolet.config.services.home-assistant.package)
+wrapper=$ha/bin/.hass-wrapped
+systemctl show home-assistant -p ExecStart --value | grep -F "$ha/bin/hass"
+p=$(nix eval --raw .#nixosConfigurations.ultraviolet.config.systemd.services.home-assistant.environment.PYTHONPATH)
+service_path=$(nix eval --raw .#nixosConfigurations.ultraviolet.config.systemd.services.home-assistant.environment.PATH)
+{ head -3 "$wrapper"; echo 'from voice_probe.__main__ import live'; echo 'sys.exit(live())'; } |
+  sudo tee "$d/foreground.py" >/dev/null
+```
+
+In a second attended terminal on ultraviolet start
+`sudo sh -c 'test -t 0 && exec cat > /run/voice-probe/answers'`.
+It waits for the controller. Type answers there only as prompted (five minutes per answer). Never
+pipe a script. In the first shell run the following foreground command.
+Check service stop succeeded. On terminal loss use emergency recovery below.
+
+```bash
+sudo systemctl stop home-assistant
+trap 'sudo systemctl start home-assistant' EXIT
+sudo -u hass env HOME=/var/lib/hass PATH="$service_path" PYTHONPATH="$d:$p" \
+  HEADPHONES="$HEADPHONES" APLAY="$APLAY" \
+  "$(head -1 "$wrapper" | cut -c3-)" -B "$d/foreground.py" --config /var/lib/hass
+exit
+```
+
+Type `living-room` once in HA. Wait for Enter-to-stop. Confirm revision,
+run ID, both Director pauses individually by full Change name and readiness
+in the answers terminal. Use space-separated integers for numeric prompts.
+Type `abort` at any prompt to fail. During capture always use HA Enter.
+If the hook fails to bind or a prompt is missing, abort and keep mute on.
+
+### Procedure and scoring
+
+1. Record normal couch distance in mm, signed azimuth in degrees and ordinary
+   TV volume percent (1–100). Keep placement and reply level fixed. Alternate
+   playback-only then correction three times in quiet, then three times with
+   the same ordinary TV dialogue segment at that normal volume. Replay the
+   same segment from the same point for each TV case. No music substitution.
+   The participant remains silent after the wake on controls. On corrections
+   speak **“Actually, I meant next weekend”** over the reply, starting about
+   0.5 s after hearing it on the first pair in each setting and around 1.2 s
+   on later pairs. No second wake for correction.
+2. Enter calibrated first-packet delivery lag in ns (last sample to receipt),
+   reply echo offset from first satellite sample in frames and background
+   RMS in PCM counts. Arm the reference, check idle, unmute with consent and
+   type `arm`. Wait for **Probe armed** before saying only Hey Google.
+   HA checks sole ownership, firmware, active wake and isolated verifier
+   before arming. No accepted wake means no trial. Watch for overlap and
+   silence through the original ending plus half a second. The detector
+   revokes only this response. A control must play to natural end.
+3. At **Handback check**, wait for idle, say only a fresh Hey Google within
+   30 s. Require local verification, silence, idle and closed capture before
+   entering `clear`. Mute between trials. Enter measured incident counts
+   in prompt order. Any failed check ends the matrix. Never retry a case.
+4. Independently align both reference channels with the printed monotonic
+   mic origin. Verify calibrated lag and reply offset within ±32 frames.
+   Enter absolute ns for first audible reply, independent correction onset
+   (zero on controls), last audible reply including tail, worst per-mark
+   uncertainty in ns, then a conservative positive lower bound on contiguous
+   matched reply frames at 16 kHz. Use the beginning of the 20 ms mic window
+   containing the independently heard onset and include quantization in
+   uncertainty. Never copy detector or acknowledgment times. Match the
+   waveform to establish rendered frames, discount uncertainty and leave
+   room below the full reference length. HA's upper bound covers the whole
+   transmitted 48 kHz FLAC converted back to reference frames. Recovery
+   time marks confirmed closure, separate from stop request and audible end.
+   Check for resumption. Reject ambiguous timing, natural pauses, masking,
+   echo triggers, late stops or mismatched onset. Require worst-case audible
+   stop within 1.5 s. The listener, unaware of the phrase, hears the actual
+   overlapping satellite samples first and then the whole clip in headphones.
+   Compare opening sounds and first words privately. Only confirm if heard
+   during overlap. Discard listening answers and wipe reference RAM.
+5. After twelve passes unmute for the final `arm`, wait for **Probe armed**
+   and repeat the separate verification and handback wakes. No intent runs.
+   Mute for shutdown. After the controller finishes press Ctrl-C in HA,
+   let the dedicated shell exit, check `systemctl is-active home-assistant`
+   and confirm ordinary ownership and original mute state. End the answer
+   terminal and stop the verifier with Ctrl-C. Remove only this session's
+   tmpfs files including reply, FIFO and extracted package, then the empty
+   directory. Never retain microphone samples.
+
+**Emergency recovery.** Enter disables the lease even during a blocked
+controller. Physically mute immediately on failure, timeout, disconnect,
+unwanted action, timer activity, restart or uncertainty. Confirm playback
+and capture ended. If HA hangs, verify the foreground PID and terminate
+only that process. Verify it exited before starting the original service
+with `sudo systemctl start home-assistant` if necessary. Follow the linked
+recovery guide. Failed handback or lost verification means hold mute until
+a fresh attended local verification succeeds. Never infer recovery from a
+service status, LED or transport acknowledgment. Keep both endpoints held.
+
+### Private transfer and canonical checks
+
+Keep even unsuccessful redacted reports privately on ultraviolet under
+`/var/lib/hass/.voice-pe-rehearsal/<run UUID>.json`. Transfer only after
+confirmed recovery and service restoration. On ultraviolet stage this run
+in the private window directory, then from vermissian receive it by exclusive
+creation as the release checker account. Never replace `current` from a
+report or copy a previous pass. A crash or missing file fails closed.
+
+```sh
+# ultraviolet
+set -eu
+read -r sha digest run cases < ~/duplex-window/current
+sudo install -m 0600 -o "$(id -un)" "/var/lib/hass/.voice-pe-rehearsal/$run.json" ~/duplex-window/
+# vermissian, from the released checkout
+set -euC
+umask 077
+read -r sha digest run cases < ~/.voice-pe-rehearsal/current
+ssh ultraviolet "cat duplex-window/$run.json" > ~/.voice-pe-rehearsal/"$run.json"
+bash tests/voice/duplex-check R10
+```
+
+Remove the private staging copies on ultraviolet before a new window.
+`bash tests/voice/duplex-check R9` runs offline pinned HA and synthetic
+regressions only. R10 only reads the current private selection and report
+against checkout HEAD. Neither runs the collector or contacts a device.
+The Director checks the **existing affirmative R10 evidence run for this
+revision and attempt**, records its proof run ID for **each** endpoint,
+then lifts only the Director's own pauses. Preserve owner pauses. Verifying
+or shipped phase alone, missing or stale proof, unavailable unit, failure
+or any uncertain result keeps both held.

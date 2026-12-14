@@ -1,0 +1,23 @@
+{
+  "source": "Offline aioesphomeapi 46.33.0 message replay, Voice PE 26.11.0-2 fields. Identifiers and audio replaced. No hardware observation.",
+  "device": {
+    "mac_address": "02:00:00:00:00:01",
+    "project_name": "joshsymonds.voice-pe",
+    "project_version": "26.11.0-2",
+    "esphome_version": "2026.11.2",
+    "voice_assistant_feature_flags": 253
+  },
+  "audio": {
+    "bytes": 640,
+    "frames": 90
+  },
+  "verdict": {
+    "type": "wake-word-end",
+    "wake_word_output": {
+      "wake_word_audio_ms": 1100,
+      "hey_google_verified": true
+    }
+  },
+  "request_hex": "080118012a0a48657920476f6f676c65320a6865795f676f6f676c653880f7025080f702",
+  "audio_hex": "0a0261621a026364"
+}

@@ -24,8 +24,8 @@
         die("the retired roles.toml is still installed")
     with (config / "role-definitions.toml").open("rb") as f:
         roles = tomllib.load(f)
-    if roles.get("director") != {"harness": "claude"}:
-        die("director must inherit the interactive settings")
+    if roles.get("director") != {"harness": "codex", "model": "gpt-6.3-astra", "effort": "high"}:
+        die("director must use native Astra high")
     settings = json.loads((home / ".claude/settings.base.json").read_text())
     model = settings["model"]
     if model != "chatgpt/astra" or settings["modelSettings"][model]["effortLevel"] != "high":
@@ -51,6 +51,9 @@
         for selector, seat in routes["contexts"]["personal"]["models"].items()
         if selector.startswith("chatgpt/")
     }
+    routing = tomllib.loads((config / "routing.toml").read_text())
+    if routing != {"writer": "astra-low", "models": {key: value["model"] for key, value in chatgpt.items()}}:
+        die("controller launch routing differs from the writer and ChatGPT registry")
     if chatgpt[model]["model"] != "gpt-6.3-astra":
         die("the interactive default must reach gpt-6.3-astra")
     listener = f"http://{proxy['host']}:{proxy['port']}"
@@ -65,27 +68,24 @@
     assignments = {
         "astra-high": ["planner", "exceptional", "fleet_warden", "steelman_closure"],
         "astra-medium": ["orchestrator", "integrator"],
-        "astra-low": ["triage"],
+        "astra-low": ["triage", "implementer"],
         "opus-high": ["release"],
         "fable-high": ["steelman"],
         "haiku-high": ["scout", "evidence"],
         "sonnet-high": ["warden", "judge", "verify", "verifier"],
-        "haiku-medium": ["test_runner", "implementer"],
+        "haiku-medium": ["test_runner"],
     }
     profiles = set(assignments) | {"sonnet-low", "opus-xhigh"}
     expected = profiles | {"director"} | {name for names in assignments.values() for name in names}
     if roles.keys() != expected:
         die(f"missing roles {expected - roles.keys()}, unexpected roles {roles.keys() - expected}")
-    writers = {"haiku-medium", "astra-low", "astra-medium", "astra-high", "opus-high"}
+    writers = {"astra-low"}
     if {name for name, role in roles.items() if "writer_guide" in role} != writers:
         die("wrong writer profiles, or a role alias offered as another writer")
     for name in writers:
         guide = roles[name]["writer_guide"]
         if not isinstance(guide, str) or not guide.strip():
             die(f"{name} has no writer guidance")
-    if "substantial" not in roles["astra-medium"]["writer_guide"].lower():
-        die("astra-medium should be the preferred substantial writer")
-
     for profile in sorted(profiles):
         agent = home / ".claude/agents" / f"{profile}.md"
         resolved = agent.resolve(strict=True)
@@ -95,15 +95,17 @@
         fields = yaml.safe_load(front)
         role = roles[profile].copy()
         role.pop("writer_guide", None)
-        if role["harness"] != "claude" or (role["model"], role["effort"]) != (fields["model"], fields["effort"]):
-            die(f"{profile} does not run its agent's model and effort")
-        # The interactive opus-high agent delegates. In Orrery the engine
-        # dispatches children; writers and release must stay leaves too.
+        native = fields["model"].startswith("chatgpt/")
+        harness = "codex" if native else "claude"
+        target = chatgpt[fields["model"]]["model"] if native else fields["model"]
+        if (role["harness"], role["model"], role["effort"]) != (harness, target, fields["effort"]):
+            die(f"{profile} has the wrong harness, model or effort")
         leaf = roles["haiku-medium"]
-        if role["prompt"] != leaf["prompt"] or role["tools"] != leaf["tools"]:
+        tools = {"deny": ["Agent", "Task"]} if native else leaf["tools"]
+        if role["prompt"] != leaf["prompt"] or role["tools"] != tools:
             die(f"{profile} does not use the Orrery leaf brief and tools")
         if profile != "opus-high" and (role["prompt"] != body.strip() or
-                role["tools"] != {"deny": fields["disallowedTools"].split(", ")}):
+                leaf["tools"] != {"deny": fields["disallowedTools"].split(", ")}):
             die(f"{profile} does not match its leaf agent")
         print(f"{profile} -> {resolved}")
         for name in assignments.get(profile, []):

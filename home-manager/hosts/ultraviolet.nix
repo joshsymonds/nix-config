@@ -6,16 +6,8 @@
 }: let
   inherit (import ../claude-code/role-agents.nix {inherit lib pkgs;}) profileRoles;
 
-  # Selection guidance belongs to the named profiles only, never the pipeline
-  # roles that use them. AA = Artificial Analysis Intelligence Index v5.0.2,
-  # 2026-12-11; these are general benchmarks, not Orrery completion rates.
-  writerGuides = {
-    haiku-medium = "Cheap for mechanical edits with a clear local pattern (AA 25).";
-    astra-low = "Fast for a well-specified change needing some reasoning (AA 43).";
-    astra-medium = "Preferred for substantial changes spanning interfaces, behavior and tests (AA 57).";
-    astra-high = "For difficult reasoning, ambiguous failures or tightly coupled invariants.";
-    opus-high = "For a fresh approach when Claude's strengths justify scarce allowance (AA 52).";
-  };
+  # Keep non-writer profiles available to other roles and existing assignments.
+  writerGuides.astra-low = "Use Astra low for all implementation tasks, including retries and splits.";
 in {
   imports = [
     ../headless-x86_64-linux.nix
@@ -57,11 +49,16 @@ in {
     inetutils
   ];
 
-  # The Director inherits the interactive session's model and effort.
+  xdg.configFile."orrery/routing.toml".source = (pkgs.formats.toml {}).generate "orrery-routing.toml" {
+    writer = "astra-low";
+    models = lib.mapAttrs (_: route: route.model) (import ../patchbay/chatgpt-models.nix);
+  };
+
+  # Preserve the Director's Astra high default on native Codex.
   programs.orrery.roles =
     lib.mapAttrs (name: role: role // {writer_guide = writerGuides.${name} or null;}) profileRoles
     // {
-      director.harness = "claude";
+      director = {inherit (profileRoles.astra-high) harness model effort;};
       planner = profileRoles.astra-high;
       exceptional = profileRoles.astra-high;
       fleet_warden = profileRoles.astra-high;
@@ -78,7 +75,7 @@ in {
       verify = profileRoles.sonnet-high;
       verifier = profileRoles.sonnet-high;
       test_runner = profileRoles.haiku-medium;
-      implementer = profileRoles.haiku-medium;
+      implementer = profileRoles.astra-low;
     };
 
   programs.git.settings.user.signingkey = "0x374165B74CF6A70C";

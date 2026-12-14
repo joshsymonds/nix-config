@@ -197,14 +197,26 @@
       ++ [""]
     ));
 
-  # The profile as an Orrery leaf: no allow list, disallowedTools as deny.
+  # The Orrery controller selects the native harness and upstream model together.
+  # Codex has no Claude plugin tools and Orrery disables subagents at launch.
   mkProfileRole = profile: let
     parts = profileAgentParts profile;
+    native = lib.hasPrefix "chatgpt/" parts.model;
   in {
-    harness = "claude";
-    inherit (parts) model effort;
+    harness =
+      if native
+      then "codex"
+      else "claude";
+    model =
+      if native
+      then routeModel parts.model
+      else parts.model;
+    inherit (parts) effort;
     prompt = lib.concatStringsSep "\n" parts.body;
-    tools.deny = parts.deny;
+    tools.deny =
+      if native
+      then ["Agent" "Task"]
+      else parts.deny;
   };
 
   # Every profile agent as an Orrery role keyed by agent name.

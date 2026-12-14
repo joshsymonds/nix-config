@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+ha=$(nix build --no-link --print-out-paths .#nixosConfigurations.ultraviolet.config.services.home-assistant.package)
+echo "Pinned HA package $ha"
+[[ $ha == */*-homeassistant-2026.12.0 ]]
+wrapper="$ha/bin/.hass-wrapped"
+deps=$(nix build --no-link --print-out-paths --impure --expr 'let p = (builtins.getFlake (toString ./.)).nixosConfigurations.ultraviolet.config.services.home-assistant.package; in p.python3Packages.python.withPackages (ps: builtins.concatMap (name: p.getPackages name ps) ["esphome" "bluetooth" "usb" "ffmpeg" "zeroconf"])')
+unset PYTHONOPTIMIZE
+export PYTHONNOUSERSITE=1
+export PYTHONPATH="$deps/lib/python3.14/site-packages"
+run_check() {
+    [[ -s "$1" ]]
+    { head -3 "$wrapper"; cat "$1"; } | "$(head -1 "$wrapper" | cut -c3-)" -B -
+}
+run_check tests/voice/test_duplex_ha.py
+run_check tests/voice/home_assistant.py
+echo 'Existing HA verification regression tests/voice/home_assistant.py passed'

@@ -41,6 +41,7 @@ class Route:
         self.used = set()
         self.stale = 0
         self.disabled = self.active = self.claimed = False
+        self.forward_to_ha = True
         self.stream = self.token = self.transport = None
         self.task = self.alarm = self.reader = self.admission = None
         self.stopped = None
@@ -84,6 +85,9 @@ class Route:
         self.used.add(attempt)
         self.response = self.stopped = None
         self.rejected = self.stale = self.sequence = 0
+        # Audio and stop carry no run ID. RUN_END cannot distinguish late
+        # callbacks from ordinary traffic until the next ordinary start.
+        self.forward_to_ha = False
         self.active = True
         self.sat._entry_data.disconnect_callbacks.add(self.abort)
         pending = self.wait_wake(after, deadline)
@@ -100,6 +104,7 @@ class Route:
     async def start(self, conversation_id, flags, audio_settings, wake_word_phrase,
                     wake_word_audio=None):
         if not self.active:
+            self.forward_to_ha = True
             return await self.sat.handle_pipeline_start(
                 conversation_id, flags, audio_settings, wake_word_phrase, wake_word_audio)
         phrase = (wake_word_phrase or "").casefold().replace("-", " ").replace("_", " ")
@@ -117,7 +122,9 @@ class Route:
 
     async def audio(self, data, data2=None):
         if not self.active:
-            return await self.sat.handle_audio(data, data2)
+            if self.forward_to_ha:
+                await self.sat.handle_audio(data, data2)
+            return
         if not self.claimed:
             return
         try:
@@ -160,7 +167,9 @@ class Route:
 
     async def end(self, abort):
         if not self.active:
-            return await self.sat.handle_pipeline_stop(abort)
+            if self.forward_to_ha:
+                await self.sat.handle_pipeline_stop(abort)
+            return
         self.abort()
 
     def play(self, admission, response, flac, duration):

@@ -10,7 +10,7 @@ case "$1" in
         echo "Offline replay only. Ignore simulated wake prompts."
         bash tests/voice/duplex-ha-check | awk '
             { print }
-            /^All six HA checks passed with zero skips$/ { ha=1 }
+            /^All seven HA checks passed with zero skips$/ { ha=1 }
             /^Existing HA verification regression tests\/voice\/home_assistant.py passed$/ { pipeline=1 }
             END { if (!ha || !pipeline) exit 1 }'
         echo "Pinned HA spies: zero STT, conversation, TTS, intent dispatch, WAV or persistent byte writes; isolated verifier; ordinary satellite retained HA callbacks; timers and mute untouched"

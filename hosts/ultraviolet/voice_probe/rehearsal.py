@@ -163,7 +163,7 @@ def run(session, operator, expected, revision, reply, clock, publish, *, attende
                         case = replace(case, admission=wake, playback_started_ns=now())
                         tail = measure(session, operator, probe, case, delay)
                     finally:
-                        # Cleanup revokes only this response and drops the HA queue.
+                        # Cleanup revokes this response and clears only probe buffers.
                         try:
                             recovery = session.cleanup(aid, now() + 30 * SECOND)
                             case = replace(case, recovery=recovery)

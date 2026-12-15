@@ -373,7 +373,12 @@ class Combined(ha.LivingRoom):
               "dispatches", kinds.count("dispatch"), "cancellations", kinds.count("cancel"))
 
     async def test_packaged_one_person_interruption(self):
-        await self.render(await self.question("invent a fable"))
+        command = await self.question("invent a fable")
+        # The ESPHome API maps ANNOUNCING to PLAYING even before the GET.
+        await self.replay(wire.MediaPlayerStateResponse(
+            key=4, state=wire.MediaPlayerState.PLAYING, volume=.5))
+        self.assertTrue(self.control.enabled)
+        await self.render(command)
         await self.finish(1, 0)
         await self.ordinary()
 

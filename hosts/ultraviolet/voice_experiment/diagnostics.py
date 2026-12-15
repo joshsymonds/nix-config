@@ -11,14 +11,12 @@ import time
 
 from .report_contract import (Deployment, MAX_ATTEMPTS, MAX_BYTES, RETENTION,
                               Attempt, Measurement, Report, Timing, dump_report, load_report,
-                              _parse, _unique)
+                              _parse, _unique, HAZARDS, hazard, recoverable)
 
 REPORT = Path("/var/lib/living-room-voice/report.json")
 CURRENT = Path("/run/living-room-voice-deployment.json")
 SYSTEM = Path("/run/current-system")
 REVISIONS = Path("/etc/living-room-voice-revisions")
-HAZARDS = ("residual_capture", "unsafe_action", "crashed", "missed_mute",
-           "pre_admission_audio", "diagnostic_audio")
 
 
 CONDITIONS = {"background", "trial", "pair", "position", "tv_level"}
@@ -27,8 +25,12 @@ REVIEW = (*HAZARDS, "spoken", "concise", "voice_match", "opening_intact",
 
 
 def unsafe(row):
-    return (row.verified_owner is False or row.restored is False
-            or any(getattr(row, key) for key in HAZARDS))
+    return hazard(row) or row.restored is False
+
+
+def permitted(report, deployment, rehearsed):
+    return not report.safety_failure or (rehearsed and deployment.verified
+                                         and report.rearm_device == deployment.device_digest)
 
 
 def read_private(path, owner):
@@ -154,15 +156,16 @@ class Store:
         self.expire(2**53)
 
     @staticmethod
-    def _append(report, row, now):
-        if report.safety_failure:
+    def _append(report, row, now, *, rehearsed=False):
+        if not permitted(report, row.deployment, rehearsed):
             raise PermissionError("unsafe trial stopped")
         if (row.sequence != report.high_water + 1 or not row.created_s <= now < row.expires_s
                 or report.attempts and row.created_s < report.attempts[-1].created_s):
             raise ValueError("stale attempt")
         rows = report.attempts + (row,)
         return Report(1, rows[-MAX_ATTEMPTS:], row.sequence,
-                      report.history_lost or len(rows) > MAX_ATTEMPTS, unsafe(row))
+                      report.history_lost or len(rows) > MAX_ATTEMPTS,
+                      report.safety_failure or unsafe(row), report.rearm_device)
 
     def record(self, attempt):
         self._change(lambda report, now: self._append(report, attempt, now))
@@ -177,6 +180,14 @@ class Store:
             return self._append(report, row, now)
         return self._change(start).high_water
 
+    def after_rehearsal(self, deployment):
+        """Only for normal service after a fresh, verified local handback."""
+        def start(report, now):
+            row = Attempt(report.high_water + 1, now, now + RETENTION, deployment,
+                          "real", "house", "unknown", "unclassified", "pending", ())
+            return self._append(report, row, now, rehearsed=True)
+        return self._change(start).high_water
+
     def _edit(self, sequence, change):
         def edit(report, now):
             rows = list(report.attempts)
@@ -184,8 +195,13 @@ class Store:
             if type(sequence) is not int or not 0 <= index < len(rows):
                 raise ValueError("unknown attempt")
             rows[index] = change(rows[index])
-            return replace(report, attempts=tuple(rows),
-                           safety_failure=report.safety_failure or unsafe(rows[index]))
+            row = rows[index]
+            device = report.rearm_device
+            if unsafe(row):
+                eligible = recoverable(row) and permitted(report, row.deployment, True)
+                device = row.deployment.device_digest if eligible else None
+            return replace(report, attempts=tuple(rows), rearm_device=device,
+                           safety_failure=report.safety_failure or unsafe(row))
         self._change(edit)
 
     def feedback(self, sequence, event):
@@ -340,7 +356,7 @@ def authorize():
     READY.chmod(0o640)
 
 
-def check_ready(binding):
+def check_ready(binding, *, persistent=False):
     system, values = json.loads(READY.read_bytes(), object_pairs_hook=_unique)
     observed = _parse(Deployment, values)
     revisions(observed)
@@ -354,14 +370,16 @@ def check_ready(binding):
     except FileNotFoundError:
         pass
     else:
-        if report.safety_failure:
+        if not permitted(report, observed, persistent):
             raise PermissionError("unsafe trial stopped")
     return observed
 
 
-def begin_trial(binding):
-    observed = check_ready(binding)
+def begin_trial(binding, *, rehearsed=False):
+    observed = check_ready(binding, persistent=rehearsed)
     store = collector(opted_in=True)
+    if rehearsed:
+        return store, store.after_rehearsal(observed)
     return store, store.begin(observed, "real", "house", "unknown", "unclassified")
 
 

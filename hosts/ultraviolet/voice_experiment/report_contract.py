@@ -1,6 +1,6 @@
 """Allowlisted storage for R8 and experimental-R10. Unknown is always None."""
 
-from dataclasses import asdict, dataclass, fields, is_dataclass
+from dataclasses import replace, asdict, dataclass, fields, is_dataclass
 import json
 import re
 from types import UnionType
@@ -109,6 +109,9 @@ class Report:
     high_water: int
     history_lost: bool
     safety_failure: bool
+    # Only a missed handback confirmation can be rechecked locally. The
+    # failure remains in the evidence even after successful re-verification.
+    rearm_device: str | None = None
 
     def __post_init__(self):
         if len(self.attempts) > MAX_ATTEMPTS:
@@ -160,11 +163,38 @@ def _unique(pairs):
     return result
 
 
+HAZARDS = ("residual_capture", "unsafe_action", "crashed", "missed_mute",
+           "pre_admission_audio", "diagnostic_audio")
+
+
+def hazard(row):
+    return row.verified_owner is False or any(getattr(row, key) for key in HAZARDS)
+
+
+def recoverable(row):
+    return (row.origin == "real" and row.endpoint == "house" and row.trial == "unclassified"
+            and row.deployment.verified and row.verified_owner is True
+            and row.restored is False and not hazard(row))
+
+
 def load_report(data: bytes) -> Report:
     if len(data) > MAX_BYTES:
         raise ValueError("report too large")
     try:
-        return _parse(Report, json.loads(data.decode(), object_pairs_hook=_unique))
+        raw = json.loads(data.decode(), object_pairs_hook=_unique)
+        if type(raw) is dict and "rearm_device" not in raw:
+            # Earlier reports did not distinguish handback from other failures.
+            # Only infer the cause when the complete record is available.
+            report = _parse(Report, dict(raw, rearm_device=None))
+            if report.safety_failure and not report.history_lost:
+                devices = {a.deployment.device_digest for a in report.attempts
+                           if a.restored is False}
+                if len(devices) == 1 and all(
+                        a.verified_owner is True and not hazard(a) and
+                        (a.restored is True or recoverable(a)) for a in report.attempts):
+                    return replace(report, rearm_device=devices.pop())
+            return report
+        return _parse(Report, raw)
     except RecursionError:
         raise ValueError("excessive nesting") from None
 

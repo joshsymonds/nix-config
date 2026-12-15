@@ -5,7 +5,7 @@ from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock, Mock, patch
 
 import yaml
-from aioesphomeapi.api_pb2 import EventResponse, VoiceAssistantRequest
+from aioesphomeapi.api_pb2 import EventResponse, MediaPlayerStateResponse, VoiceAssistantRequest
 from aioesphomeapi.model import EventInfo, MediaPlayerEntityState, MediaPlayerState
 from homeassistant.components.assist_pipeline.runtime import KEY_ASSIST_PIPELINE
 from homeassistant.components.esphome import assist_satellite, ffmpeg_proxy
@@ -246,6 +246,33 @@ class LivingRoom(Assembly):
         self.assertEqual(self.control.activity, Activity.OFF)
         self.assertFalse(self.route.active)
         await self.ordinary()
+
+    async def test_announcement_reported_as_playing(self):
+        run = await self.approved()
+        player = self.data.state[MediaPlayerEntityState]
+        idle = player[0, 4]
+        playing = MediaPlayerStateResponse(key=4, state=MediaPlayerState.PLAYING, volume=.5)
+        await self.final()
+        # ESPHome maps ANNOUNCING to PLAYING on the API wire. It can
+        # arrive before the GET for the one-use URL or during streaming.
+        await self.play()
+        try:
+            player[0, 4] = MediaPlayerEntityState.from_pb(playing)
+            await self.replay(playing)
+            self.assertIs(run.owner(run.binding), Owner.RESPONSE)
+            await self.audio(bytes(512))
+            self.assertFalse(self.reader.done() or self.session.transport.closed)
+        finally:
+            player[0, 4] = idle
+            self.acknowledge()
+            await self.control.off()
+        self.assertFalse(self.route.active)
+        await self.enable()
+        player[0, 4] = MediaPlayerEntityState.from_pb(playing)
+        self.assertIs(self.control.run.owner(self.control.run.binding), Owner.OTHER)
+        await self.replay(playing)
+        self.assertFalse(self.control.enabled)
+        player[0, 4] = idle
 
     async def test_immediate_opt_out_during_playback(self):
         run = await self.approved()

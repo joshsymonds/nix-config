@@ -1,5 +1,6 @@
 """Synthetic fixtures only. Nothing in this suite opens the live report."""
 from dataclasses import replace
+import json
 import os
 from pathlib import Path
 import tempfile
@@ -111,6 +112,34 @@ class Reports(unittest.TestCase):
         self.assertEqual(r.load_report(self.path.read_bytes()), r.Report(1, (), 257, True, True))
         with self.assertRaises(PermissionError):
             restarted.record(replace(row, sequence=258))
+
+    def test_verified_handback_recovery_preserves_failed_evidence(self):
+        s = self.store
+        seq = s.begin(DEPLOY, "real", "house", "unknown", "unclassified")
+        s.review(seq, verified_owner=True, restored=False)
+        self.assertEqual(r.load_report(self.path.read_bytes()).rearm_device, DEPLOY.device_digest)
+        legacy = json.loads(self.path.read_bytes())
+        del legacy["rearm_device"]
+        self.path.write_bytes(json.dumps(legacy).encode())
+        with self.assertRaises(PermissionError):
+            s.begin(DEPLOY, "real", "house", "unknown", "unclassified")
+        with self.assertRaises(PermissionError):
+            s.after_rehearsal(replace(DEPLOY, device_digest="b"*64))
+        for field in d.HAZARDS:
+            row = legacy["attempts"][0]
+            row[field] = True
+            self.assertIsNone(r.load_report(json.dumps(legacy).encode()).rearm_device)
+            row[field] = None
+        self.assertIsNone(r.load_report(json.dumps(dict(legacy, history_lost=True)).encode()).rearm_device)
+        following = s.after_rehearsal(DEPLOY)
+        s.review(following, verified_owner=True, restored=True)
+        report = r.load_report(self.path.read_bytes())
+        self.assertTrue(report.safety_failure)
+        self.assertIs(report.attempts[0].restored, False)
+        self.assertEqual(check.assess(R10, report, 100), "fail")
+        s.review(following, missed_mute=True)
+        with self.assertRaises(PermissionError):
+            s.after_rehearsal(DEPLOY)
 
     def test_acoustic_clock_and_uncertainty(self):
         t = timing()

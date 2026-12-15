@@ -131,7 +131,13 @@ cleanup run the installed checker Python with its output root on PYTHONPATH
 as hass using `-B -m voice_experiment.diagnostics cleanup`. Keep the file.
 Sequence high water, lost-history and safety state survive cleanup and
 restart. A gap invalidates a positive conclusion. Safety failures block
-new trials.
+new trials. For persistent service only, a missing handback confirmation
+on an otherwise verified real household request permits the same device
+to resume after a fresh local handback rehearsal and generation check.
+The report keeps the original failure and both acceptance checks still
+fail. A recorded hazard, failed owner check or unknown failure cause
+blocks this recovery. Earlier reports must have complete history to
+identify the cause.
 
 ## Optional acoustic observation
 

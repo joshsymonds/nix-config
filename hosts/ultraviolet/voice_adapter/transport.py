@@ -356,6 +356,16 @@ class DeviceSink:
         self.session = session
         self._watch()
 
+    def owns_playback(self, state):
+        # ESPHome 2026.11.2 api_connection.cpp reports ANNOUNCING as PLAYING.
+        # Neither state grants ownership. Only our scoped response can do so,
+        # including while its GET is pending or its socket is being revoked.
+        return bool(self.session and self.session.owned
+                    and state in (MediaPlayerState.IDLE, MediaPlayerState.ANNOUNCING,
+                                  MediaPlayerState.PLAYING)
+                    and ((self.response and self.response == self.session.active)
+                         or self.revoked))
+
     def check(self):
         b, data = self.binding, self.data
         mute = data.state[SwitchState][self.mute]
@@ -370,7 +380,7 @@ class DeviceSink:
                  and b.client._connection is self.connection
                  and not mute.missing_state and not mute.state and not player.muted
                  and player.volume > 0 and (player.state == MediaPlayerState.IDLE or
-                     ((self.response or self.revoked) and player.state == MediaPlayerState.ANNOUNCING)))
+                     self.owns_playback(player.state)))
 
     def _watch(self):
         if self.watchdog:
@@ -394,9 +404,7 @@ class DeviceSink:
             else:
                 self.idle.clear()
             if (state.muted or state.volume <= 0
-                    or (state.state == MediaPlayerState.ANNOUNCING and not self.session.owned)
-                    or state.state not in (
-                    MediaPlayerState.IDLE, MediaPlayerState.ANNOUNCING)
+                    or (state.state != MediaPlayerState.IDLE and not self.owns_playback(state.state))
                     or self.session.services.owner(self.binding) not in (Owner.IDLE, Owner.RESPONSE)):
                 self._lost()
 

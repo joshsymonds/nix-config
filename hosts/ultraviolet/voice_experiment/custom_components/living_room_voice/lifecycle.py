@@ -150,7 +150,7 @@ class Controller:
                 try:
                     probe = Interaction(self, self.generation)
                     binding = probe.resolve(self.generation)
-                    await asyncio.to_thread(diagnostics.check_ready, binding)
+                    await asyncio.to_thread(diagnostics.check_ready, binding, persistent=True)
                 except Exception:
                     return
             if self.automatic:
@@ -332,7 +332,7 @@ class Interaction:
         sat = self.route.sat
         self.binding = binding = self.resolve(generation)
         if self.controller.persistent and self.controller.connect is None:
-            await asyncio.to_thread(diagnostics.check_ready, binding)
+            await asyncio.to_thread(diagnostics.check_ready, binding, persistent=True)
             require(self.live)
         await self.rehearse(generation - 1, deadline)
         require(self.live and self.resolve(generation) == binding)
@@ -394,7 +394,8 @@ class Interaction:
         if self.controller.persistent:
             # Recheck generation at actual use. Idle standby creates no report.
             if self.controller.connect is None:
-                self.trial = await asyncio.to_thread(diagnostics.begin_trial, self.binding)
+                self.trial = await asyncio.to_thread(
+                    diagnostics.begin_trial, self.binding, rehearsed=True)
                 require(self.live)
             self.begin_feedback()
         self.show(Activity.LISTENING)
@@ -420,10 +421,10 @@ class Interaction:
         if binding is not self.binding or (not self.cleanup and not self.live):
             return Owner.OTHER
         state = self.sink.data.state[MediaPlayerEntityState][self.sink.player].state
+        if self.sink.owns_playback(state):
+            return Owner.RESPONSE
         if state not in (MediaPlayerState.IDLE, MediaPlayerState.ANNOUNCING):
             return Owner.OTHER
-        if self.sink.response or self.sink.revoked:
-            return Owner.RESPONSE
         return Owner.IDLE if state == MediaPlayerState.IDLE else Owner.ANNOUNCEMENT
 
     async def restore(self, binding, deadline):

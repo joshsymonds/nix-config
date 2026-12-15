@@ -23,6 +23,7 @@ CASES = {
         "test_rehearsal_before_verified_audio",
         "test_button_mute_alarm_and_local_media",
         "test_expiry_loss_restart_and_next_verified_wake",
+        "test_announcement_reported_as_playing",
         "test_immediate_opt_out_during_playback",
     ),
     "bridge": (
@@ -50,6 +51,7 @@ CASES = {
         "test_ha_trial_classification_reaches_both_scorers",
         "test_ha_trial_classification_is_atomic_and_once",
         "test_private_retention_and_feedback",
+        "test_verified_handback_recovery_preserves_failed_evidence",
         "test_acoustic_clock_and_uncertainty",
         "test_r8_nearest_rank_misses_and_controls",
         "test_r10_first_matching_overlap_and_handback",

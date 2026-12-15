@@ -10,7 +10,10 @@ recorded generation. Stop if another deployment intervened, review is
 pending, or a change would silently undo other updates. Reconcile and
 repeat review and checks before switching.
 
-Install the reviewed, clean **disabled** generation first on Ultraviolet.
+Ultraviolet installs the control by default with the HA switch off.
+Before first installation retain a clean **disabled** rollback generation.
+For a new rollback build, set `services.living-room-voice.enable = false;`
+in the host configuration and verify it before restoring the enabled configuration.
 Keep the independent Mentat pin and the ordinary phone and English Assist
 voice settings. Do not activate the experiment against interface stubs.
 The five outputs must be from the same release, including the real HA
@@ -40,12 +43,23 @@ overrides, and an encrypted HA backup. Never put registry exports, tokens
 or a device binding in the repository. Use the existing authenticated HA
 admin session and registry to identify the single ESPHome entry at
 172.31.0.83, its device ID, area ID and assist_satellite entity. Install
-/etc/living-room-voice/devices.json as a root-controlled JSON list of one
-object with exactly the string keys device, area and satellite. Give the
-daemon and broker read access (root:voice-channel 0440 when staged).
-Use the existing operator HA token in /etc/living-room-voice/token,
-root-only 0400. Neither service needs that token. Remove the token after
-inspection. Do not copy the HA store or phone environment into the broker.
+`/persist/etc/living-room-voice/devices.json` as a root-controlled JSON list
+of one object with exactly the string keys device, area and satellite.
+Impermanence mounts this file at `/etc/living-room-voice/devices.json`.
+Preserve the existing binding during migration. The host sets root:voice-channel
+0440 at activation. Never put a token in the persisted directory.
+
+The root oneshot `living-room-voice-preflight.service` uses systemd
+LoadCredential to read the existing hass-cli token. It runs at boot and
+configuration switch. It waits for local readiness and publishes only
+after all required checks pass. Inspect the unit journal for the current
+commit and `publication ok`. To refresh verification after a repair or for
+a fresh result reading, run `sudo systemctl start living-room-voice-preflight`
+with the switch off and the satellite idle. For manual verification use
+`sudo systemd-run --pipe --wait --collect -p LoadCredential=ha-token:/home/joshsymonds/.config/home-assistant/token /run/current-system/sw/bin/voice-deployment verify`.
+Older disabled generations read a temporary root-only 0400 token at
+`/etc/living-room-voice/token`. Remove that file immediately after use.
+Never pass the token to the broker, daemon or HA component.
 
 On the disabled baseline run `voice-deployment status` and then
 `voice-deployment verify` locally as root. Status reads running services
@@ -80,13 +94,11 @@ With no counts, `entitlement ok` allows `concurrency unknown` only.
 Current usage remains unknown and two free slots are never guaranteed.
 Require zero exit and all other checks to pass before staging.
 
-After a clean baseline, stage only `services.living-room-voice.enable = true;`
-in a separate reviewed commit for an attended window. The UI must still
-start off. Confirm live HA 2026.12.0 ownership, API 1.19, verified Hey Google,
+After a clean baseline, switch to the reviewed Ultraviolet configuration.
+The HA switch must still start off. Confirm live HA 2026.12.0 ownership, API 1.19, verified Hey Google,
 unmuted idle, no audio capture, rehearsed handback, both sockets and
-owner-only report storage. Re-run status and verify with the UI off.
-Only after successful verification run root `voice-deployment preflight`
-and require zero exit and publication. On failure keep the UI off and
+owner-only report storage. Require a successful automatic preflight
+with verified handback and publication before trying the control. On failure keep the UI off and
 restore the protected disabled generation. Stop on an unknown required
 check, stale revision or dependency failure. Do not work around an unavailable
 control. Check speech and phone overlap only in person after authorization.

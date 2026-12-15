@@ -2,6 +2,7 @@
 import hashlib
 import http.client
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -258,6 +259,12 @@ def report_permissions():
             (report.is_file() and report.owner() == "hass" and report.stat().st_mode & 0o077 == 0)))
 
 
+def ha_token():
+    credentials = os.environ.get("CREDENTIALS_DIRECTORY")
+    path = Path(credentials) / "ha-token" if credentials else ETC / "token"
+    return path.read_text().strip()
+
+
 def status(release, probe, observations):
     enabled = release["enable"]
     adapter, ha, broker, connector, checker = map(Path, release["packages"])
@@ -294,7 +301,7 @@ def status(release, probe, observations):
     check("active_generation", lambda: release == read(ACTIVE))
     check("verifier_service", lambda: run("systemctl", "is-active", "podman-voice-support") == "active")
     check("network", lambda: not release["openFirewall"] and network(release["settings"], release["firewall"]))
-    check("ha_registry", lambda: authenticated((ETC / "token").read_text().strip(),
+    check("ha_registry", lambda: authenticated(ha_token(),
                                                read(ETC / "devices.json"), enabled, observations))
 
     def speech():

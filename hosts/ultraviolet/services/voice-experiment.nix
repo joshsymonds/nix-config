@@ -46,7 +46,13 @@ in {
     (lib.mkIf cfg.enable {
       services.mentat.package = voice-daemon-connector;
       services.home-assistant = {
-        customComponents = [(voice-experiment-ha // {domain = "living_room_voice"; isHomeAssistantComponent = true;})];
+        customComponents = [
+          (voice-experiment-ha
+            // {
+              domain = "living_room_voice";
+              isHomeAssistantComponent = true;
+            })
+        ];
         config.living_room_voice = {};
       };
       users.groups.voice-channel = {};
@@ -58,6 +64,7 @@ in {
       };
       users.users.hass.extraGroups = ["voice-ha"];
       systemd.tmpfiles.rules = [
+        "z /etc/living-room-voice/devices.json 0440 root voice-channel -"
         "d /run/living-room-voice 1731 root voice-channel -"
         "d /var/lib/living-room-voice 0700 hass hass -"
       ];
@@ -88,6 +95,35 @@ in {
           NoNewPrivileges = true;
           ExecStart = "${checker}/env/bin/python -IB ${checker}/voice_experiment/credentials.py";
         };
+      };
+      # HA checks the exact running generation before it accepts an opt-in.
+      # Repeat the silent verification on boot and switch. Never restore a session.
+      systemd.services.living-room-voice-preflight = {
+        description = "Verify the idle living room voice control for this generation";
+        wantedBy = ["multi-user.target"];
+        after = ["voice-broker.service" "mentat-voice.service" "network-online.target"] ++ dependencies;
+        restartTriggers = [config.environment.etc."living-room-voice/release.json".source] ++ rotate;
+        serviceConfig = {
+          Type = "oneshot";
+          LoadCredential = "ha-token:/home/joshsymonds/.config/home-assistant/token";
+          TimeoutStartSec = "4min";
+          UMask = "0077";
+          NoNewPrivileges = true;
+          ProtectHome = true;
+          LimitCORE = 0;
+        };
+        # Wait for HA to reconnect to the device and verify handback locally.
+        # Only then request provider metadata, once. Never wake the speaker.
+        script = ''
+          for attempt in $(seq 1 36); do
+            if ${status}/bin/voice-deployment status >/dev/null; then
+              exec ${status}/bin/voice-deployment preflight
+            fi
+            sleep 5
+          done
+          ${status}/bin/voice-deployment status
+          exec ${status}/bin/voice-deployment preflight
+        '';
       };
       systemd.services.voice-broker = {
         wantedBy = ["multi-user.target"];

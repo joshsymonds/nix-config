@@ -7,19 +7,22 @@ case "$1" in
     *) echo "Unknown experiment mode" >&2; exit 2 ;;
 esac
 if [[ $1 == combined ]]; then
-    echo 'R7 synthetic pre-release only | Ultraviolet evaluation (disabled + staged)'
+    echo 'R7 synthetic pre-release only | Ultraviolet evaluation (installed + rollback)'
     COMPOSITION=$(nix build --no-link --print-out-paths --impure --expr 'let
   host = (builtins.getFlake (toString ./.)).nixosConfigurations.ultraviolet;
-  c = (host.extendModules { modules = [{services.living-room-voice.enable = true;}]; }).config;
+  c = host.config;
+  off = (host.extendModules { modules = [({lib, ...}: {
+    services.living-room-voice.enable = lib.mkForce false;
+  })]; }).config;
   ha = c.services.home-assistant;
   release = cfg: cfg.environment.etc."living-room-voice/release.json".text;
 in host.pkgs.writeText "ultraviolet-voice-composition.json" (builtins.toJSON {
   unit = toString c.systemd.units."home-assistant.service".unit;
-  services = map (name: toString c.systemd.units."${name}.service".unit) ["mentatd" "mentat-voice" "voice-keys" "voice-broker"];
+  services = map (name: toString c.systemd.units."${name}.service".unit) ["mentatd" "mentat-voice" "voice-keys" "voice-broker" "living-room-voice-preflight"];
   python = c.systemd.services.home-assistant.environment.PYTHONPATH;
   components = map toString ha.customComponents;
   enabled = ha.config ? living_room_voice;
-  baseline = release host.config;
+  baseline = release off;
   staged = release c;
   binary = toString c.services.mentat.claudePackage;
   commands = map toString (builtins.filter (p: builtins.elem (p.name or "") ["voice-results" "voice-deployment"]) c.environment.systemPackages);

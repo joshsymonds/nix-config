@@ -17,7 +17,8 @@ after acceptance so a follow-up stays a follow-up.
 Run `bash tests/voice/duplex-check R7` from the repository root. It builds
 Ultraviolet's composed HA unit and component set, the pinned adapter,
 broker, daemon and voice environment, and the deployment and results tools.
-It stages the option only in Nix evaluation. The synthetic run uses
+It evaluates the actual host with the control installed and compares
+it to a forced-off rollback configuration. The synthetic run uses
 temporary Unix sockets, recorded ESPHome messages, an injected clock and
 external service doubles. Ignore all simulated prompts. Do not follow
 the separate firmware or legacy room trial steps below for R7.

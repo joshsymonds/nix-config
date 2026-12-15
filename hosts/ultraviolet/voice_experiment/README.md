@@ -1,6 +1,14 @@
 # Living Room Interruptible Voice
 
-## Attended release on Ultraviolet only
+## Persistent installation on Ultraviolet
+
+Ultraviolet installs the control on every rebuild. The Home Assistant switch
+starts off, and each interaction requires a fresh opt-in. The single private
+device binding survives reboot. The readiness check runs again for each
+generation and never enables the switch. See [one interaction](#one-person-one-interaction)
+to try it.
+
+## Deployment checks
 
 The normal nix-config lock pins Mentat
 `e17b51b9664b77a4fb2278b32b4ab09fcc5b57ed` independently of Claude Code
@@ -15,21 +23,17 @@ the candidate with both the running generation and the latest reviewed
 origin/main as described in [deployment.md](deployment.md). Stop on drift.
 Preserve all existing rollback roots and private backups.
 
-1. From a clean, committed checkout on Ultraviolet, confirm `hostname -s`
-   is `ultraviolet`, check the reviewed commit and lock, and run
-   `sudo nixos-rebuild switch --flake .#ultraviolet` with
-   `services.living-room-voice.enable` at its default false. Schedule an
-   idle window so a service restart cannot interrupt a phone call.
-   Follow [the backup and restore procedure](deployment.md) to pin that
-   running generation and save the encrypted HA backup and both selectors.
-   Provision the single Voice PE binding and temporary root-only admin token
-   as described there. Preserve physical mute. If muted, wait for the
-   operator to choose an unmuted attended window.
+1. Use a clean, committed checkout on Ultraviolet. Schedule an idle window
+   so a service restart cannot interrupt a phone call. Follow the
+   [backup and restore procedure](deployment.md) to keep a disabled
+   generation, an encrypted HA backup and both selectors. Verify the
+   single persisted Voice PE binding. Preserve physical mute.
 2. **Read-only release check.** As root on that host run
-   `/run/current-system/sw/bin/voice-deployment verify`. This uses the
+   `voice-deployment verify` with the temporary credential described in
+   the runbook. This uses the
    packaged preflight against running units, credentials, authenticated HA
    and ElevenLabs voice and, if needed, subscription metadata. It writes no observation and sends no
-   audio. Check the printed revisions, disabled state, backup, actual
+   audio. Check the printed revisions, switch state, backup, actual
    tailnet-only media and loopback signaling. Confirm both English Assist
    selectors prefer local intents, use Mentat and ElevenLabs, and resolve
    to Mike Mills `sEvGe9OwdHzYMnAxOHZM`. Confirm the phone uses the same
@@ -45,22 +49,18 @@ Preserve all existing rollback roots and private backups.
    With both counts absent, `entitlement ok` with `concurrency unknown` means usage
    is unknown. It guarantees no free slots. Stop on any other unknown,
    mismatch or nonzero verify exit. Keep account data private.
-3. Stage only `services.living-room-voice.enable = true;` in a reviewed,
-   committed Ultraviolet module change. Confirm this is the only diff
-   from the R7 revision and repeat the local rebuild. Keep the UI off. Wait for HA's silent ownership rehearsal,
-   repeat `voice-deployment verify` and compare the actual settings with
+3. Switch to the tested Ultraviolet configuration. Keep the UI off.
+   Check the automatic preflight and compare the actual settings with
    the backup. Require exactly the living room binding, HA 2026.12.0,
    ESPHome 2026.11.2, project 26.11.0-2, API 1.19, verified Hey Google,
    both private sockets, idle, no capture and verified handback. Confirm
    the switch and indicator below are off. Do not flash firmware, run the
    legacy probe, wake a speaker or change global Assist routing.
-4. **Publish readiness separately.** Only after verification run
-   `voice-deployment preflight` locally as root. Require publication and
-   zero exit. This repeats the checks, refreshes the five-minute private
-   reader observation and gives HA a generation-bound deployment digest.
-   Remove the temporary token. Repeat verification and publication after
-   reboot, generation change or credential rotation. Offer the switch
-   only on success. On failure keep it off and restore the baseline.
+4. Check `journalctl -u living-room-voice-preflight.service -b` for the
+   current revision and `publication ok`. The service waits for local
+   readiness before querying provider metadata. It publishes a five-minute
+   reader observation and a separate generation-bound digest for HA.
+   If verification fails, keep the switch off and follow the runbook.
 
 ## One person, one interaction
 

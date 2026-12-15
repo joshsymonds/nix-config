@@ -80,6 +80,9 @@ in
       ../../modules/linux-base/shutdown-hardening.nix
     ];
 
+    # Install the single-speaker control. Each interaction still needs a fresh HA opt-in.
+    services.living-room-voice.enable = true;
+
     # ── Boot: lanzaboote-signed UKI on the LUKS + btrfs-impermanence disk ──
     # Same stack as vermissian. linux-base turns systemd-boot on, so it needs
     # mkForce off here. Signing keys live in /var/lib/sbctl (persisted with

@@ -36,6 +36,7 @@ CASES = {
     "deployment": (
         "test_private_channel_independent_binding",
         "test_public_wire_and_phone_isolation",
+        "test_permanent_control_and_generation_check",
         "test_runtime_credentials_and_closed_defaults",
         "test_preflight_rejects_mismatch_and_second_device",
         "test_provider_subscription_without_headers",

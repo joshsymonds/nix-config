@@ -58,6 +58,8 @@
       [
         "/etc/machine-id"
         "/etc/adjtime"
+        # Private Voice PE binding only. Readiness and session state must not survive boot.
+        "/etc/living-room-voice/devices.json"
       ]
       # Every host key sshd serves (rsa, ed25519, mldsa44-ed25519 today), so
       # none of them rotates on reboot. gnomon/vermissian persist only the

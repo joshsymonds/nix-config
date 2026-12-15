@@ -33,16 +33,22 @@ ENV = ("LIVEKIT_API_KEY=phoneTestKey_987654\n"
 
 def units():
     expression = """host: let
-      c = (host.extendModules { modules = [{services.living-room-voice.enable = true;}]; }).config;
-      off = host.config;
+      c = host.config;
+      off = (host.extendModules { modules = [({lib, ...}: {
+        services.living-room-voice.enable = lib.mkForce false;
+      })]; }).config;
     in {
       disabled = !off.services.living-room-voice.enable && !(off.systemd.services ? voice-broker)
+        && !(off.systemd.services ? living-room-voice-preflight)
         && off.services.livekit.keyFile == off.age.secrets.livekit-keys.path
         && !(off.services.home-assistant.config ? living_room_voice);
+      installed = c.services.living-room-voice.enable && c.services.home-assistant.config ? living_room_voice;
+      persisted = c.btrfs-impermanence.persistFiles;
       daemon = toString c.services.mentat.package;
       release = c.environment.etc."living-room-voice/release.json".text;
       units = builtins.mapAttrs (name: u: {path = toString u.unit; text = u.text;})
         (builtins.intersectAttrs {"voice-broker.service"=null;"voice-keys.service"=null;
+          "living-room-voice-preflight.service"=null;
           "mentatd.service"=null;"livekit.service"=null;"home-assistant.service"=null;
           "mentat-voice.service"=null;} c.systemd.units);
     }"""
@@ -90,6 +96,26 @@ class Deployment(unittest.TestCase):
                 matches.append(unit)
         self.assertEqual(matches, [])
         print("Built packages, unit definitions and public fixtures: 0 private sentinel matches")
+
+    def test_permanent_control_and_generation_check(self):
+        self.assertTrue(self.config["installed"])
+        self.assertIn("/etc/living-room-voice/devices.json", self.config["persisted"])
+        self.assertNotIn("/etc/living-room-voice/token", self.config["persisted"])
+        unit = self.units["living-room-voice-preflight.service"]
+        self.assertIn("voice-broker.service", unit)
+        self.assertIn("LoadCredential=ha-token:/home/joshsymonds/.config/home-assistant/token", unit)
+        for name in ("voice-broker", "mentatd", "home-assistant", "mentat-voice"):
+            self.assertNotIn("ha-token:", self.units[name + ".service"])
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "token").write_text("manual")
+            with patch.object(preflight, "ETC", root), patch.dict(os.environ, {}, clear=True):
+                self.assertEqual(preflight.ha_token(), "manual")
+                os.environ["CREDENTIALS_DIRECTORY"] = str(root)
+                with self.assertRaises(FileNotFoundError):
+                    preflight.ha_token()
+                (root / "ha-token").write_text("private\n")
+                self.assertEqual(preflight.ha_token(), "private")
 
     def test_runtime_credentials_and_closed_defaults(self):
         self.assertTrue(self.config["disabled"])

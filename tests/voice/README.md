@@ -56,6 +56,44 @@ verdict and CTC score. Rolling back the HA patch removes the requirement
 for a verified result. For a rollback, keep the satellite muted until HA,
 the image and the firmware are on compatible versions.
 
+## Provisioning the offline adapter
+
+On a connected x86_64-linux machine with access to the full deployment
+flake, use the same checkout and lock as the runner. Prepare the three
+source trees and the installed package before disconnecting.
+
+```bash
+set -euo pipefail
+for name in nixpkgs nixpkgs-home-assistant mentat; do
+    ref=$(jq -er --arg name "$name" '
+        .nodes[.nodes[.root].inputs[$name]].locked
+        | "github:\(.owner)/\(.repo)/\(.rev)?narHash=\(.narHash | @uri)"' flake.lock)
+    nix flake prefetch "$ref"
+done
+nix build --no-update-lock-file --no-link .#voice-adapter
+```
+
+Keep these store paths live through the run. For a separate runner use
+`nix copy --to ...` with the three printed source paths and the adapter
+output (get its path with `nix path-info .#voice-adapter`). Include build
+dependencies if the adapter will be rebuilt there. Repeat after pin changes.
+
+Run `bash tests/voice/duplex-adapter-check interfaces` or any other adapter
+selector with Bash, jq and Nix installed. The `locked-adapter` wrapper
+looks up each immutable source by its recursive SHA-256 from flake.lock
+and checks the registered store hash. It passes those paths to
+`locked-adapter.nix`, which reads the Mentat revision from the lock and
+selects just the package from ultraviolet's HA module. No private flake
+resolution, substitutes or remote builders are needed. Reprovision a
+missing path from the matching lock.
+
+Run `bash tests/voice/duplex-offline-check` on the fully provisioned machine
+with the regular flake inputs cached and Linux user/network namespaces
+enabled. It compares both derivations against the regular flake, then
+runs the installed interfaces and rejection checks in a public-only tree
+without network access. The deployment flake and full ultraviolet host
+evaluation remain authoritative and still require their private inputs.
+
 ## Duplex adapter isolation and optional engineering rehearsal
 
 The experimental adapter release requires both offline R9 stages to pass

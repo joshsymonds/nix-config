@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Resolve NARs by content address without invoking a flake fetcher.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+args=()
+for name in nixpkgs nixpkgs-home-assistant mentat; do
+    hash=$(jq -er --arg name "$name" '
+        .nodes[.nodes[.root].inputs[$name]].locked.narHash
+        | select(startswith("sha256-"))' flake.lock) || {
+        echo "Missing or invalid $name NAR hash in flake.lock" >&2
+        exit 1
+    }
+    path=$(nix-store --print-fixed-path --recursive sha256 "$hash" source)
+    if ! actual=$(nix-store --query --hash "$path") ||
+        [[ $(nix hash convert --to sri "$actual") != "$hash" ]]; then
+        echo "$name missing or mismatched at $path. Provision $hash per tests/voice/README.md" >&2
+        exit 1
+    fi
+    args+=(--argstr "$name" "$path")
+done
+exec nix "$@" --offline --option builders "" --file tests/voice/locked-adapter.nix "${args[@]}"

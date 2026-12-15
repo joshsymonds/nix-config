@@ -6,7 +6,7 @@ case "$1" in
     interfaces|admission|transport|routing|session|R5|R6|R9) ;;
     *) echo "Unknown adapter mode" >&2; exit 2 ;;
 esac
-adapter=$(nix build --no-link --print-out-paths .#voice-adapter)
+adapter=$(bash tests/voice/locked-adapter build --no-link --print-out-paths adapter)
 ha=$(realpath "$adapter/ha")
 echo "Built voice-adapter $adapter"
 echo "Pinned HA package $ha"

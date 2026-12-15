@@ -9,7 +9,9 @@ esac
 if [[ $1 == combined ]]; then
     echo 'R7 synthetic pre-release only | Ultraviolet evaluation (installed + rollback)'
     COMPOSITION=$(nix build --no-link --print-out-paths --impure --expr 'let
-  host = (builtins.getFlake (toString ./.)).nixosConfigurations.ultraviolet;
+  # Use the same Git revision as nix eval .# so the release manifest and
+  # the generation-specific preflight restart trigger agree.
+  host = (builtins.getFlake ("git+file://" + toString ./.)).nixosConfigurations.ultraviolet;
   c = host.config;
   off = (host.extendModules { modules = [({lib, ...}: {
     services.living-room-voice.enable = lib.mkForce false;

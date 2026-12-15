@@ -101,6 +101,7 @@ in {
       systemd.services.living-room-voice-preflight = {
         description = "Verify the idle living room voice control for this generation";
         wantedBy = ["multi-user.target"];
+        wants = ["network-online.target"];
         after = ["voice-broker.service" "mentat-voice.service" "network-online.target"] ++ dependencies;
         restartTriggers = [config.environment.etc."living-room-voice/release.json".source] ++ rotate;
         serviceConfig = {

@@ -66,13 +66,13 @@
             die(f"{plan} catalog lacks routed models: {sorted(missing)}")
 
     assignments = {
-        "astra-high": ["planner", "exceptional", "fleet_warden", "steelman_closure"],
-        "astra-medium": ["orchestrator", "integrator"],
-        "astra-low": ["triage", "implementer"],
-        "opus-high": ["release"],
-        "fable-high": ["steelman"],
+        "astra-high": ["planner", "exceptional", "fleet_warden"],
+        "astra-medium": ["orchestrator", "integrator", "triage"],
+        "astra-low": ["implementer"],
+        "opus-high": ["release", "judge", "verifier", "recovery"],
+        "fable-high": ["steelman", "steelman_closure"],
         "haiku-high": ["scout", "evidence"],
-        "sonnet-high": ["warden", "judge", "verify", "verifier"],
+        "sonnet-high": ["warden", "verify"],
         "haiku-medium": ["test_runner"],
     }
     profiles = set(assignments) | {"sonnet-low", "opus-xhigh"}

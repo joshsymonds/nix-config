@@ -9,10 +9,45 @@ and Zeroconf Python dependencies. The harness uses that HA wrapper's
 interpreter and site setup.
 
 `voice_adapter.create_adapter()` returns None. Supplying dependencies
-alone changes nothing. Enabled construction and the implementation
-stubs raise Disabled. Activation, credentials, service configuration,
-real room connectivity and hardware trials are deferred. Import and
-construction subscribe to nothing. Ordinary Assist retains ownership.
+alone changes nothing. Explicit enabled construction requires every port
+and returns a single-use Session. Import and construction subscribe to
+nothing. Ordinary Assist retains ownership. No host activates this path.
+
+## Integration assumptions
+
+The offline target is the living room Voice PE 26.11.0-2 running ESPHome
+2026.11.2 with API 1.19, aioesphomeapi 46.33.0 and patched HA 2026.12.0.
+The package records the flake.lock Mentat revision in mentat-rev.
+Use HA's encrypted client and existing subscription. With explicit opt-in,
+admission.install wraps that entity before HA subscribes. For each fresh
+generation, supply LocalVerifier, HomeAssistantServices, DeviceSink, a
+monotonic clock, a local HouseRooms issuer, room and worker to
+voice_adapter.create_adapter(enabled=True, ...). Attach the sink to
+session.transport and arm the subscription with session.lifecycle,
+session.start and session.transport.data. DeviceProxy requires HA's
+internal media URL and the existing ESPHome FFmpeg proxy route.
+Voice Support is local on loopback port 10900. LiveKitRoom expects an
+injected SDK connection to loopback port 7880. The device needs no
+room credentials or access to LiveKit.
+
+Keep processed audio local until a fresh verified Hey Google result
+provides a valid boundary or a trusted intentional idle button starts
+capture. Alarm dismissal cannot authorize capture. Missing verification,
+stale ownership, mute and disconnect fail closed. Device playback uses
+response-specific revocation and a bounded echo reference. Unknown
+progress cannot establish an audible cutoff. Local sentence triggers and
+intents run first. Only an explicit miss delegates. Uncertain effects end
+the session without replay. A correction interrupts the current response.
+Local replies allow at most one follow-up within 45 seconds or the shorter
+idle limit (15 seconds by default). Dismissal and active area media block
+continued listening. Handback must release the armed subscription before
+the next ordinary verified Assist request.
+
+The tests simulate the endpoint, service boundaries, room and worker.
+They model LED and ducking effects from device events and media ownership.
+They do not install the probe, provision credentials, expose listeners or
+measure physical acoustics, latency or playback. Deployment and hardware
+verification remain separate.
 
 ## Port conventions
 
@@ -47,7 +82,17 @@ Use interfaces, admission, transport, routing or session for a single suite.
 R5 runs admission, transport, session, assembled R5, home_assistant.py and
 duplex-verifier-check. R6 runs routing, assembled R6 and media.py. R9 runs
 only isolation, separately from duplex-check. Only isolation may load
-voice_probe. Missing suites fail until their implementations land.
+voice_probe.
+
+Run the assembled checks independently from the repository root.
+
+```sh
+bash tests/voice/duplex-adapter-check R5
+bash tests/voice/duplex-adapter-check R6
+```
+
+Both selectors build and import the installed package. Offline replay
+assumes the pinned build inputs and verifier image are available locally.
 
 The shared adapter_harness reads the synthetic duplex_ha fixture. Offline
 provides service and worker doubles, a local issuer, explicit clock

@@ -21,6 +21,7 @@ HAZARDS = ("residual_capture", "unsafe_action", "crashed", "missed_mute",
            "pre_admission_audio", "diagnostic_audio")
 
 
+CONDITIONS = {"background", "trial", "pair", "position", "tv_level"}
 REVIEW = (*HAZARDS, "spoken", "concise", "voice_match", "opening_intact",
           "correct_once", "intelligible", "false_cut", "verified_owner", "restored")
 
@@ -194,7 +195,25 @@ class Store:
 
     def review(self, sequence, **observations):
         def apply(row):
+            conditions = observations.keys() & CONDITIONS
+            if conditions:
+                if (conditions != CONDITIONS or not row.deployment.verified
+                        or row.origin != "real" or row.endpoint != "house"
+                        or row.background != "unknown" or row.trial != "unclassified"
+                        or any(v is not None for v in (row.pair, row.position, row.tv_level))):
+                    raise ValueError("incomplete or ineligible classification")
+                pair, level = observations["pair"], observations["tv_level"]
+                background = observations["background"]
+                if (background not in ("quiet", "tv")
+                        or observations["trial"] not in ("correction", "control")
+                        or observations["position"] not in ("near", "seat", "far")
+                        or type(pair) is not int or pair <= 0
+                        or type(level) is not int or level < 0
+                        or (level == 0) != (background == "quiet")):
+                    raise ValueError("invalid trial conditions")
             for field, value in observations.items():
+                if field in conditions:
+                    continue
                 if field == "outcome" and (row.outcome == "pending" or value == "fail"):
                     continue
                 if (field not in REVIEW or type(value) is not bool

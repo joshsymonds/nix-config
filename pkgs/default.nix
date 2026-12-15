@@ -55,6 +55,11 @@
       };
       # Voice Support image with Hey Google, built and loaded into ultraviolet (run from vermissian or gnomon).
       voice-support-image = pkgs.callPackage ./voice-support-image {};
+    } // pkgs.lib.optionalAttrs (inputs ? mentat && inputs ? self) {
+      voice-adapter = pkgs.callPackage ./voice-adapter {
+        inherit (inputs) mentat;
+        ha = inputs.self.nixosConfigurations.ultraviolet.config.services.home-assistant.package;
+      };
     }
     else {};
 in

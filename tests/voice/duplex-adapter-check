@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+[[ $# == 1 ]] || exit 2
+case "$1" in
+    interfaces|admission|transport|routing|session|R5|R6|R9) ;;
+    *) echo "Unknown adapter mode" >&2; exit 2 ;;
+esac
+adapter=$(nix build --no-link --print-out-paths .#voice-adapter)
+ha=$(realpath "$adapter/ha")
+echo "Built voice-adapter $adapter"
+echo "Pinned HA package $ha"
+[[ $ha == */*-homeassistant-2026.12.0 ]]
+wrapper="$ha/bin/.hass-wrapped"
+unset PYTHONOPTIMIZE PYTHONHOME
+export PYTHONNOUSERSITE=1 ADAPTER="$adapter"
+site=lib/python3.14/site-packages
+export PYTHONPATH="$adapter/$site:$adapter/deps/$site:$PWD/tests/voice"
+{
+    head -3 "$wrapper"
+    echo 'from adapter_harness import run'
+    echo 'run(sys.argv[1])'
+} | "$(head -1 "$wrapper" | cut -c3-)" -B -P - "$1"

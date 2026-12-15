@@ -2124,11 +2124,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1797290515,
-        "narHash": "sha256-bLXX4wItLiFe118XPDRWC02oF5p5EWYmPMqXnSHTCpk=",
+        "lastModified": 1797308734,
+        "narHash": "sha256-onIK9QKlcmXJ4o9EcZbcLm7E+SMJ27LqTmipBJqC7iQ=",
         "owner": "joshsymonds",
         "repo": "mentat",
-        "rev": "c7c7d50614aa998a01e3a4ad36a2edd49221f8c4",
+        "rev": "e17b51b9664b77a4fb2278b32b4ab09fcc5b57ed",
         "type": "github"
       },
       "original": {

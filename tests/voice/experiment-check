@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+[[ $# == 1 ]] || exit 2
+case "$1" in
+    contract|ha|bridge|deployment|reports|combined) ;;
+    *) echo "Unknown experiment mode" >&2; exit 2 ;;
+esac
+paths=$(nix build --no-link --print-out-paths .#voice-adapter .#voice-experiment-ha \
+    .#voice-broker .#voice-daemon-connector .#voice-experiment-check)
+unset ADAPTER EXPERIMENT BROKER CONNECTOR CHECKER PYTHONOPTIMIZE PYTHONHOME NODE_OPTIONS NODE_PATH
+while read -r path; do
+    echo "Installed $path"
+    case "$path" in
+        *-voice-adapter) export ADAPTER=$path ;;
+        *-voice-experiment-ha) export EXPERIMENT=$path ;;
+        *-voice-broker) export BROKER=$path ;;
+        *-voice-daemon-connector) export CONNECTOR=$path ;;
+        *-voice-experiment-check) export CHECKER=$path ;;
+        *) exit 1 ;;
+    esac
+done <<< "$paths"
+echo "Mentat $(cat "$ADAPTER/mentat-rev")"
+echo "HA $(realpath "$ADAPTER/ha")"
+echo "voice-env $(realpath "$BROKER/env")"
+echo "mentatd $(realpath "$CONNECTOR/mentat")"
+wrapper="$ADAPTER/ha/bin/.hass-wrapped"
+site=lib/python3.14/site-packages
+export PYTHONNOUSERSITE=1
+export PYTHONPATH="$EXPERIMENT:$ADAPTER/$site:$ADAPTER/deps/$site:$PWD/tests/voice"
+{
+    head -3 "$wrapper"
+    echo 'from experiment_harness import run'
+    echo 'run(sys.argv[1])'
+} | "$(head -1 "$wrapper" | cut -c3-)" -B -P - "$1"

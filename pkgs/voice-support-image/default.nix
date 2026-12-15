@@ -107,6 +107,6 @@ in
       esac
     '';
     passthru = {
-      inherit imageRef;
+      inherit imageRef context;
     };
   }

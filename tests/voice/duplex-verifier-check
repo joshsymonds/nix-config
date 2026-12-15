@@ -1,0 +1,114 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+
+context=$(nix build --no-link --print-out-paths .#voice-support-image.context)
+ref=$(nix eval --raw .#voice-support-image.imageRef)
+rev=e8529c5cd41e8a9cc09f6f9ea9dde606a1c56f1c
+digest=$(cat pkgs/voice-support-image/hey-google.{yaml,patch} | sha256sum)
+digest=${digest%% *}
+if [[ $ref != "localhost/voice-support:${rev:0:7}-${digest:0:12}" ||
+      $(nix hash path "$context") != sha256-xriIS+lQPWdMhRwrOnPqfJmVjRf34JQftaygKUYvifQ= ]]; then
+    echo "Unexpected Voice Support reference or patched context: $ref $context" >&2
+    exit 1
+fi
+echo "OHF-Voice/app-voice-support $rev patched context $context"
+echo "$ref Hey Google config + patch sha256=$digest"
+
+# Only provisioning can use the network. Build the upstream standalone target
+# locally on a cold runner, without tagging or loading a deployment image.
+if podman image exists "$ref"; then
+    image=$(podman image inspect --format '{{.Id}}' "$ref")
+else
+    status=$?
+    if (( status != 1 )); then exit "$status"; fi
+    tmp=$(mktemp -d)
+    trap 'rm -rf "$tmp"' EXIT
+    podman build --target standalone --iidfile "$tmp/id" "$context"
+    image=$(cat "$tmp/id")
+fi
+echo "Local image $image"
+podman run --rm --network=none --pull=never -i \
+    -v "$context:/expected:ro" -v "$PWD/tests/voice/verifier.py:/verifier.py:ro" \
+    --entrypoint /usr/src/.venv/bin/python3 "$image" \
+    -I -B -X pycache_prefix=/tmp/check-cache - <<'PY'
+import hashlib
+from pathlib import Path
+import sys
+
+root = Path("/usr/src/voice")
+expected = Path("/expected")
+if not __debug__ or Path.cwd() != root or Path("/clips").exists():
+    raise RuntimeError("Expected unoptimized synthetic execution in Voice Support")
+
+source = Path("/verifier.py").read_bytes()
+digest = hashlib.sha256(source).hexdigest()
+if digest != "422bc1fad7ba070d4aa35c2bb542a628c346607d79496ac2e7e2285bbf6e3be8":
+    raise RuntimeError("Unexpected verifier.py")
+print("Unchanged tests/voice/verifier.py sha256=" + digest)
+
+def check_file(path):
+    data = path.read_bytes()
+    if data != (expected / path.relative_to(root)).read_bytes():
+        raise RuntimeError(f"Image differs from patched context at {path}")
+    return hashlib.sha256(data).hexdigest()
+
+wake = root / "wake.yaml"
+print(f"{wake} sha256={check_file(wake)}")
+sys.path.insert(0, str(root))
+
+# Trace the hash-pinned script only. Count loop bodies, not coroutine
+# returns (a suspended await also generates a trace return event).
+hits = {}
+scores = []
+failures = []
+started = []
+
+def monitor(frame, event, arg):
+    if frame.f_code.co_filename != "/verifier.py":
+        return None
+    if event == "line":
+        line = frame.f_lineno
+        hits[line] = hits.get(line, 0) + 1
+        local = frame.f_locals
+        if line == 55:
+            scores.append(repr(local["score"]))
+        elif line == 63:
+            failures.append(local["failure"].__name__)
+        elif line == 91:
+            verifier = local["verifier"]
+            started.append(verifier)
+            assert verifier.config_path == wake and "hey_google" in verifier._decodes
+        elif line == 96:
+            assert local["verifier"]._decodes
+    return monitor
+
+namespace = {"__name__": "__main__", "__file__": "/verifier.py"}
+sys.settrace(monitor)
+try:
+    exec(compile(source, "/verifier.py", "exec"), namespace)
+finally:
+    sys.settrace(None)
+
+verifier, = started
+assert not verifier._decodes and not verifier._shared and not verifier._pools, "Incomplete shutdown"
+
+for name, module in tuple(sys.modules.items()):
+    if name == "voice" or name.startswith("voice."):
+        path = Path(module.__file__).resolve()
+        assert path.is_relative_to(root / "voice")
+        digest = check_file(path)
+        if name in ("voice.wake_kaldi", "voice.server", "voice.ctc_wake", "voice.verify"):
+            print(f"Loaded {path} sha256={digest}")
+
+for line in (45, 46, 47, 49, 50, 51, 52, 64, 65, 89, 91, 92, 93, 96):
+    assert hits.get(line) == 1, (line, hits)
+assert hits.get(33) == 2 and 94 not in hits, hits
+assert scores == ["0.71", "None", "nan"], scores
+assert failures == ["TimeoutError", "RuntimeError"], failures
+print("PASS verifier_startup_and_hey_google (started, knows Hey Google, stopped)")
+print("PASS verifier_ctc_boundary_and_margin (0.01 accepted, missing margin/loading rejected,"
+      " 100 ms tail, 1600 ms scored, 0.70 accepted, 0.71/None/NaN rejected)")
+print("PASS verifier_timeout_and_error_rejection (TimeoutError and RuntimeError rejected)")
+print("3 passed, 0 skipped")
+PY

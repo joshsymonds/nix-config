@@ -38,7 +38,11 @@ Preserve all existing rollback roots and private backups.
    counts stop release. Only when both are absent may a fresh authenticated
    [active Creator subscription](https://elevenlabs.io/docs/api-reference/user/subscription/get)
    establish [entitlement for both interactions](https://elevenlabs.io/docs/overview/models#concurrency-and-priority).
-   In that case `entitlement ok` with `concurrency unknown` means usage
+   Both profiles use `eleven_v4_turbo` (five standard API requests)
+   and `scribe_v3_live` (fifteen realtime STT streams). Require two of
+   each. Ignore Flash allowances. Stop on narrower insufficient limits,
+   ambiguous evidence or HTTP 429 from either GET.
+   With both counts absent, `entitlement ok` with `concurrency unknown` means usage
    is unknown. It guarantees no free slots. Stop on any other unknown,
    mismatch or nonzero verify exit. Keep account data private.
 3. Stage only `services.living-room-voice.enable = true;` in a reviewed,
@@ -70,7 +74,10 @@ Use **Off now** immediately to opt out. Expiry, cancellation, loss or restart
 ends the lease. Confirm capture and playback stop, the indicator returns
 to **off** and ordinary locally verified Assist owns the next fresh wake.
 An **unavailable** indicator blocks use. Do not retry uncertain actions.
-Keep all other rooms and the phone independent.
+Keep all other rooms and the phone independent. Admit one household
+generation only. Rate refusal must end it automatically without retry or
+replay. Stop the trial and verify handback. Require genuine opted-in phone
+overlap with uninterrupted independent use before claiming measured success.
 
 On any doubt physically mute immediately and leave mute in place.
 Stop the service with `sudo systemctl stop voice-broker.service` on

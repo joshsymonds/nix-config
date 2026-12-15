@@ -176,6 +176,25 @@ def metadata(key, path):
         conn.close()
 
 
+def entitled(account):
+    # Pinned phone and household profiles share standard API TTS
+    # (eleven_v4_turbo) and realtime STT (scribe_v3_live). See deployment.md.
+    limits = {"creator": (5, 15)}
+    tier = account.get("tier")
+    if account.get("status") != "active" or not isinstance(tier, str) or tier not in limits:
+        return False
+    # Do not let the tier override a narrower account restriction. Unknown
+    # concurrency fields require review before we can interpret their scope.
+    for field, value in account.items():
+        if "concurren" in field.lower():
+            if field not in ("concurrency_limit", "max_concurrent_requests",
+                             "tts_concurrency_limit", "realtime_stt_concurrency_limit"):
+                return False
+            if type(value) is not int or value < 2:
+                return False
+    return min(limits[tier]) >= 2
+
+
 def provider(key):
     if len(key) < 16 or re.search(rb"replace|placeholder|dummy|change.?me|example|your.?key", key, re.I):
         return {"provider": False, "concurrency": None}
@@ -190,7 +209,7 @@ def provider(key):
             # subscription itself says nothing about instantaneous usage.
             checks["entitlement"] = None
             account, spare = metadata(key, "/v1/user/subscription")
-            checks["entitlement"] = account.get("tier") == "creator" and account.get("status") == "active"
+            checks["entitlement"] = entitled(account)
         checks["concurrency"] = spare
     except (OSError, http.client.HTTPException, ValueError, RecursionError):
         # Leave the failed observation unknown without exposing response data.

@@ -70,8 +70,11 @@ without fallback. Only if both are absent, require a fresh authenticated
 [GET /v1/user/subscription](https://elevenlabs.io/docs/api-reference/user/subscription/get)
 returning HTTP 200, tier `creator` and status `active`. The provider's
 [concurrency table](https://elevenlabs.io/docs/overview/models#concurrency-and-priority)
-lists five Multilingual v2 and ten Flash requests for Creator, enough
-for the phone and household interaction. Reject other tiers, inactive,
+gives a conservative Creator budget of five standard API requests for
+`eleven_v4_turbo` synthesis and fifteen realtime STT streams for
+`scribe_v3_live`. Both pinned profiles need one of each. Require at least
+two of each, without applying the higher Flash allowance. Stop on any
+contrary or ambiguous account limit or HTTP 429 from either endpoint. Reject other tiers, inactive,
 malformed or unavailable evidence. Any reported counts must still pass.
 With no counts, `entitlement ok` allows `concurrency unknown` only.
 Current usage remains unknown and two free slots are never guaranteed.
@@ -87,6 +90,12 @@ and require zero exit and publication. On failure keep the UI off and
 restore the protected disabled generation. Stop on an unknown required
 check, stale revision or dependency failure. Do not work around an unavailable
 control. Check speech and phone overlap only in person after authorization.
+Admit only one household generation for at most 120 seconds from opt-in.
+On rate or concurrency refusal require automatic household teardown,
+no retry or replay, released capture and ordinary verified Assist handback.
+Stop the trial, leave the phone alone and keep the control off. Claim
+measured success only after genuine opted-in simultaneous phone use
+confirms the independent session survives. Synthetic checks cannot prove it.
 No extra service may subscribe to the device.
 
 LiveKit startup creates a fresh household pair and keeps the original phone

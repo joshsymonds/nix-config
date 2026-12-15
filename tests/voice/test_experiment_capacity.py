@@ -74,13 +74,18 @@ class Capacity(unittest.TestCase):
                 self.assertNotIn("entitlement", output)
 
     def test_provider_rejects_unusable_subscription(self):
-        for account in (TimeoutError(), response(CREATOR, 403), response(b"{"), response([]),
+        for account in (TimeoutError(), response(CREATOR, 403), response(CREATOR, 429), response(b"{"), response([]),
                         response(b'{"tier":"creator","status":"off","status":"active"}'),
                         response(b'{"tier":"creator","status":"active","limit":NaN}'),
                         response({}), response(dict(CREATOR, status="canceled")),
                         response(dict(CREATOR, tier="unknown")), response(dict(CREATOR, tier=None)),
+                        response(dict(CREATOR, max_concurrent_requests=1)),
+                        response(dict(CREATOR, realtime_stt_concurrency_limit=1)),
+                        response(dict(CREATOR, concurrency_limit="5")),
+                        response(dict(CREATOR, tier=[])),
                         response(CREATOR, current="4", maximum="5")):
             self.assertEqual(self.verify(voice(), account)[0], 1)
+        self.assertEqual(self.verify(voice(status=429))[0], 1)
         self.assertEqual(self.verify(response({"voice_id": "different"}))[0], 1)
         self.assertEqual(self.verify(key=b"placeholder-speech-key")[0], 1)
 

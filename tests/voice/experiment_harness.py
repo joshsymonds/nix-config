@@ -57,6 +57,7 @@ CASES = {
     "combined": (
         "test_packaged_one_person_interruption",
         "test_packaged_pending_playback_and_phone",
+        "test_provider_rate_refusal_restores_assist_and_preserves_phone",
         "test_running_default_allowlist_and_secrets",
         "test_loss_expiry_restart_and_verified_restore",
         "test_feedback_and_read_only_handoff",

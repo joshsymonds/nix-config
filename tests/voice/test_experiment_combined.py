@@ -8,11 +8,12 @@ import re
 import sys
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace as NS
-from unittest.mock import Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 
 # Run in the pinned voice environment. Only the SFU and provider are synthetic.
 async def serve(root):
+    from livekit.agents import APIStatusError
     from voice import house_room, profiles
     from voice.house_ports import Onset, Segment
     from voice.house_speech import HouseSpeech
@@ -54,12 +55,29 @@ async def serve(root):
         async def disconnect(self):
             report("disconnect", self.local_participant.sid)
 
+    class RefusedStream:
+        def synthesize(self, text, *, conn_options):
+            report("synthesis", [text, conn_options.max_retry])
+            return self
+
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            report("429")
+            raise APIStatusError("too_many_concurrent_requests", status_code=429)
+
+        async def aclose(self):
+            report("stream closed")
+
     class Speech(HouseSpeech):
         @classmethod
         async def open(cls, key, api_key, failed):
             nonlocal speech
             assert key == identity.interaction_id and api_key == (root / "elevenlabs-key").read_text()
             speech = cls(key, failed)
+            speech._http = NS(close=AsyncMock(side_effect=lambda: report("speech closed")))
+            speech._tts = None
             assert profiles.load_style() in speech.instructions
             assert speech.profile.speech == profiles.phone().speech
             assert speech.profile.speech.voice_id == "sEvGe9OwdHzYMnAxOHZM"
@@ -70,12 +88,12 @@ async def serve(root):
 
         async def synthesize(self, response, text, *, continuing):
             assert continuing
+            if self._tts is not None:
+                async for segment in super().synthesize(response, text, continuing=continuing):
+                    yield segment
+                return
             report("reply", text)
             yield Segment(text, (c.Speaker(self.id, 0, 0, 16000, bytes(640), response.response_id),))
-
-        async def close(self):
-            self._closed = True
-            report("speech closed")
 
     def room(generation, grant, token):
         nonlocal original, identity, admission, adapter, service
@@ -110,6 +128,11 @@ async def serve(root):
                     speech._events.put_nowait(c.Final(speech.id, *value))
                 elif kind == "onset":
                     speech._events.put_nowait(Onset(speech.id))
+                elif kind == "refuse":
+                    assert runner.busy
+                    speech._tts = RefusedStream()
+                elif kind == "ownership":
+                    report("busy", runner.busy)
                 elif kind == "lost":
                     service.handlers["disconnected"]()
                 else:
@@ -170,13 +193,24 @@ const backend = {
   }
 };
 const handler = createHandler(backend, tracker, {error:assert.fail}, {issue:() => phone});
-process.stdin.on('data', () => handler({
-  method:'POST', url:'/v1/voice/token', async *[Symbol.asyncIterator]() { yield Buffer.from('{}'); }
-}, {
-  writeHead(status) {assert.equal(status, 200);},
-  end(bytes) {assert.deepEqual(JSON.parse(bytes), phone); report('phone',phoneSession);},
-  destroy:assert.fail
-}));
+process.stdin.on('data', data => {
+  if (data.toString().trim() === 'check') {
+    assert.deepEqual(tracker.sessions.get(phoneSession), {lastActive:1, activeTurns:1});
+    report('tracked', phoneSession);
+    return;
+  }
+  handler({
+    method:'POST', url:'/v1/voice/token', async *[Symbol.asyncIterator]() { yield Buffer.from('{}'); }
+  }, {
+    writeHead(status) {assert.equal(status, 200);},
+    end(bytes) {
+      assert.deepEqual(JSON.parse(bytes), phone);
+      tracker.beginTurn(phoneSession);
+      report('phone',phoneSession);
+    },
+    destroy:assert.fail
+  });
+});
 const server = createServer(socket => consume(socket, admissions, device, backend, tracker));
 server.listen(root + '/daemon.sock', () => {
   chmodSync(root + '/daemon.sock', 0o660);
@@ -281,7 +315,7 @@ class Combined(ha.LivingRoom):
         self.assertFalse(self.opt.extra_state_attributes["capturing"])
         return self.run_live
 
-    async def question(self, text):
+    async def listening(self):
         await self.start()
         with patch.object(self.route, "arm", wraps=self.route.arm) as arm:
             run = await self.arm_live()
@@ -298,6 +332,10 @@ class Combined(ha.LivingRoom):
             received += bytes.fromhex(await self.expect(self.worker, "mic"))
         self.assertEqual(received, suffix)
         self.assertEqual(self.active.native_value, "listening")
+        return run
+
+    async def question(self, text):
+        await self.listening()
         self.send("final", [0, text])
         self.assertIn(text, await self.expect(self.node, "dispatch"))
         self.assertEqual(await self.expect(self.worker, "reply"), "Reply.")
@@ -386,6 +424,44 @@ class Combined(ha.LivingRoom):
         self.assertEqual((first.progress, first.played_lower, first.played_upper), ("bounded", 0, 320))
         self.assertEqual(second.response, 2)
 
+
+    async def test_provider_rate_refusal_restores_assist_and_preserves_phone(self):
+        def check_events():
+            # Child cleanup drains both pipes, including any late retries.
+            kinds = [event[0] for event in self.log]
+            for kind in ("phone", "dispatch", "synthesis", "429", "stream closed", "speech closed", "closed"):
+                self.assertEqual(kinds.count(kind), 1, kind)
+            self.assertNotIn("reply", kinds)
+
+        self.addCleanup(check_events)
+        run = await self.listening()
+        self.node.stdin.write(b"phone\n")
+        phone = await self.expect(self.node, "phone")
+        self.assertEqual(phone, "voice-android-phone")
+        self.send("refuse")
+        self.send("final", [0, "invent a fable"])
+        self.assertIn("invent a fable", await self.expect(self.node, "dispatch"))
+        self.assertEqual(await self.expect(self.worker, "synthesis"), ["Reply.", 0])
+        await self.expect(self.worker, "429")
+        for _ in range(10000):
+            if run.cleanup and run.cleanup.done():
+                break
+            await asyncio.sleep(0)
+        else:
+            self.fail("refusal did not automatically release the household session")
+        await run.cleanup
+        self.assertTrue(run.channel.writer.is_closing() and run.session.transport.closed)
+        self.assertFalse(self.route.active or self.data.disconnect_callbacks or self.opt.is_on)
+        self.assertFalse(self.opt.extra_state_attributes["capturing"])
+        self.assertTrue(self.peer.commands.empty())
+        self.assertFalse(run.sink.response)
+        self.assertEqual(self.active.native_value, "off")
+        self.send("ownership")
+        self.assertFalse(await self.expect(self.worker, "busy"))
+        self.assertEqual(await self.expect(self.node, "closed"), phone)
+        self.node.stdin.write(b"check\n")
+        self.assertEqual(await self.expect(self.node, "tracked"), phone)
+        await self.ordinary()
 
     async def test_loss_expiry_restart_and_verified_restore(self):
         await self.start()
@@ -648,7 +724,7 @@ class Combined(ha.LivingRoom):
 
             current = capacity = None
             sys.argv[1] = "verify"
-            for account_status, code in ((200, 0), (503, 1)):
+            for account_status, code in ((200, 0), (503, 1), (429, 1)):
                 self.assertEqual(p.command(), code)
                 self.assertFalse(d.READY.exists())
                 self.assertFalse(d.CURRENT.exists())
@@ -659,7 +735,7 @@ class Combined(ha.LivingRoom):
                 self.assertEqual(p.command(), 0)
             self.assertTrue(d.READY.exists())
             self.assertEqual(d.running(100), self.observed)
-            account_status = 503
+            account_status = 429
             self.assertEqual(p.command(), 1)
             self.assertFalse(d.READY.exists())
             self.assertFalse(d.CURRENT.exists())

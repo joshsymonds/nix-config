@@ -56,7 +56,20 @@ verdict and CTC score. Rolling back the HA patch removes the requirement
 for a verified result. For a rollback, keep the satellite muted until HA,
 the image and the firmware are on compatible versions.
 
-## Duplex feasibility rehearsal (separate release step 2)
+## Duplex adapter isolation and optional engineering rehearsal
+
+The experimental adapter release requires both offline R9 stages to pass
+with zero skips. Run them in order from the checkout root.
+
+```bash
+bash tests/voice/duplex-check R9 && bash tests/voice/duplex-adapter-check R9
+```
+
+The attended feasibility procedure below is optional engineering work
+requiring separate authorization. The adapter release neither requires
+nor authorizes a physical trial, service change, deployment or R10 capture.
+Offline checks leave live recovery unverified. All preflight, pause,
+recovery and evidence requirements below still apply to an attended window.
 
 **Do not follow Room trial above for this check.** No flash, activation,
 deployment, second ESPHome client, permanent pipeline change or endpoint.

@@ -1,5 +1,49 @@
 type: vertical-stack
 cards:
+  - type: entities
+    entities:
+      - switch.living_room_interruptible_voice
+      - entity: sensor.living_room_interruptible_voice_active
+        name: Voice activity
+      - type: button
+        name: Return to ordinary Assist
+        action_name: Off now
+        tap_action:
+          action: perform-action
+          perform_action: switch.turn_off
+          target:
+            entity_id: switch.living_room_interruptible_voice
+  - type: markdown
+    content: >-
+      Turn on, wait for Ready, say “Hey Google, tell me a story,” then interrupt
+      with “Make it shorter” (one interaction, 120 seconds including the wait).
+      Tap Off now to return to ordinary Assist, then use a fresh wake.
+  - type: horizontal-stack
+    cards:
+      - type: button
+        entity: button.living_room_interruptible_voice_missed_opening
+        name: Missed opening
+        tap_action:
+          action: perform-action
+          perform_action: button.press
+          target:
+            entity_id: button.living_room_interruptible_voice_missed_opening
+      - type: button
+        entity: button.living_room_interruptible_voice_false_cut
+        name: False cut
+        tap_action:
+          action: perform-action
+          perform_action: button.press
+          target:
+            entity_id: button.living_room_interruptible_voice_false_cut
+      - type: button
+        entity: button.living_room_interruptible_voice_late_stop
+        name: Late stop
+        tap_action:
+          action: perform-action
+          perform_action: button.press
+          target:
+            entity_id: button.living_room_interruptible_voice_late_stop
   # Header Navigation Buttons
   - type: horizontal-stack
     cards:

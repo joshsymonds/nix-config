@@ -2,6 +2,7 @@
   "domain": "living_room_voice",
   "name": "Living Room Interruptible Voice",
   "version": "0.1.0",
+  "dependencies": ["assist_pipeline", "assist_satellite", "conversation"],
   "requirements": [],
   "codeowners": []
 }

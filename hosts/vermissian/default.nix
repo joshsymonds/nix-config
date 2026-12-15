@@ -290,6 +290,7 @@ in
       };
 
       savecraftDataRefresh.enable = true;
+      savecraftDataRefresh.useWrangler = true;
       savecraftDataRefresh.repoPath = "/home/joshsymonds/Personal/savecraft-worktrees/main";
       # Monthly (first Monday), not weekly: Magic data is set-paced and write-
       # heavy refreshes were pushing D1 rows-written past the free tier. Stale

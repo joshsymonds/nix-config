@@ -3293,16 +3293,16 @@
         ]
       },
       "locked": {
-        "lastModified": 1797296758,
-        "narHash": "sha256-MuXN5H/4oLFrB2HDy5bf/a6qwfXlo4VGAViPE6EKXGs=",
+        "lastModified": 1797304158,
+        "narHash": "sha256-ydE/w1k/APLwBAjz2ZL/Nx5zi5hMiEg4OLrQH11j3VQ=",
         "owner": "joshsymonds",
         "repo": "orrery",
-        "rev": "77fc8c808c9d4d157e68cd3441a8f3591fc4f058",
+        "rev": "9dcf9c9ee7cc76626769d961fe0d84ed9bc52272",
         "type": "github"
       },
       "original": {
         "owner": "joshsymonds",
-        "ref": "v0.86.421",
+        "ref": "v0.86.424",
         "repo": "orrery",
         "type": "github"
       }
@@ -3697,11 +3697,11 @@
         "nixpkgs": "nixpkgs_14"
       },
       "locked": {
-        "lastModified": 1797283778,
-        "narHash": "sha256-Ib3WJ90lo+pszqZMw5VQm1Oy2+dwyVhREXXQOVau/wk=",
+        "lastModified": 1797303012,
+        "narHash": "sha256-nHD0BuAvz69hQpPv4cCXxAoFSqj1T1G7uLiLeBiCZjU=",
         "ref": "refs/heads/main",
-        "rev": "f1787e5fec3c26b2a0c20ab2a1c0780011fa10de",
-        "revCount": 3522,
+        "rev": "884c1e4d4d184ef12d9862a5d37c2db749bdb172",
+        "revCount": 3523,
         "type": "git",
         "url": "ssh://git@github.com/joshsymonds/savecraft.git"
       },

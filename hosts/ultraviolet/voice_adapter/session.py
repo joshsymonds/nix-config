@@ -73,11 +73,18 @@ class LiveKitRoom:
             await self.connection.disconnect()
 
 
+class RemoteIssuer:
+    """Trusted local IPC returns a public admission projection only."""
+
+    async def issue_remote(self, start, binding, deadline):
+        raise Disabled
+
+
 class Session(Callbacks):
     def __init__(self, binding: Binding, admission: Admission, transport: Transport,
-                 routing: Routing, services: Services, rooms: HouseRooms, room: Room,
+                 routing: Routing, services: Services, rooms: HouseRooms | RemoteIssuer, room: Room,
                  worker: Worker, clock: Clock, limits: Limits):
-        if (not isinstance(rooms, HouseRooms) or not callable(clock)
+        if (not isinstance(rooms, (HouseRooms, RemoteIssuer)) or not callable(clock)
                 or any(not isfinite(t) or t <= 0 for t in (
                     limits.startup, limits.media, limits.idle, limits.cleanup))
                 or limits.frame_bytes < 2 or limits.frame_bytes % 2):
@@ -170,7 +177,12 @@ class Session(Callbacks):
                 raise Disabled
             self._started = True
             b = self.binding
-            grant = self.rooms.issue(command.start, b.satellite, b.device, b.area)
+            remote = isinstance(self.rooms, RemoteIssuer)
+            if remote:
+                self.admission.consume(command)
+                grant = await self.rooms.issue_remote(command.start, b, deadline)
+            else:
+                grant = self.rooms.issue(command.start, b.satellite, b.device, b.area)
             self.identity = identity = grant.identity
             try:
                 await self.room.connect(grant, self, self.generation, deadline)
@@ -184,6 +196,8 @@ class Session(Callbacks):
                 self._joined = True
                 await self.worker.join(self.rooms, grant, self, self.generation, deadline)
             except (Exception, asyncio.CancelledError):
+                if remote:
+                    raise Disabled from None
                 # A failed connection may leave a valid grant in the registry.
                 # Empty membership consumes it without allowing admission.
                 try:
@@ -196,8 +210,14 @@ class Session(Callbacks):
                 self._ready = True
                 self._arm()
                 size = self.limits.frame_bytes
-                for i in range(0, len(command.suffix), size):
-                    await self._forward(command.suffix[i:i + size], deadline)
+                offset = 0
+                while offset < len(command.suffix):
+                    remaining = len(command.suffix) - offset
+                    take = min(remaining, size)
+                    if remote and size >= 320 and size < remaining < size + 160:
+                        take = remaining - 160
+                    await self._forward(command.suffix[offset:offset + take], deadline)
+                    offset += take
 
     async def _forward(self, data, deadline):
         self._check(self.generation)
@@ -246,11 +266,14 @@ class Session(Callbacks):
                     decision = Decision(Local.UNCERTAIN)
                 response = await self.worker.decide(final, decision, deadline)
                 self._check(generation, deadline)
-                if decision.status is Local.UNHANDLED:
+                if (decision.status is Local.UNHANDLED or
+                        (isinstance(self.rooms, RemoteIssuer) and decision.status is Local.HANDLED
+                         and decision.reply.strip())):
                     self._event(response, Response)
                     if response in self._used or len(self._used) >= 128:
                         raise Disabled
                     self._used.add(response)
+                    self._reply = decision.reply if decision.status is Local.HANDLED else ""
                     self.active = response
                     self._out_seq = self._out_samples = 0
                     self._rate = None
@@ -324,6 +347,30 @@ class Session(Callbacks):
                 self._check(generation, deadline)
                 return await self._flush(event, deadline, notify=False)
 
+    async def complete_remote(self, generation, event):
+        """Finish the owned stream before considering a single follow-up."""
+        if not isinstance(self.rooms, RemoteIssuer):
+            raise Disabled
+        async with self._operation(generation) as deadline:
+            self._response(event, type(event))
+            cancel = Cancel(event.interaction_id, event.response_id)
+            if self._out_samples:
+                await self.transport.finish(cancel, deadline)
+            async with self._control:
+                if not self.active or self.active.response_id != event.response_id:
+                    return
+                await self._flush(cancel, deadline, notify=False)
+                end = self.clock() + min(45, self.limits.idle)
+                if self._out_samples:
+                    # Routing needs only the presence of a nonempty reply.
+                    window = self.routing.followup(generation, self._reply or "spoken", end)
+                    if window is not None and self.clock() < window <= end:
+                        self._window = window
+                        self._arm()
+                        await self.worker.send(event, deadline)
+                        return
+        await self._stop()
+
     async def teardown(self, generation: int, event: Teardown) -> None:
         try:
             if generation != self.generation or not self.identity:
@@ -366,6 +413,12 @@ class Session(Callbacks):
         finally:
             await self.worker.send(Teardown(self.identity.interaction_id), end)
 
+    async def _release_remote(self, end):
+        try:
+            await self._finish_worker(end)
+        finally:
+            await self.room.close(end)
+
     async def _release(self, end):
         # Keep only a boolean outcome in the task, never exception tracebacks
         # containing the grant or media. Attempt every release independently.
@@ -376,10 +429,13 @@ class Session(Callbacks):
         except Exception:
             success = False
         operations = [self.transport.close(g, end)]
-        if self.identity:
-            operations.append(self.room.close(end))
-        if self._joined:
-            operations.append(self._finish_worker(end))
+        if self._joined and isinstance(self.rooms, RemoteIssuer):
+            operations.append(self._release_remote(end))
+        else:
+            if self.identity or isinstance(self.rooms, RemoteIssuer):
+                operations.append(self.room.close(end))
+            if self._joined:
+                operations.append(self._finish_worker(end))
         operations.append(self.services.handback(self.binding, end))
         try:
             async with asyncio.timeout(max(0, end - self.clock())):

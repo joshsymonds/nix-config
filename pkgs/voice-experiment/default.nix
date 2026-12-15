@@ -18,7 +18,7 @@ in {
   voice-experiment-ha = package "voice-experiment-ha" "bridge,diagnostics,acoustics" ''
     cp -r ${src}/custom_components "$out/"
   '';
-  voice-broker = package "voice-broker" "broker" ''
+  voice-broker = package "voice-broker" "broker,room,worker" ''
     ln -s ${released.voice-env} "$out/env"
     ln -s ${mentat}/voice "$out/voice"
   '';

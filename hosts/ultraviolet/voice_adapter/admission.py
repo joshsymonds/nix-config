@@ -4,7 +4,7 @@ import asyncio
 from collections.abc import Awaitable, Callable
 import logging
 from uuid import uuid4
-from weakref import WeakValueDictionary
+from weakref import WeakValueDictionary, ref
 
 from aioesphomeapi import build_device_unique_id
 from aioesphomeapi.model import (
@@ -114,7 +114,7 @@ class Admission:
     def __init__(self, binding: Binding, verifier: Verifier, clock: Clock, limits: Limits):
         self.binding, self.verifier, self.clock, self.limits = binding, verifier, clock, limits
         self._buffer = bytearray()
-        self._reserved = None
+        self._reserved = self._command = None
         self._used = self._invalid = self._approved = False
         self._receipt = None
         self._support = binding.hass.data.get(voice_support.DATA_CLIENT)
@@ -137,6 +137,12 @@ class Admission:
             self._invalid = True
             self._buffer.clear()
             self._receipt = None
+
+    def consume(self, command: Command) -> None:
+        """Only the exact verified result can authorize remote issuance."""
+        approved, self._command = self._command, None
+        _require(approved is not None and approved[0]() is command
+                 and self.clock() < approved[1] and self.current(command.generation))
 
     def button(self, generation: int, owner: Owner, *, intentional: bool) -> PhysicalApproval:
         """Trusted physical handler only. No ESPHome phrase implies this event."""
@@ -192,7 +198,9 @@ class Admission:
                     for w in config.available_wake_words))
                 _require(self.current(generation) and self.clock() < deadline)
                 self._approved = True
-                return Command(generation, kind, offset, bytes(self._buffer[offset * 2:]))
+                command = Command(generation, kind, offset, bytes(self._buffer[offset * 2:]))
+                self._command = ref(command), deadline
+                return command
         except Exception as exc:
             raise Disabled from exc
         finally:

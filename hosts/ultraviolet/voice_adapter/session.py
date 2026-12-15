@@ -14,7 +14,7 @@ from .ports import (
     Speaker, Teardown, Turn, Worker,
 )
 from .routing import Routing
-from .transport import Transport
+from .transport import Transport, _RetiredWrite
 
 
 class LiveKitRoom:
@@ -286,7 +286,14 @@ class Session(Callbacks):
                 self._out_seq += 1
                 self._out_samples += len(frame.pcm_s16le) // 2
                 self._arm()
-                await self.transport.speaker(generation, frame, deadline)
+                try:
+                    await self.transport.speaker(generation, frame, deadline)
+                except _RetiredWrite:
+                    # Finish the operation checks before rejecting just this callback.
+                    pass
+                else:
+                    return
+        raise Disabled
 
     async def _flush(self, event, deadline, notify):
         self._response(event, Cancel)
@@ -307,6 +314,8 @@ class Session(Callbacks):
             raise Disabled
         self._unknown = None
         await self.worker.send(progress, deadline)
+        if isinstance(self.transport, Transport) and self.transport.closed:
+            raise Disabled
         return progress
 
     async def cancel(self, generation: int, event: Cancel) -> Progress:

@@ -24,13 +24,22 @@ in {
   '';
   voice-experiment-check = package "voice-experiment-check" "diagnostics,check,acoustics" ''
     ln -s ${python3} "$out/env"
+    cp ${src}/{credentials,preflight}.py .
     mkdir "$out/voice"
     touch "$out/voice/__init__.py"
     cp ${mentat}/voice/house_{contract,rooms,responses,channel,ports}.py "$out/voice/"
   '';
-  voice-daemon-connector = runCommand "voice-daemon-connector" {} ''
-    mkdir "$out"
-    ln -s ${released.mentatd}/lib/mentat "$out/mentat"
+  voice-daemon-connector = runCommand "voice-daemon-connector" {meta.mainProgram = "voice-daemon-connector";} ''
+    mkdir -p "$out"/{mentat,bin}
+    cd "$out/mentat"
+    cp -r ${released.mentatd}/lib/mentat/src .
+    chmod -R u+w src
+    ln -s ${released.mentatd}/lib/mentat/{voice,node_modules,package.json} .
+    patch --fuzz=0 -p1 < ${./mentat-house-channel.patch}
+    ln -s ${python3}/bin/python3 "$out/python"
+    ln -s ${released.mentatd}/bin/mentat-reminder "$out/bin/"
+    printf '#!%s\nexec %s/node %s/mentat/src/main.ts "$@"\n' "$SHELL" "$out" "$out" > "$out/bin/voice-daemon-connector"
+    chmod +x "$out/bin/voice-daemon-connector"
     ln -s ${nodejs_24}/bin/node "$out/node"
     cp ${src}/daemon.ts "$out/"
     echo ${mentat.rev} > "$out/mentat-rev"

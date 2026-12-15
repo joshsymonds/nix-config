@@ -43,6 +43,10 @@ def units():
         && off.services.livekit.keyFile == off.age.secrets.livekit-keys.path
         && !(off.services.home-assistant.config ? living_room_voice);
       installed = c.services.living-room-voice.enable && c.services.home-assistant.config ? living_room_voice;
+      keyConsumers = builtins.map (name:
+        builtins.elem (toString c.systemd.units."voice-keys.service".unit)
+          (map toString c.systemd.services.${name}.restartTriggers)
+      ) ["livekit" "voice-broker"];
       persisted = c.btrfs-impermanence.persistFiles;
       daemon = toString c.services.mentat.package;
       release = c.environment.etc."living-room-voice/release.json".text;
@@ -119,6 +123,7 @@ class Deployment(unittest.TestCase):
 
     def test_runtime_credentials_and_closed_defaults(self):
         self.assertTrue(self.config["disabled"])
+        self.assertEqual(self.config["keyConsumers"], [True, True])
         self.assertIn("ReadWritePaths=-/var/lib/living-room-voice", self.units["home-assistant.service"])
         self.assertEqual(json.loads(self.config["release"])["packages"],
                          list(map(str, (ADAPTER, EXPERIMENT, BROKER, CONNECTOR, CHECKER))))

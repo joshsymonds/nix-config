@@ -10,6 +10,9 @@
   checker = voice-experiment-check;
   keyDir = "/run/living-room-keys";
   rotate = map (name: config.age.secrets.${name}.file) ["mentat-voice-env" "livekit-keys"];
+  # The oneshot generates a new signing key on each run. Both consumers
+  # load a private snapshot at start, so follow the entire generator unit.
+  keyUnit = config.systemd.units."voice-keys.service".unit;
   dependencies = ["mentatd.service" "livekit.service" "home-assistant.service" "podman-voice-support.service"];
   reader = pkgs.writeShellScriptBin "voice-results" ''
     export PYTHONNOUSERSITE=1
@@ -78,7 +81,7 @@ in {
       systemd.services.livekit = {
         wants = ["voice-keys.service"];
         after = ["voice-keys.service"];
-        restartTriggers = rotate;
+        restartTriggers = [keyUnit];
       };
       systemd.services.voice-keys = {
         partOf = ["livekit.service"];
@@ -93,7 +96,7 @@ in {
           ProtectHome = true;
           ProtectSystem = "strict";
           NoNewPrivileges = true;
-          ExecStart = "${checker}/env/bin/python -IB ${checker}/voice_experiment/credentials.py";
+          ExecStart = "${pkgs.python3}/bin/python -IB ${../voice_experiment/credentials.py}";
         };
       };
       # HA checks the exact running generation before it arms the living room route.
@@ -131,7 +134,7 @@ in {
         bindsTo = dependencies;
         after = dependencies;
         partOf = dependencies;
-        restartTriggers = rotate;
+        restartTriggers = [keyUnit];
         unitConfig.ConditionPathExists = [
           "/etc/living-room-voice/devices.json"
           "${keyDir}/house-secret"

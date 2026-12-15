@@ -50,6 +50,10 @@
     window-rule {
         match app-id=r#"^io\.github\.joshsymonds\.Orrery$"#
         clip-fullscreen-backdrop-to-window true
+        background-effect {
+            blur true
+            xray false
+        }
     }
   '';
 

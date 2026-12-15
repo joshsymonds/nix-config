@@ -38,6 +38,10 @@ CASES = {
         "test_public_wire_and_phone_isolation",
         "test_runtime_credentials_and_closed_defaults",
         "test_preflight_rejects_mismatch_and_second_device",
+        "test_provider_subscription_without_headers",
+        "test_provider_header_headroom",
+        "test_provider_rejects_unusable_subscription",
+        "test_provider_metadata_privacy",
         "test_disabled_startup_and_generation_restore",
     ),
     "reports": (
@@ -53,6 +57,7 @@ CASES = {
     "combined": (
         "test_packaged_one_person_interruption",
         "test_packaged_pending_playback_and_phone",
+        "test_provider_rate_refusal_restores_assist_and_preserves_phone",
         "test_running_default_allowlist_and_secrets",
         "test_loss_expiry_restart_and_verified_restore",
         "test_feedback_and_read_only_handoff",

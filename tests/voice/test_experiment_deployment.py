@@ -9,6 +9,7 @@ from unittest.mock import Mock, patch
 from uuid import UUID
 
 from experiment_harness import BROKER, CHECKER, CONNECTOR, EXPERIMENT
+from test_experiment_capacity import Capacity as Capacity
 from voice import house_contract as house
 from voice_experiment.contract import daemon_bootstrap
 

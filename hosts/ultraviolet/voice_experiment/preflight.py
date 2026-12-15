@@ -140,20 +140,81 @@ def process(unit):
     return (proc / "cmdline").read_bytes(), env
 
 
-def provider(key):
-    # Metadata only. Never follow redirects or transmit a test utterance.
-    if len(key) < 16 or re.search(rb"replace|placeholder|dummy|change.?me|example|your.?key", key, re.I):
-        return {"provider": False, "concurrency": None}
+def metadata_object(pairs):
+    data = dict(pairs)
+    if len(data) != len(pairs):
+        raise ValueError("ambiguous metadata")
+    return data
+
+
+def invalid_constant(_):
+    raise ValueError("invalid metadata number")
+
+
+def metadata(key, path):
+    # HTTPSConnection does not follow redirects. Keep both reads bounded.
     conn = http.client.HTTPSConnection("api.elevenlabs.io", timeout=5)
     try:
-        conn.request("GET", "/v1/voices/" + VOICE, headers={"xi-api-key": key})
+        conn.request("GET", path, headers={"xi-api-key": key})
         reply = conn.getresponse()
+        if reply.status != 200:
+            raise ValueError("metadata unavailable")
+        limit = 1 << 20
+        body = reply.read(limit + 1)
+        if len(body) > limit:
+            raise ValueError("oversized metadata")
+        data = json.loads(body, object_pairs_hook=metadata_object, parse_constant=invalid_constant)
+        if not isinstance(data, dict):
+            raise ValueError("invalid metadata")
         current = reply.getheader("current-concurrent-requests")
         maximum = reply.getheader("maximum-concurrent-requests")
-        return {"provider": reply.status == 200 and json.load(reply)["voice_id"] == VOICE,
-                "concurrency": int(maximum) - int(current) >= 2 if current and maximum else None}
+        if current is None and maximum is None:
+            return data, None
+        valid = all(re.fullmatch("[0-9]+", value or "") for value in (current, maximum))
+        return data, valid and int(maximum) - int(current) >= 2
     finally:
         conn.close()
+
+
+def entitled(account):
+    # Pinned phone and household profiles share standard API TTS
+    # (eleven_v4_turbo) and realtime STT (scribe_v3_live). See deployment.md.
+    limits = {"creator": (5, 15)}
+    tier = account.get("tier")
+    if account.get("status") != "active" or not isinstance(tier, str) or tier not in limits:
+        return False
+    # Do not let the tier override a narrower account restriction. Unknown
+    # concurrency fields require review before we can interpret their scope.
+    for field, value in account.items():
+        if "concurren" in field.lower():
+            if field not in ("concurrency_limit", "max_concurrent_requests",
+                             "tts_concurrency_limit", "realtime_stt_concurrency_limit"):
+                return False
+            if type(value) is not int or value < 2:
+                return False
+    return min(limits[tier]) >= 2
+
+
+def provider(key):
+    if len(key) < 16 or re.search(rb"replace|placeholder|dummy|change.?me|example|your.?key", key, re.I):
+        return {"provider": False, "concurrency": None}
+    checks = {"provider": None, "concurrency": None}
+    try:
+        voice, spare = metadata(key, "/v1/voices/" + VOICE)
+        checks["provider"] = voice.get("voice_id") == VOICE
+        if not checks["provider"]:
+            return checks
+        if spare is None:
+            # Creator permits both interactions (see deployment.md). The
+            # subscription itself says nothing about instantaneous usage.
+            checks["entitlement"] = None
+            account, spare = metadata(key, "/v1/user/subscription")
+            checks["entitlement"] = entitled(account)
+        checks["concurrency"] = spare
+    except (OSError, http.client.HTTPException, ValueError, RecursionError):
+        # Leave the failed observation unknown without exposing response data.
+        return checks
+    return checks
 
 
 def network(settings, firewall):
@@ -336,8 +397,13 @@ def main():
         print("Read-only deployment verification")
     for key, ok in checks.items():
         print(key, "ok" if ok is True else "mismatch" if ok is False else "unknown")
-    failed = any(ok is not True for k, ok in checks.items()
-                   if not (ok is None and not (probe or verify) and k in ("provider", "concurrency")))
+    optional = set()
+    if not (probe or verify):
+        optional = {"provider", "concurrency"}
+    elif checks.get("entitlement") is True and checks["concurrency"] is None:
+        optional = {"concurrency"}
+    failed = any(ok is not True and not (ok is None and k in optional)
+                 for k, ok in checks.items())
     if probe and release["enable"] and not failed:
         try:
             publish(release, observations)

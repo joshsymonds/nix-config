@@ -1,5 +1,15 @@
 # Ultraviolet release and handback
 
+Live checks and activation belong only to authorized release steps.
+Coordinate an exclusive Ultraviolet deployment window through the switch.
+Immediately before each switch (including rollback), fetch origin/main,
+confirm its latest tip is reviewed and compare the target revision and
+closure with that tip and the actual running generation. Recheck the
+system profile, /run/current-system and release revision against the
+recorded generation. Stop if another deployment intervened, review is
+pending, or a change would silently undo other updates. Reconcile and
+repeat review and checks before switching.
+
 Install the reviewed, clean **disabled** generation first on Ultraviolet.
 Keep the independent Mentat pin and the ordinary phone and English Assist
 voice settings. Do not activate the experiment against interface stubs.
@@ -11,6 +21,9 @@ about the speaker, account capacity or acoustic results.
 On Ultraviolet only, from a root shell, keep the current disabled system
 alive across garbage collection. Check that the profile points at the
 running generation first. Never overwrite an existing backup.
+If the root exists, skip creation and verify its recorded disabled
+generation, pins and restore executable. Stop if incompatible. Preserve
+the existing encrypted backup and record fresh snapshots separately.
 
 ```bash
 set -eu
@@ -34,10 +47,12 @@ Use the existing operator HA token in /etc/living-room-voice/token,
 root-only 0400. Neither service needs that token. Remove the token after
 inspection. Do not copy the HA store or phone environment into the broker.
 
-Run `voice-deployment status` and `voice-deployment preflight` locally as
-root. Status reads the running system and authenticated HA APIs. Preflight
-also fetches only ElevenLabs voice metadata using the existing phone speech
-credential. No wake, playback or synthesis. Check the displayed commits
+On the disabled baseline run `voice-deployment status` and then
+`voice-deployment verify` locally as root. Status reads running services
+and authenticated HA APIs without provider traffic. Verify is read-only.
+Verify and preflight use the same phone speech credential for bounded
+HTTPS GETs to api.elevenlabs.io without redirects. Never log keys, account
+responses or billing details. No wake, playback or synthesis. Check the displayed commits
 against the reviewed release. Compare the actual firewall rules with the
 disabled snapshot and confirm only tailscale0 admits media. Check signaling
 on 127.0.0.1:7880 and the tailnet HTTPS front on 7443 without Funnel.
@@ -45,17 +60,42 @@ Confirm both device selectors resolve to English, local handling first,
 and effective Mike Mills sEvGe9OwdHzYMnAxOHZM, including any per-pipeline
 override. A generation switch does not restore mutable HA settings.
 Restore an unexpected override from the private backup before proceeding.
-Never change the global preferred pipeline. An unknown is not evidence of
-capacity. If concurrent sessions are unobservable, confirm the account
-limit separately before a phone overlap trial.
+Never change the global preferred pipeline.
 
-Only after a clean baseline, stage services.living-room-voice.enable in a
-separate Ultraviolet generation for an attended window. The UI must still
+Require a matching [voice lookup](https://elevenlabs.io/docs/api-reference/voices/get)
+and check `current-concurrent-requests` and `maximum-concurrent-requests`.
+Both must be nonnegative decimal counts with at least two spare requests.
+Partial, malformed, contradictory or insufficient counts stop release
+without fallback. Only if both are absent, require a fresh authenticated
+[GET /v1/user/subscription](https://elevenlabs.io/docs/api-reference/user/subscription/get)
+returning HTTP 200, tier `creator` and status `active`. The provider's
+[concurrency table](https://elevenlabs.io/docs/overview/models#concurrency-and-priority)
+gives a conservative Creator budget of five standard API requests for
+`eleven_v4_turbo` synthesis and fifteen realtime STT streams for
+`scribe_v3_live`. Both pinned profiles need one of each. Require at least
+two of each, without applying the higher Flash allowance. Stop on any
+contrary or ambiguous account limit or HTTP 429 from either endpoint. Reject other tiers, inactive,
+malformed or unavailable evidence. Any reported counts must still pass.
+With no counts, `entitlement ok` allows `concurrency unknown` only.
+Current usage remains unknown and two free slots are never guaranteed.
+Require zero exit and all other checks to pass before staging.
+
+After a clean baseline, stage only `services.living-room-voice.enable = true;`
+in a separate reviewed commit for an attended window. The UI must still
 start off. Confirm live HA 2026.12.0 ownership, API 1.19, verified Hey Google,
 unmuted idle, no audio capture, rehearsed handback, both sockets and
-owner-only report storage. Re-run both commands. Stop on an unknown required
+owner-only report storage. Re-run status and verify with the UI off.
+Only after successful verification run root `voice-deployment preflight`
+and require zero exit and publication. On failure keep the UI off and
+restore the protected disabled generation. Stop on an unknown required
 check, stale revision or dependency failure. Do not work around an unavailable
 control. Check speech and phone overlap only in person after authorization.
+Admit only one household generation for at most 120 seconds from opt-in.
+On rate or concurrency refusal require automatic household teardown,
+no retry or replay, released capture and ordinary verified Assist handback.
+Stop the trial, leave the phone alone and keep the control off. Claim
+measured success only after genuine opted-in simultaneous phone use
+confirms the independent session survives. Synthetic checks cannot prove it.
 No extra service may subscribe to the device.
 
 LiveKit startup creates a fresh household pair and keeps the original phone

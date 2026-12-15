@@ -9,6 +9,12 @@ local Mentat checkout or override inputs. Run
 `bash tests/voice/duplex-check R7` on the reviewed revision first.
 This synthetic result proves neither live readiness nor hearing quality.
 
+Reserve live verification and activation for authorized release steps.
+Before **every** switch, coordinate exclusive access and freshly compare
+the candidate with both the running generation and the latest reviewed
+origin/main as described in [deployment.md](deployment.md). Stop on drift.
+Preserve all existing rollback roots and private backups.
+
 1. From a clean, committed checkout on Ultraviolet, confirm `hostname -s`
    is `ultraviolet`, check the reviewed commit and lock, and run
    `sudo nixos-rebuild switch --flake .#ultraviolet` with
@@ -22,14 +28,23 @@ This synthetic result proves neither live readiness nor hearing quality.
 2. **Read-only release check.** As root on that host run
    `/run/current-system/sw/bin/voice-deployment verify`. This uses the
    packaged preflight against running units, credentials, authenticated HA
-   and ElevenLabs voice metadata. It writes no observation and sends no
+   and ElevenLabs voice and, if needed, subscription metadata. It writes no observation and sends no
    audio. Check the printed revisions, disabled state, backup, actual
    tailnet-only media and loopback signaling. Confirm both English Assist
    selectors prefer local intents, use Mentat and ElevenLabs, and resolve
    to Mike Mills `sEvGe9OwdHzYMnAxOHZM`. Confirm the phone uses the same
-   spoken style and voice. Require the checks to pass, including at least
-   two spare provider slots. Missing capacity headers, unknowns or
-   mismatches block release even if an account limit is known.
+   spoken style and voice. Require two spare requests when concurrency
+   headers are present. Partial, invalid, contradictory or insufficient
+   counts stop release. Only when both are absent may a fresh authenticated
+   [active Creator subscription](https://elevenlabs.io/docs/api-reference/user/subscription/get)
+   establish [entitlement for both interactions](https://elevenlabs.io/docs/overview/models#concurrency-and-priority).
+   Both profiles use `eleven_v4_turbo` (five standard API requests)
+   and `scribe_v3_live` (fifteen realtime STT streams). Require two of
+   each. Ignore Flash allowances. Stop on narrower insufficient limits,
+   ambiguous evidence or HTTP 429 from either GET.
+   With both counts absent, `entitlement ok` with `concurrency unknown` means usage
+   is unknown. It guarantees no free slots. Stop on any other unknown,
+   mismatch or nonzero verify exit. Keep account data private.
 3. Stage only `services.living-room-voice.enable = true;` in a reviewed,
    committed Ultraviolet module change. Confirm this is the only diff
    from the R7 revision and repeat the local rebuild. Keep the UI off. Wait for HA's silent ownership rehearsal,
@@ -59,7 +74,10 @@ Use **Off now** immediately to opt out. Expiry, cancellation, loss or restart
 ends the lease. Confirm capture and playback stop, the indicator returns
 to **off** and ordinary locally verified Assist owns the next fresh wake.
 An **unavailable** indicator blocks use. Do not retry uncertain actions.
-Keep all other rooms and the phone independent.
+Keep all other rooms and the phone independent. Admit one household
+generation only. Rate refusal must end it automatically without retry or
+replay. Stop the trial and verify handback. Require genuine opted-in phone
+overlap with uninterrupted independent use before claiming measured success.
 
 On any doubt physically mute immediately and leave mute in place.
 Stop the service with `sudo systemctl stop voice-broker.service` on

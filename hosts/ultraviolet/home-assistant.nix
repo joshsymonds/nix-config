@@ -10,6 +10,7 @@
     system = pkgs.stdenv.hostPlatform.system;
     config.allowUnfree = true;
   };
+  voicePackages = inputs.self.packages.${pkgs.stdenv.hostPlatform.system};
   # Create a package for the backup script
   ha-backup-script = pkgs.writeShellScriptBin "backup-ha" (
     builtins.readFile ./home-assistant/scripts/backup-ha.sh
@@ -584,7 +585,7 @@ in {
   services.home-assistant = {
     enable = true;
     package = haPkgs.home-assistant.overrideAttrs (old: {
-      patches = (old.patches or []) ++ [./hey-google-verification.patch];
+      patches = (old.patches or []) ++ [./hey-google-verification.patch ./living-room-voice.patch];
 
       # ElevenLabs Scribe v3 (Nov 2026) isn't in the integration's hard-coded speech-to-text model
       # list yet, so the options form can't select it. The integration hands the chosen ID to
@@ -606,6 +607,12 @@ in {
     # Add extra Python packages for integrations that need them
     extraPackages = python3Packages:
       with python3Packages; [
+        (toPythonModule (haPkgs.runCommand "living-room-voice-imports" {} ''
+          site=$out/${python.sitePackages}
+          mkdir -p "$site"
+          ln -s ${voicePackages.voice-adapter}/${python.sitePackages}/{voice,voice_adapter} "$site/"
+          ln -s ${voicePackages.voice-experiment-ha}/voice_experiment "$site/"
+        ''))
         grpcio
         grpcio-status
         grpcio-reflection
@@ -620,6 +627,12 @@ in {
 
     # Custom components (like Nest Protect)
     customComponents = with haPkgs.home-assistant-custom-components; [
+      (haPkgs.buildHomeAssistantComponent {
+        owner = "joshsymonds";
+        domain = "living_room_voice";
+        version = "0.1.0";
+        src = voicePackages.voice-experiment-ha;
+      })
       # HA 2026.12 made DeviceInfo a dataclass. At runtime HA only logs dict-style access from a
       # custom integration (homeassistant/helpers/device_registry.py:150-167 in homeassistant-2026.12.0:
       # custom_integration_behavior=ReportBehavior.LOG, breaks_in_ha_version 2027.12.0), so the
@@ -729,6 +742,7 @@ in {
     config = {
       # Basic configuration
       default_config = {};
+      living_room_voice = {};
       wake_on_lan = {};
 
       homeassistant = {
@@ -817,6 +831,9 @@ in {
           ];
           entity_globs = [
             "sensor.weather_*"
+            "button.living_room_interruptible_voice_*"
+            "sensor.living_room_interruptible_voice_*"
+            "switch.living_room_interruptible_voice"
           ];
         };
       };

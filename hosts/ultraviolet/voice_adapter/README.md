@@ -11,7 +11,45 @@ interpreter and site setup.
 `voice_adapter.create_adapter()` returns None. Supplying dependencies
 alone changes nothing. Explicit enabled construction requires every port
 and returns a single-use Session. Import and construction subscribe to
-nothing. Ordinary Assist retains ownership. No host activates this path.
+nothing. Ordinary Assist retains ownership. Ultraviolet registers a disabled-by-default
+control for the living room only.
+
+## Living room first try and rollback
+
+In Home Assistant open **Overview → Overview → Living Room → ⋯ → Living
+Room Lights → Living Room Interruptible Voice**. Turn it on, wait for
+**ready**, say “Hey Google, tell me a story,” then interrupt with “Make
+it shorter.” Tap **Off now** at any point and use a fresh Hey Google for
+ordinary verified Assist. The switch never restores on startup.
+
+Ready arms one interaction for at most 120 seconds from opt-in, including
+rehearsal and waiting. No audio goes to the broker on opt-in. A fresh
+verified wake releases only the command suffix. For an intentional physical
+start, double-press the idle center button while ready, then single-press
+within five seconds. The encrypted button event supplies a one-use receipt.
+A phrase-less request alone has no authority. A single press during a run
+stops it on the device. Mute, alarm dismissal and other media retain priority.
+Listening and replying show the active phase. Unavailable means readiness
+or recovery could not be verified. Leave the switch off and check the
+ordinary owner before retrying. Neither the switch nor rollback edits
+pipelines, firmware or device settings.
+
+Use **Missed opening**, **False cut** or **Late stop** in the same popup
+to mark the most recent opt-in. The controller keeps only that set of
+outcomes in memory and forwards them to the private recorder when present.
+Recorder exclusions cover the controls and activity. No transcript, media
+or diagnostic attributes go into the popup.
+
+The pinned ESPHome hook wraps only the selected entity's negotiated
+subscription. It registers DeviceProxy in place of the original view,
+which still serves every unmatched URL. The private broker must return
+Hello and healthy, recovery-verified Health before silent arm and detach.
+The bridge receives the generation lifecycle with its HA-local turn.
+Its room supplies the session issuer via `room.rooms`; signing remains
+broker-side. The local decision includes reply text for speech over the
+same owned output. Missing bridge or broker leaves the experiment unavailable.
+Run `bash tests/voice/experiment-check ha` for simulated owner and handback
+checks. These do not establish physical playback or acoustic timing.
 
 ## Integration assumptions
 

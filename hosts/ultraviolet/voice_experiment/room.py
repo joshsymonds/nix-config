@@ -68,7 +68,15 @@ class Loopback:
         if s.remote_participants:
             raise PermissionError("occupied room")
         await a.connect(url, self.grant.token)
-        await self.connected.wait()
+        # LiveKit batches participant updates for data-only peers. Register
+        # a temporary empty data track to announce the adapter immediately.
+        # No frames or credentials travel on it. Admission still requires
+        # both observed identities and the two directed Hello packets.
+        announcement = await a.local_participant.publish_data_track(name="house-v1")
+        try:
+            await self.connected.wait()
+        finally:
+            await announcement.unpublish()
         self.ready = True
         self.peer = participant(a.local_participant)
         self.endpoint = Participant("service-" + str(self.grant.identity.interaction_id),

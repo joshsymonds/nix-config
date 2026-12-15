@@ -175,7 +175,9 @@ class Relay:
             if not self.controller._awaiting_followup and self.worker._eligible(
                     self.worker.room.admission) is not True:
                 raise PermissionError("ineligible follow-up")
-            if not self.output.local:
+            if self.output.local:
+                self.original.speech.playback_ended()
+            else:
                 if self.controller._awaiting_followup:
                     await self.worker.allow_followup(observed)
                 else:

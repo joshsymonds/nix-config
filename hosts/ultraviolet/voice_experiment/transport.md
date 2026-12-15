@@ -27,6 +27,9 @@ routing, output and handback.
    bounded at 65536 bytes. The broker checks generation and binding before
    issuing the original HouseRooms grant.
 2. Two new SDK clients join the same room at `ws://127.0.0.1:7880`.
+   The adapter announces itself with a temporary empty data track so the
+   server immediately sends the membership update. The track is removed
+   before the Hello exchange and carries no payload.
    The service has its own room-scoped service identity and role. Both
    clients check local and remote attributes, metadata and SIDs. Membership
    changes and reconnects invalidate the pair. Reliable targeted Hello
@@ -36,7 +39,9 @@ routing, output and handback.
    bytes and membership before delivery.
 3. The released worker admits the original grant with its issuing registry.
    Only then does its connector open daemon.sock, verify the daemon UID and
-   send the length-prefixed trusted admission bootstrap. The released
+   send the length-prefixed trusted admission bootstrap. The daemon may
+   start the isolated child here. It has no prompt or tool authority
+   until the first eligible dispatch. The released
    PrivateDaemon owns subsequent LF-delimited traffic. Joined returns only
    the public identity and observation to HA.
 4. HA sends the verified suffix first. Ordered mono signed little-endian

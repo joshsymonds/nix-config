@@ -41,13 +41,22 @@ async def serve(root):
                 assert token == "synthetic"
                 who, sid, attrs = "service-" + str(identity.interaction_id), "service", {"role": "house-v1"}
             self.local_participant = NS(identity=who, sid=sid, attributes=attrs, metadata="",
-                                        publish_data=self.publish)
+                                        publish_data=self.publish, publish_data_track=self.announce)
             if self is adapter:
                 for src, dst in ((adapter, service), (service, adapter)):
                     dst.remote_participants[src.local_participant.identity] = src.local_participant
-                service.handlers["participant_connected"](self.local_participant)
+
+        async def announce(self, *, name):
+            assert self is adapter and name == "house-v1"
+            self.announcing = True
+            service.handlers["participant_connected"](self.local_participant)
+            return NS(unpublish=self.unpublish)
+
+        async def unpublish(self):
+            self.announcing = False
 
         async def publish(self, data, *, topic, reliable, destination_identities):
+            assert adapter.announcing is False
             other = service if self is adapter else adapter
             assert reliable and destination_identities == [other.local_participant.identity]
             other.handlers["data_received"](NS(participant=self.local_participant, topic=topic, data=data))
@@ -160,7 +169,7 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:net';
 import { chmodSync, readFileSync } from 'node:fs';
 import { Admissions, consume } from './daemon.ts';
-import { houseDispatch } from './mentat/src/house-session.ts';
+import { houseDispatch, housePrestart } from './mentat/src/house-session.ts';
 import { SessionTracker, createHandler } from './mentat/src/server.ts';
 
 const root = process.argv[1];
@@ -172,7 +181,12 @@ const phone = {room:'android-phone', token:'test', url:'wss://phone.invalid', ex
 let phoneSession;
 const backend = {
   async prestartVoiceSession(id) { phoneSession = id; return true; },
+  async [housePrestart](admission) {
+    assert.equal(admission.device, device.device);
+    this.warmed = admission.sessionId;
+  },
   async *[houseDispatch]({admission, text}, signal) {
+    assert.equal(this.warmed, admission.sessionId);
     assert.equal(admission.approval, 'household');
     assert.equal(admission.surface, 'home-assistant');
     assert.equal(admission.device, device.device);

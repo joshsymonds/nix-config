@@ -10,7 +10,7 @@ arming. No room, speech provider session or timing record starts in standby.
 ## Deployment checks
 
 The normal nix-config lock pins Mentat
-`fa4feeb689109b95289847d1dc7801d68d47a352` independently of Claude Code
+`2508eb4a198cbdd29c47a62b2b02e19bc518c0a2` independently of Claude Code
 CLI 2.1.321. Keep both pins through staging and rollback. Do not use a
 local Mentat checkout or override inputs. Run
 `bash tests/voice/duplex-check R7` on the reviewed revision first.
@@ -65,7 +65,10 @@ Preserve all existing rollback roots and private backups.
 
 In HA's Living Room popup check **Voice activity** for **ready**. Ask
 “Hey Google, tell me a story about a lighthouse.” During **replying** try
-“Actually, make it about a train.” After the conversation ends, the
+“Actually, make it about a train.” During playback start a correction with
+“actually”, “wait”, “stop”, “pause”, “cancel”, “enough”, “no” or “make it”.
+A cue that matches the reply may be filtered as echo. Ordinary requests
+after playback need no interruption cue. After the conversation ends, the
 speaker returns to **ready** for a fresh wake. **Off now** pauses the
 route until you enable it again or HA restarts. Use the physical mute
 switch to keep the microphone muted through a restart.

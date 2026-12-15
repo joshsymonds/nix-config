@@ -42,13 +42,22 @@ async def broker_side():
                 assert token == original.token
                 who, sid, attrs = identity.participant, "adapter", admission.projection()
             self.local_participant = NS(identity=who, sid=sid, attributes=attrs,
-                                        metadata="", publish_data=self.publish)
+                                        metadata="", publish_data=self.publish, publish_data_track=self.announce)
             if self is adapter:
                 for src, dst in ((adapter, service), (service, adapter)):
                     dst.remote_participants[src.local_participant.identity] = src.local_participant
-                service.handlers["participant_connected"](self.local_participant)
+
+        async def announce(self, *, name):
+            assert self is adapter and name == "house-v1"
+            self.announcing = True
+            service.handlers["participant_connected"](self.local_participant)
+            return NS(unpublish=self.unpublish)
+
+        async def unpublish(self):
+            self.announcing = False
 
         async def publish(self, data, *, topic, reliable, destination_identities):
+            assert adapter.announcing is False
             other = service if self is adapter else adapter
             assert reliable and destination_identities == [other.local_participant.identity]
             sender = self.local_participant

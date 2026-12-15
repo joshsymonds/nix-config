@@ -223,3 +223,66 @@ def daemon_bootstrap(generation: int, admission: Admission) -> bytes:
     if len(body) > 4096:
         raise ValueError("oversize bootstrap")
     return len(body).to_bytes(4, "big") + body
+
+
+def check_peer(writer, uid):
+    import socket
+    import struct
+
+    sock = writer.get_extra_info("socket")
+    if sock.family != socket.AF_UNIX or type(uid) is not int or struct.unpack(
+            "3i", sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))[1] != uid:
+        writer.close()
+        raise PermissionError("unexpected local peer")
+
+
+class UnixChannel:
+    """One reader, atomically submitted frames. Closing aborts pending I/O."""
+
+    def __init__(self, reader, writer, uid, clock):
+        check_peer(writer, uid)
+        self.reader, self.writer, self.clock = reader, writer, clock
+
+    def _limit(self, deadline):
+        import asyncio
+
+        remaining = deadline - self.clock()
+        if remaining <= 0:
+            raise TimeoutError
+        return asyncio.timeout(remaining)
+
+    async def send(self, frame, deadline):
+        async with self._limit(deadline):
+            self.writer.write(frame.encode())
+            await self.writer.drain()
+
+    async def receive(self, generation, deadline):
+        async with self._limit(deadline):
+            prefix = await self.reader.readexactly(4)
+            body = await self.reader.readexactly(frame_size(prefix))
+            return decode(prefix + body, generation)
+
+    async def close(self, deadline):
+        self.writer.close()
+        async with self._limit(deadline):
+            await self.writer.wait_closed()
+
+
+class Timings:
+    """Emit sparse per-response updates. Each group uses its own relative epoch."""
+
+    def __init__(self, clock, emit, group):
+        self.clock, self.emit, self.group = clock, emit, group
+        self.epoch = clock()
+
+    def __call__(self, number, field, bounds=None, count=None):
+        from .report_contract import Measurement, Timing
+
+        if self.emit is None:
+            return
+        stamp = Measurement(int((self.clock()-self.epoch)*1_000_000), "host", self.group, None)
+        lower, upper = bounds or (None, None)
+        progress = "confirmed" if count is not None else "bounded" if bounds else "unknown"
+        self.emit(Timing(number, **{field: stamp}, played_lower=lower, played_upper=upper,
+                         progress=progress, mic_hz=16000, speaker_hz=16000,
+                         sample_bits=16, channels=1))

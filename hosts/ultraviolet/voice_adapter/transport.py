@@ -225,6 +225,10 @@ class Transport:
         finally:
             self.owned = self.stopping = False
 
+    async def finish(self, event, deadline):
+        if self.active == event and isinstance(self.sink, DeviceSink):
+            await self.sink.finish(event, deadline)
+
     async def cancel(self, generation: int, event: Cancel, deadline: float) -> Progress:
         self._check(generation)
         key = self._identity(event)
@@ -464,7 +468,12 @@ class DeviceSink:
             await response.prepare(request)
             ahead = self.clock()
             while self.response == key:
-                frame, deadline, done = await self.queue.get()
+                item = await self.queue.get()
+                if item is None:
+                    await response.write_eof()
+                    self.reader = self.socket = None
+                    return response
+                frame, deadline, done = item
                 async with asyncio.timeout(_remaining(self.clock, deadline)):
                     # At most one frame ahead of real time at the sender.
                     if ahead > self.clock():
@@ -479,10 +488,17 @@ class DeviceSink:
                     if self.response == key and not done.done():
                         done.set_result(None)
         finally:
-            if self.response == key:
+            if self.response == key and self.reader is not None:
                 self.reader = None
                 self._lost()
         return response
+
+    async def finish(self, key, deadline):
+        _require(self.response == key)
+        self.queue.put_nowait(None)
+        async with asyncio.timeout(_remaining(self.clock, deadline)):
+            await self.idle.wait()
+        _require(not self.failed)
 
     def revoke(self, key):
         if key != self.response:

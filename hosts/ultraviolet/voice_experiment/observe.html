@@ -1,0 +1,85 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'">
+<title>Local acoustic clock</title>
+<h1>Local acoustic clock</h1>
+<p>One attended observation, up to 30 seconds. Only a peak envelope remains on screen.
+No playback or upload. Close the page to clear.</p>
+<label><input id="control" type="checkbox"> Speech-free control</label><br><button id="start">Start microphone</button>
+<button id="stop" disabled>Stop</button>
+<button onclick="location.reload()">Clear</button>
+<p id="status"></p>
+<canvas width="1500" height="240" style="width:100%"></canvas>
+<p>After stopping, tap the left and right edges of each uncertainty interval in order.
+Include all ambiguous bins. Discard if the sources cannot be distinguished.</p>
+<pre id="marks"></pre>
+<script>
+const get = id => document.getElementById(id);
+const canvas = document.querySelector("canvas");
+const ctx = canvas.getContext("2d");
+let audio, stream, processor, first, timeout, count = 0, valid = false;
+const labels = ["start low", "start high", "onset low", "onset high", "stop low", "stop high"];
+let next = 0;
+get("control").onchange = event => { if (event.target.checked) labels.splice(2,2); else labels.splice(2,0,"onset low","onset high"); };
+function end(ok) {
+  clearTimeout(timeout);
+  if (processor) {
+    processor.onaudioprocess = null;
+    processor.disconnect();
+  }
+  if (stream) stream.getTracks().forEach(track => track.stop());
+  if (audio) audio.close();
+  get("stop").disabled = true;
+  valid = ok && count > 0;
+  get("status").textContent = valid ? "Tap start low. Sample rate " + audio.sampleRate :
+    "No continuous observation. Clear to retry.";
+}
+get("stop").onclick = () => end(true);
+get("start").onclick = async () => {
+  get("control").disabled = get("start").disabled = true;
+  try {
+    audio = new AudioContext();
+    await audio.resume();
+    stream = await navigator.mediaDevices.getUserMedia({audio:{
+      echoCancellation:false, noiseSuppression:false, autoGainControl:false
+    }});
+    timeout = setTimeout(() => end(false), 31000);
+    const source = audio.createMediaStreamSource(stream);
+    processor = audio.createScriptProcessor(2048, 1, 1);
+    const width = audio.sampleRate / 50;
+    processor.onaudioprocess = event => {
+      if (!count) first = event.playbackTime;
+      if (Math.abs((event.playbackTime - first)*audio.sampleRate - count) > 1)
+        return end(false);
+      const samples = event.inputBuffer.getChannelData(0);
+      for (let i = 0; i < samples.length; i++, count++) {
+        const x = Math.floor(count / width);
+        if (x >= canvas.width) return end(true);
+        const h = Math.sqrt(Math.abs(samples[i])) * 120;
+        ctx.fillRect(x, 120-h, 1, 2*h);
+      }
+    };
+    source.connect(processor);
+    processor.connect(audio.destination); // output buffer stays silent
+    get("status").textContent = "Listening locally";
+    get("stop").disabled = false;
+    stream.getAudioTracks()[0].onended = () => end(false);
+    document.onvisibilitychange = () => {
+      if (document.hidden && !get("stop").disabled) end(false);
+    };
+  } catch {
+    end(false);
+  }
+};
+canvas.onclick = event => {
+  if (!valid || next >= labels.length) return;
+  const rect = canvas.getBoundingClientRect();
+  const bin = Math.floor((event.clientX - rect.left)*canvas.width/rect.width);
+  const sample = (bin + next%2)*audio.sampleRate/50;
+  if (sample < 0 || sample > count) return;
+  get("marks").textContent += labels[next++] + " " +
+    (next%2 ? Math.floor(sample) : Math.ceil(sample)) + "\n";
+  get("status").textContent = next < labels.length ? "Tap " + labels[next] : "Brackets complete";
+};
+</script>

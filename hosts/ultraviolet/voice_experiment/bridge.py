@@ -8,7 +8,7 @@ from voice_adapter.session import RemoteIssuer
 
 from .contract import (Ack, Allocated, Cancel, Channel, Complete, Decision, Envelope,
                        Final, Joined, Lifecycle, Local, Mic, Progress, QUEUE_FRAMES,
-                       Response, Speaker, Start, Timings, negotiate)
+                       Response, Speaker, SpeechCancel, Start, Timings, negotiate)
 
 
 class ScopedWorker(Worker, Protocol):
@@ -142,11 +142,14 @@ class Bridge(RemoteIssuer):
                 raise Disabled
             if type(event) in (Allocated, Decision):
                 self.waiting.set_result(event)
-            elif type(event) in (Cancel, Final):
-                if type(event) is Cancel:
+            elif type(event) in (Cancel, SpeechCancel, Final):
+                if isinstance(event, Cancel):
                     if event.response_id not in self.retired:
+                        if type(event) is SpeechCancel:
+                            self.timing.broker_detection(self.ordinal, event.detection_us)
                         self.timing(self.ordinal, "cancellation")
                         self.retired.add(event.response_id)
+                    event = Cancel(event.interaction_id, event.response_id)
                 self.control.put_nowait(event)
             elif type(event) in (Speaker, Complete):
                 self.audio.put_nowait(event)

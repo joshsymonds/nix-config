@@ -5,7 +5,7 @@ from dataclasses import replace
 from voice.house_ports import Onset
 
 from .contract import (Ack, Allocated, Cancel, Complete, Decision, Final, Local,
-                       Mic, Progress, QUEUE_FRAMES, Response, Teardown)
+                       Mic, Progress, QUEUE_FRAMES, Response, SpeechCancel, Teardown)
 
 
 class Output:
@@ -43,7 +43,7 @@ class Relay:
         self.room.observe()
         if type(event) is Final:
             self.pending = event
-        if type(event) is Cancel:
+        if isinstance(event, Cancel):
             if not self.matches(event):
                 return
             self.output = None
@@ -96,10 +96,11 @@ class Relay:
             for frame in segment.frames:
                 await self.enqueue(frame)
 
-    def interrupt(self):
+    def interrupt(self, *, speech=False):
         output = self.output
         if not output:
             return
+        elapsed = self.timing(len(self.used), "detection") if speech else None
         event = Cancel(output.response.interaction_id, output.response.response_id)
         if output.local:
             output.task.cancel()
@@ -107,14 +108,14 @@ class Relay:
             self.group.create_task(self.original.sink.discard(event))
         else:
             self.controller.interrupt(event)
+        if elapsed is not None:
+            event = SpeechCancel(event.interaction_id, event.response_id, elapsed)
         self.send(event)
 
     async def events(self):
         async for event in self.original.speech.events():
             if isinstance(event, (Onset, Final)):
-                if type(event) is Onset and self.output:
-                    self.timing(len(self.used), "detection")
-                self.interrupt()
+                self.interrupt(speech=True)
             yield event
 
     async def receive(self, event):

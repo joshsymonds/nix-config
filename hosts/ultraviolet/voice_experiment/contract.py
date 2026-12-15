@@ -93,12 +93,19 @@ class Ack(Response):
 
 
 @dataclass(frozen=True)
+class SpeechCancel(Cancel):
+    """Broker speech detection time, relative to this relay's epoch."""
+
+    detection_us: int
+
+
+@dataclass(frozen=True)
 class Complete(Response):
     """Production ended. Does not imply playback."""
 
 
 Message = (Hello | Health | Start | Joined | Mic | Final | Decision | Allocated |
-           Ack | Speaker | Cancel | Progress | Complete | Teardown)
+           Ack | Speaker | Cancel | SpeechCancel | Progress | Complete | Teardown)
 KINDS = {cls.__name__: cls for cls in get_args(Message)}
 
 
@@ -281,11 +288,19 @@ class Timings:
     def __call__(self, number, field, bounds=None, count=None):
         from .report_contract import Measurement, Timing
 
+        elapsed = int((self.clock()-self.epoch)*1_000_000)
         if self.emit is None:
-            return
-        stamp = Measurement(int((self.clock()-self.epoch)*1_000_000), "host", self.group, None)
+            return elapsed
+        stamp = Measurement(elapsed, "host", self.group, None)
         lower, upper = bounds or (None, None)
         progress = "confirmed" if count is not None else "bounded" if bounds else "unknown"
         self.emit(Timing(number, **{field: stamp}, played_lower=lower, played_upper=upper,
                          progress=progress, mic_hz=16000, speaker_hz=16000,
                          sample_bits=16, channels=1))
+        return elapsed
+
+    def broker_detection(self, number, elapsed):
+        from .report_contract import Measurement, Timing
+
+        if self.emit is not None:
+            self.emit(Timing(number, detection=Measurement(elapsed, "host", 2, None)))

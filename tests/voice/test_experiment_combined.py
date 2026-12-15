@@ -439,6 +439,9 @@ class Combined(ha.LivingRoom):
         row, = d.snapshot(d.REPORT, os.getuid()).attempts
         first, second = row.responses
         self.assertIsNotNone(first.cancellation)
+        self.assertEqual((first.detection.clock, first.detection.group), ("host", 2))
+        self.assertEqual(first.cancellation.group, 1)
+        self.assertIsNone(second.detection)
         self.assertIsNone(first.audible_stop)
         self.assertEqual((first.progress, first.played_lower, first.played_upper), ("bounded", 0, 320))
         self.assertEqual(second.response, 2)

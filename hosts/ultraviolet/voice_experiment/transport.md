@@ -59,7 +59,10 @@ routing, output and handback.
    capped at 50. HA paces FLAC writes by sample duration and absorbs
    encoding and scheduling time within that interval. A stall of a frame
    or longer restarts the clock to avoid a burst. A successful write returns Progress with unknown playback
-   for flow control. Onset retires the ID and starts backend, provider and
+   for flow control. During playback a committed interruption cue retires
+   the ID. A SpeechCancel carries the broker's relative detection time to
+   HA, which records it in group 2 and passes an ordinary Cancel to the
+   adapter. Other cancellations carry no speech evidence. Both start backend, provider and
    sink cancellation independently. HA drops stale output and flushes even
    during a blocked write. The released controller preserves known action
    results and uncertainty for the correction. There is no dispatch retry.

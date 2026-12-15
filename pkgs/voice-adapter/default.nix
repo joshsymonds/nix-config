@@ -19,6 +19,7 @@ in
     cp ${../../hosts/ultraviolet/voice_adapter}/*.py "$site/voice_adapter/"
     touch "$site/voice/__init__.py"
     cp ${mentat}/voice/house_{contract,rooms,responses}.py "$site/voice/"
+    cp ${mentat}/ha/custom_components/mentat/followup.py "$site/voice_adapter/followup.py"
     echo ${mentat.rev} > "$out/mentat-rev"
     ln -s ${mentat}/voice "$out/released"
     ln -s ${ha} "$out/ha"

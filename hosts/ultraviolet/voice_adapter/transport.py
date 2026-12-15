@@ -24,6 +24,10 @@ from .ports import Binding, Cancel, Clock, Disabled, Limits, Owner, Progress, Se
 _LOG = logging.getLogger(__name__)
 
 
+class _RetiredWrite(Disabled):
+    """Only a response-specific interrupt may reject a write without closing."""
+
+
 def _require(ok):
     if not ok:
         raise Disabled
@@ -121,9 +125,12 @@ class Transport:
                     yield
                     self._ready()
                     _remaining(self.clock, deadline)
-        except (Exception, asyncio.CancelledError):
-            if key is not None and key in self.retired:
-                raise Disabled from None
+        except (Exception, asyncio.CancelledError) as error:
+            if (isinstance(error, asyncio.CancelledError) and key is not None
+                    and error.args and error.args[0] is key and task.cancelling() == 1
+                    and not self.closed and key in self.retired):
+                task.uncancel()
+                raise _RetiredWrite from None
             await self.close(self.binding.generation, self.clock()+self.limits.cleanup)
             raise
         finally:
@@ -176,7 +183,7 @@ class Transport:
     def _interrupt(pending, key=None):
         for task, target in tuple(pending.items()):
             if task is not asyncio.current_task() and (key is None or key == target):
-                task.cancel()
+                task.cancel(target if key is not None else None)
 
     async def _stop(self, event, deadline):
         self.stopping = True

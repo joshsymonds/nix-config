@@ -1,5 +1,6 @@
 """Exercise local Assist decisions from admitted household callbacks."""
 
+import asyncio
 from pathlib import Path
 
 import yaml
@@ -9,7 +10,7 @@ from homeassistant.components.intent import timers
 from homeassistant.components.script.config import SCRIPT_ENTITY_SCHEMA
 from homeassistant.core import callback
 from homeassistant.helpers.script import Script
-from voice_adapter.ports import Disabled, Local, Owner
+from voice_adapter.ports import Cancel, Disabled, Local, Owner, Progress, Speaker
 
 from test_adapter_r5 import Assembly, PCM
 
@@ -112,6 +113,63 @@ class AssembledR6(Assembly):
         self.assertEqual(len(self.manager.timers), 1)
         self.assertEqual([self.effects[k] for k in ("issue", "dispatch", "handback")], [1, 0, 1])
         print("synthetic uncertain effects=1 replay=0 dispatch=0 ordinary verified Assist resumed")
+
+    async def pending_write(self):
+        await self.wake()
+        await self.final()
+        self.assertIs(self.io.decide.await_args.args[1].status, Local.UNHANDLED)
+        old = Cancel(self.key, self.session.active.response_id)
+        frame = Speaker(self.key, 0, 0, 16000, PCM, old.response_id)
+        write = asyncio.create_task(self.io.callbacks.speaker(self.g, frame), eager_start=True)
+        command = self.peer.commands.get_nowait()
+        token = command.media_url.rsplit("/", 1)[1]
+        self.assertTrue(self.sink.matches(self.binding.device, token))
+        queued = self.sink.queue.get_nowait()
+        self.sink.queue.put_nowait(queued)
+        self.assertIs(queued[0], frame)
+        self.assertFalse(write.done() or queued[2].done())
+        return write, queued[2], old, token
+
+    async def test_assembled_correction_during_pending_write(self):
+        write, done, old, token = await self.pending_write()
+        await self.final("invent another fable", 1)
+        with self.assertRaises(Disabled):
+            await write
+        self.assertTrue(done.cancelled())
+        self.assertFalse(self.sink.matches(self.binding.device, token))
+        self.assertIsNone(self.sink.response)
+        self.assertEqual(self.session.transport.bounds, (0, 0))
+        self.assertEqual([call.args[0] for call in self.io.send.await_args_list],
+                         [old, Progress(self.key, old.response_id, None)])
+        self.assertEqual([(call.args[0].utterance, call.args[1].status)
+                          for call in self.io.decide.await_args_list],
+                         [(0, Local.UNHANDLED), (1, Local.UNHANDLED)])
+        before = self.effects["mic_samples"]
+        await self.audio(PCM)
+        self.assertEqual(self.effects["mic_samples"], before + 320)
+        await self.play()
+        self.assertNotEqual(self.cancel, old)
+        self.assertIsNone(self.session._cleanup)
+        self.assertEqual([self.effects[k] for k in ("dispatch", "issue", "Teardown", "handback")],
+                         [2, 1, 0, 0])
+        self.acknowledge()
+        await self.stop()
+        print("synthetic pending correction dispatches=2 rooms=1 premature teardowns=0 handbacks=0")
+
+    async def test_assembled_pending_write_failure_closes(self):
+        write, done, _, token = await self.pending_write()
+        done.set_exception(Disabled())
+        with self.assertRaises(Disabled):
+            await write
+        self.assertTrue(self.session._cleanup.done())
+        self.assertFalse(self.sink.matches(self.binding.device, token))
+        before = self.effects["mic_samples"]
+        await self.audio(PCM)
+        self.assertEqual(self.effects["mic_samples"], before)
+        await self.released()
+        self.assertEqual([self.effects[k] for k in ("dispatch", "Cancel", "Teardown", "handback")],
+                         [1, 0, 1, 1])
+        print("synthetic pending write failure dispatches=1 teardowns=1 handbacks=1 capture=0")
 
     async def test_assembled_correction_and_window_limits(self):
         started = []

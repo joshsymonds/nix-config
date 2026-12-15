@@ -573,7 +573,7 @@ class Combined(ha.LivingRoom):
 
     def verify_running(self, baseline, observed):
         """Feed external host observations to the packaged, read-only CLI."""
-        import io
+        import test_experiment_capacity as metadata
         p = deployment.preflight
         root = self.root
         active = root / "release.json"
@@ -612,12 +612,11 @@ class Combined(ha.LivingRoom):
             return self.ha_checks
 
         def reply():
-            response = io.BytesIO(json.dumps({"voice_id": p.VOICE}).encode())
-            response.status = 200
-            response.getheader = {"current-concurrent-requests": "1",
-                                  "maximum-concurrent-requests": capacity}.get
-            return response
+            if provider.return_value.request.call_args.args[1] == metadata.ACCOUNT:
+                return metadata.response(metadata.CREATOR, account_status)
+            return metadata.voice(current=current, maximum=capacity)
 
+        current = "1"
         before = d.CURRENT.read_bytes(), d.READY.read_bytes()
         with (patch.multiple(p, ETC=root, ACTIVE=active, GOOD=good, CURRENT=d.CURRENT,
                              HA=Path(component.__file__).parents[2], RUNTIME=root,
@@ -644,6 +643,26 @@ class Combined(ha.LivingRoom):
             capacity = "1"
             self.assertEqual(p.command(), 1)
             self.assertFalse(d.READY.exists())
+            with self.assertRaises(FileNotFoundError):
+                d.running(100)
+
+            current = capacity = None
+            sys.argv[1] = "verify"
+            for account_status, code in ((200, 0), (503, 1)):
+                self.assertEqual(p.command(), code)
+                self.assertFalse(d.READY.exists())
+                self.assertFalse(d.CURRENT.exists())
+
+            sys.argv[1] = "preflight"
+            account_status = 200
+            with patch("grp.getgrnam", return_value=NS(gr_gid=os.getgid())), patch.object(d.os, "chown"):
+                self.assertEqual(p.command(), 0)
+            self.assertTrue(d.READY.exists())
+            self.assertEqual(d.running(100), self.observed)
+            account_status = 503
+            self.assertEqual(p.command(), 1)
+            self.assertFalse(d.READY.exists())
+            self.assertFalse(d.CURRENT.exists())
             with self.assertRaises(FileNotFoundError):
                 d.running(100)
 

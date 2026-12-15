@@ -38,6 +38,10 @@ CASES = {
         "test_public_wire_and_phone_isolation",
         "test_runtime_credentials_and_closed_defaults",
         "test_preflight_rejects_mismatch_and_second_device",
+        "test_provider_subscription_without_headers",
+        "test_provider_header_headroom",
+        "test_provider_rejects_unusable_subscription",
+        "test_provider_metadata_privacy",
         "test_disabled_startup_and_generation_restore",
     ),
     "reports": (

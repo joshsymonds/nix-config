@@ -7,7 +7,7 @@
   inherit (import ../claude-code/role-agents.nix {inherit lib pkgs;}) profileRoles;
 
   # Keep non-writer profiles available to other roles and existing assignments.
-  writerGuides.astra-low = "Use Astra low for all implementation tasks, including retries and splits.";
+  writerGuides.haiku-medium = "Use Haiku Medium for all implementation tasks, including retries and splits.";
 in {
   imports = [
     ../headless-x86_64-linux.nix
@@ -50,7 +50,7 @@ in {
   ];
 
   xdg.configFile."orrery/routing.toml".source = (pkgs.formats.toml {}).generate "orrery-routing.toml" {
-    writer = "astra-low";
+    writer = "haiku-medium";
     models = lib.mapAttrs (_: route: route.model) (import ../patchbay/chatgpt-models.nix);
   };
 
@@ -76,7 +76,7 @@ in {
       verifier = profileRoles.opus-high;
       recovery = profileRoles.opus-high;
       test_runner = profileRoles.haiku-medium;
-      implementer = profileRoles.astra-low;
+      implementer = profileRoles.haiku-medium;
     };
 
   programs.git.settings.user.signingkey = "0x374165B74CF6A70C";

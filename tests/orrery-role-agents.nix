@@ -52,7 +52,7 @@
         if selector.startswith("chatgpt/")
     }
     routing = tomllib.loads((config / "routing.toml").read_text())
-    if routing != {"writer": "astra-low", "models": {key: value["model"] for key, value in chatgpt.items()}}:
+    if routing != {"writer": "haiku-medium", "models": {key: value["model"] for key, value in chatgpt.items()}}:
         die("controller launch routing differs from the writer and ChatGPT registry")
     if chatgpt[model]["model"] != "gpt-6.3-astra":
         die("the interactive default must reach gpt-6.3-astra")
@@ -68,18 +68,18 @@
     assignments = {
         "astra-high": ["planner", "exceptional", "fleet_warden"],
         "astra-medium": ["orchestrator", "integrator", "triage"],
-        "astra-low": ["implementer"],
+        "astra-low": [],
         "opus-high": ["release", "judge", "verifier", "recovery"],
         "fable-high": ["steelman", "steelman_closure"],
         "haiku-high": ["scout", "evidence"],
         "sonnet-high": ["warden", "verify"],
-        "haiku-medium": ["test_runner"],
+        "haiku-medium": ["test_runner", "implementer"],
     }
     profiles = set(assignments) | {"sonnet-low", "opus-xhigh"}
     expected = profiles | {"director"} | {name for names in assignments.values() for name in names}
     if roles.keys() != expected:
         die(f"missing roles {expected - roles.keys()}, unexpected roles {roles.keys() - expected}")
-    writers = {"astra-low"}
+    writers = {"haiku-medium"}
     if {name for name, role in roles.items() if "writer_guide" in role} != writers:
         die("wrong writer profiles, or a role alias offered as another writer")
     for name in writers:

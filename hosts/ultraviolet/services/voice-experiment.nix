@@ -34,6 +34,7 @@ in {
         mentat = inputs.mentat.rev;
         phone = config.services.mentat.voice.agentScript;
         daemon = toString config.services.mentat.package;
+        claude = lib.getExe' config.services.mentat.claudePackage "claude";
         packages = map toString [voice-adapter voice-experiment-ha voice-broker voice-daemon-connector checker];
         inherit (config.services.livekit) settings openFirewall;
         firewall = {
@@ -47,14 +48,6 @@ in {
       services.home-assistant = {
         customComponents = [(voice-experiment-ha // {domain = "living_room_voice"; isHomeAssistantComponent = true;})];
         config.living_room_voice = {};
-        extraPackages = ps: [
-          (ps.toPythonModule (pkgs.runCommand "living-room-ha-path" {} ''
-            site=$out/${ps.python.sitePackages}
-            mkdir -p "$site"
-            ln -s ${voice-experiment-ha}/voice_experiment "$site/"
-            ln -s ${voice-adapter}/${ps.python.sitePackages}/{voice,voice_adapter} "$site/"
-          ''))
-        ];
       };
       users.groups.voice-channel = {};
       users.groups.voice-ha = {};

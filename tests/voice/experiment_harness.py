@@ -86,8 +86,10 @@ def check(suite, required):
 
 def run(mode):
     try:
-        module = importlib.import_module("test_experiment_" + mode)
-        check(unittest.defaultTestLoader.loadTestsFromModule(module), CASES[mode])
+        for name in CASES if mode == "combined" else (mode,):
+            print("Installed experiment", name, flush=True)
+            module = importlib.import_module("test_experiment_" + name)
+            check(unittest.defaultTestLoader.loadTestsFromModule(module), CASES[name])
         if mode == "contract":
             names = ("test_adapter_interfaces.Interfaces.test_packaged_contract_and_pins",
                      "test_adapter_r5.AssembledR5.test_assembled_verified_start_and_first_sample")

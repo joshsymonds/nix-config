@@ -70,8 +70,8 @@ class Attempt:
     deployment: Deployment
     origin: Literal["real", "simulated"]
     endpoint: Literal["house", "phone", "second-room"]
-    background: Literal["quiet", "tv"]
-    trial: Literal["correction", "control", "short-answer", "refusal", "mute",
+    background: Literal["quiet", "tv", "unknown"]
+    trial: Literal["unclassified", "correction", "control", "short-answer", "refusal", "mute",
                    "timer", "music", "restart", "rollback", "concurrent-phone", "second-room"]
     outcome: Outcome
     responses: tuple[Timing, ...]

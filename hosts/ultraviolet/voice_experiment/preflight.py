@@ -1,4 +1,5 @@
 """Read-only host observations. Emit only known labels, revisions and verdicts."""
+import hashlib
 import http.client
 import json
 from pathlib import Path
@@ -10,6 +11,8 @@ VOICE = "sEvGe9OwdHzYMnAxOHZM"
 ETC = Path("/etc/living-room-voice")
 GOOD = Path("/nix/var/nix/gcroots/living-room-known-good")
 HA = Path("/var/lib/hass")
+CURRENT = Path("/run/living-room-voice-deployment.json")
+ACTIVE = Path("/run/current-system/etc/living-room-voice/release.json")
 RUNTIME = Path("/run/living-room-voice")
 
 
@@ -22,7 +25,7 @@ def read(path):
     return json.loads(path.read_bytes())
 
 
-def observe_ha(call, entries, allowed, enabled):
+def observe_ha(call, entries, allowed, enabled, observations=None):
     target = one(allowed)
     devices = call("config/device_registry/list")
     registry = call("config/entity_registry/list")
@@ -42,13 +45,14 @@ def observe_ha(call, entries, allowed, enabled):
     support = entry("voice_support")
     wake = call("assist_satellite/get_configuration", entity_id=name)
     listing = call("assist_pipeline/pipeline/list")
+    version = call("get_config")["version"]
     checks = {
         "allowlist": (target == dict(device=device["id"], area=device["area_id"], satellite=name)
                       and bool(device["area_id"]) and sat.get("area_id") in (None, device["area_id"])
                       and esp["entry_id"] == sat["config_entry_id"] in live
                       and esp["data"]["port"] == 6053 and bool(esp["data"]["noise_psk"])),
         "firmware": device["sw_version"] == "26.11.0-2 (ESPHome 2026.11.2)",
-        "ha": call("get_config")["version"] == "2026.12.0",
+        "ha": version == "2026.12.0",
         "verifier": (support["entry_id"] in live and support["data"]["host"] == "127.0.0.1"
                      and support["data"]["port"] == 10900 and "hey_google" in wake["active_wake_words"]),
         "idle": states[name]["state"] == "idle",
@@ -62,6 +66,13 @@ def observe_ha(call, entries, allowed, enabled):
     if enabled:
         checks["no_capture"] = attrs["capturing"] is False if "capturing" in attrs else None
     checks["handback"] = attrs.get("recovery_verified") if enabled else checks["idle"]
+
+    if enabled and observations is not None:
+        api = attrs.get("api_version")
+        checks["api"] = api == "1.19" if api else None
+        project, firmware = re.fullmatch(r"([^ ]+) \(ESPHome ([^)]+)\)", device["sw_version"]).groups()
+        observations.update(api=api, firmware=firmware, project=project, ha=version,
+                            device=dict(device=device["id"], area=device["area_id"], satellite=name))
 
     def engine(pipeline, key, domain):
         entity = one(e for e in registry if e["entity_id"] == pipeline[key])
@@ -80,6 +91,8 @@ def observe_ha(call, entries, allowed, enabled):
         tts = engine(pipeline, "tts_engine", "elevenlabs")
         engine(pipeline, "stt_engine", "elevenlabs")
         voice = pipeline.get("tts_voice") or tts["options"]["voice"]
+        if observations is not None:
+            observations["voice"] = voice
         checks[f"english_{index+1}"] = (
             all(pipeline[k].split("-")[0] == "en" for k in ("language", "tts_language", "stt_language"))
             and pipeline["prefer_local_intents"] is True and voice == VOICE
@@ -87,7 +100,7 @@ def observe_ha(call, entries, allowed, enabled):
     return checks
 
 
-def authenticated(token, allowed, enabled):
+def authenticated(token, allowed, enabled, observations=None):
     from websockets.sync.client import connect
     with connect("ws://127.0.0.1:8123/api/websocket", proxy=None, max_size=32 << 20) as ws:
         def receive():
@@ -109,7 +122,7 @@ def authenticated(token, allowed, enabled):
             return result["result"]
 
         entries = read(HA / ".storage/core.config_entries")["data"]["entries"]
-        return observe_ha(call, entries, allowed, enabled)
+        return observe_ha(call, entries, allowed, enabled, observations)
 
 
 def run(*args):
@@ -184,7 +197,7 @@ def report_permissions():
             (report.is_file() and report.owner() == "hass" and report.stat().st_mode & 0o077 == 0)))
 
 
-def status(release, probe):
+def status(release, probe, observations):
     enabled = release["enable"]
     adapter, ha, broker, connector, checker = map(Path, release["packages"])
     checks = {}
@@ -210,11 +223,11 @@ def status(release, probe):
           in process("mentatd")[0] if not enabled else
           release["daemon"] == str(connector) and
           (str(connector) + "/mentat/src/main.ts").encode() in process("mentatd")[0])
-    check("active_generation", lambda: release == read(Path("/run/current-system/etc/living-room-voice/release.json")))
+    check("active_generation", lambda: release == read(ACTIVE))
     check("verifier_service", lambda: run("systemctl", "is-active", "podman-voice-support") == "active")
     check("network", lambda: not release["openFirewall"] and network(release["settings"], release["firewall"]))
     check("ha_registry", lambda: authenticated((ETC / "token").read_text().strip(),
-                                               read(ETC / "devices.json"), enabled))
+                                               read(ETC / "devices.json"), enabled, observations))
 
     def speech():
         cmd, env = process("mentat-voice")
@@ -268,20 +281,62 @@ def status(release, probe):
     return checks
 
 
+def projection(diagnostics, release, style_path, **identity):
+    adapter, ha, worker, connector, _ = release["packages"]
+    return diagnostics.deployment(
+        release["config"], release["mentat"],
+        config=dict(adapter=adapter, worker=worker, component=ha, enabled=release["enable"],
+                    signal=release["settings"]),
+        endpoints=dict(phone=release["phone"], household=connector),
+        style=dict(sha256=hashlib.sha256(style_path.read_bytes()).hexdigest()), **identity)
+
+
+def publisher():
+    # -I excludes the working directory and user packages. Import only the
+    # checker installed beside this script, never an HA custom component.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from voice_experiment import diagnostics
+    return diagnostics
+
+
+def publish(release, observations):
+    diagnostics = publisher()
+    expected = projection(
+        diagnostics, release, Path(release["phone"]).parent / "spoken-style.txt",
+        device=one(read(ETC / "devices.json")), firmware="2026.11.2", project="26.11.0-2",
+        ha="2026.12.0", api="1.19", voice=VOICE)
+    active = read(ACTIVE)
+    observed = projection(diagnostics, active, Path(active["packages"][2]) / "voice/spoken-style.txt",
+                          **observations)
+    diagnostics.publish(expected, observed)
+
+
 def main():
     if sys.argv[1:] not in (["status"], ["preflight"]):
         raise SystemExit("usage: voice-deployment status|preflight")
+    probe = sys.argv[1] == "preflight"
+    if probe:
+        CURRENT.unlink(missing_ok=True)
     release = read(ETC / "release.json")
     for key in ("mentat", "config"):
         value = release[key]
         print(key, value if re.fullmatch("[a-f0-9]{40}", value) else "unknown")
     print("experiment", "installed" if release["enable"] else "disabled")
-    probe = sys.argv[1] == "preflight"
-    checks = status(release, probe)
+    observations = {}
+    checks = status(release, probe, observations)
     for key, ok in checks.items():
         print(key, "ok" if ok is True else "mismatch" if ok is False else "unknown")
-    return int(any(ok is not True for k, ok in checks.items()
-                   if not (ok is None and (k == "concurrency" or (not probe and k == "provider")))))
+    failed = any(ok is not True for k, ok in checks.items()
+                   if not (ok is None and (k == "concurrency" or (not probe and k == "provider"))))
+    if probe and release["enable"] and not failed:
+        try:
+            publish(release, observations)
+        except Exception:
+            CURRENT.unlink(missing_ok=True)
+            print("publication unknown")
+            return 1
+        print("publication ok")
+    return int(failed)
 
 
 if __name__ == "__main__":

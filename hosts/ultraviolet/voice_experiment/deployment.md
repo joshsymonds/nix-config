@@ -85,3 +85,13 @@ both selectors and the independent voice pin again. Check the next fresh
 verified request locally with the operator present. Keep the backup until
 verified. If HA settings drifted, restore just the recorded settings via
 the authenticated UI and repeat the checks. Leave the experiment off.
+
+Only enabled root preflight publishes a five-minute private deployment
+observation. Every preflight first removes the previous observation, even
+on disabled startup or failed checks. Status never refreshes or removes it.
+During integrated R7 verify the composed checker and HA packages contain
+the real diagnostics implementation. Check the authenticated switch reports
+api_version from the live ESPHome connection, capturing and recovery_verified.
+Missing attributes or an unavailable publisher block publication. Verify
+the real diagnostics.running reader accepts the published generation and
+rejects it after a failed preflight. Keep the switch off until these pass.

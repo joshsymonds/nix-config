@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import Mock, patch
 from uuid import UUID
 
 from experiment_harness import BROKER, CHECKER, CONNECTOR, EXPERIMENT
@@ -168,6 +169,52 @@ class Deployment(unittest.TestCase):
         self.assertFalse(staged()["no_capture"])
         control["attributes"]["capturing"] = False
         self.assertTrue(all(staged().values()))
+        observations = {}
+        def observe():
+            return preflight.observe_ha(lambda kind, **kw: api[kind], entries, [target], True, observations)
+
+        self.assertIsNone(observe()["api"])
+        control["attributes"]["api_version"] = "1.19"
+        self.assertTrue(all(observe().values()))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            current = root / "current"
+            active = root / "active"
+            release = json.loads(self.config["release"])
+            (root / "devices.json").write_text(json.dumps([target]))
+            (root / "release.json").write_text(json.dumps(release))
+            active.write_text(json.dumps(release))
+            current.write_text("previous")
+            diagnostics = Mock()
+            diagnostics.deployment.side_effect = lambda *args, **kwargs: (args, kwargs)
+
+            def compare(expected, observed):
+                if expected != observed:
+                    raise PermissionError
+                current.write_text("verified")
+
+            diagnostics.publish.side_effect = compare
+
+            def inspect(release, probe, values):
+                values.update(observations)
+                return {"provider": True if probe else None}
+
+            with (patch.multiple(preflight, CURRENT=current, ACTIVE=active, ETC=root,
+                                 publisher=lambda: diagnostics, status=inspect),
+                  patch.object(preflight.sys, "argv", ["voice-deployment", "status"])):
+                self.assertEqual(preflight.main(), 0)
+                self.assertEqual(current.read_text(), "previous")
+                diagnostics.publish.assert_not_called()
+                preflight.sys.argv[1] = "preflight"
+                self.assertEqual(preflight.main(), 0)
+                self.assertEqual(current.read_text(), "verified")
+                observations["device"]["area"] = "other"
+                self.assertEqual(preflight.main(), 1)
+                self.assertFalse(current.exists())
+                current.write_text("stale")
+                with patch.object(preflight, "publisher", return_value=object()):
+                    self.assertEqual(preflight.main(), 1)
+                self.assertFalse(current.exists())
         api["get_states"].pop()
         other["tts_voice"] = "wrong"
         self.assertFalse(check()["english_2"])

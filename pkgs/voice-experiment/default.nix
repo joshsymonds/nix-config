@@ -15,15 +15,16 @@
       ${extra}
     '';
 in {
-  voice-experiment-ha = package "voice-experiment-ha" "bridge,diagnostics" ''
+  voice-experiment-ha = package "voice-experiment-ha" "bridge" ''
     cp -r ${src}/custom_components "$out/"
   '';
   voice-broker = package "voice-broker" "broker" ''
     ln -s ${released.voice-env} "$out/env"
     ln -s ${mentat}/voice "$out/voice"
   '';
-  voice-experiment-check = package "voice-experiment-check" "diagnostics,check,credentials,preflight" ''
+  voice-experiment-check = package "voice-experiment-check" "diagnostics,check" ''
     ln -s ${python3} "$out/env"
+    cp ${src}/{credentials,preflight}.py .
     mkdir "$out/voice"
     touch "$out/voice/__init__.py"
     cp ${mentat}/voice/house_{contract,rooms,responses,channel,ports}.py "$out/voice/"

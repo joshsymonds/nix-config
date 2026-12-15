@@ -138,6 +138,13 @@ class Relay:
             elif event.status is Local.UNCERTAIN:
                 self.stopped.set()
         elif type(event) is Mic:
+            # A verified startup backlog can arrive before Scribe opens its
+            # websocket. The pinned HouseSpeech.push rejects 100 queued frames
+            # and LiveKit exposes no drain. Apply backpressure inside incoming's
+            # two-second deadline, before rechecking membership in transfer.
+            speech = self.original.speech
+            while any(stream._input_ch.qsize() >= 100 for stream in (speech._scribe, speech._vad)):
+                await asyncio.sleep(0.01)
             frame, observed = await self.room.transfer(event, upstream=True)
             await self.worker.receive(observed, frame)
         elif type(event) is Ack and event.response_id in self.unacked:

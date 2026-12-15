@@ -189,6 +189,8 @@ CASES = {
     ),
     "r5": (
         "test_assembled_verified_start_and_first_sample",
+        "test_assembled_small_packets_during_join",
+        "test_assembled_join_discard",
         "test_assembled_rejections_leave_room_closed",
         "test_assembled_duplex_stop_and_recovery",
         "test_assembled_off_and_other_satellite",

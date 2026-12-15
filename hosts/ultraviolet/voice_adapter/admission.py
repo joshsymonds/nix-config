@@ -449,6 +449,14 @@ class Subscription:
             if data:
                 if not a._approved:
                     a.data(self.generation, data)
+                elif self.timer is not None:
+                    # While the room joins, budget by bytes. LiveKit may batch
+                    # participant updates for 3 s, far longer than 50 small
+                    # ESPHome packets. The verification window is already clear.
+                    capacity = min(a.limits.pre_roll_bytes,
+                                   a.limits.mic_frames * a.limits.frame_bytes)
+                    _require(len(self.prefix) + len(data) <= capacity)
+                    self.prefix.extend(data)
                 else:
                     self.queue.put_nowait(data)
         except (Disabled, asyncio.QueueFull):
@@ -465,6 +473,12 @@ class Subscription:
             await self.accept(command, self.deadline)
             _require(a.current(g) and a.clock() < self.deadline)
             self.timer.cancel()
+            self.timer = None
+            # Queue the entire backlog before yielding to live audio callbacks.
+            size = a.limits.frame_bytes
+            for offset in range(0, len(self.prefix), size):
+                self.queue.put_nowait(bytes(self.prefix[offset:offset + size]))
+            self.prefix.clear()
             while True:
                 chunk = await self.queue.get()
                 _require(a.current(g))

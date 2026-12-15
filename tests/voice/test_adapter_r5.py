@@ -283,6 +283,52 @@ class AssembledR5(Assembly):
         await self.stop()
         print("synthetic first sample", first, "once-only samples", offset, "button offset 0 rooms 2")
 
+    async def delayed_join(self):
+        self.arm()
+        entered, release = asyncio.Event(), asyncio.Event()
+        accept = self.route.accept
+
+        async def delayed(command, deadline):
+            entered.set()
+            await release.wait()
+            await accept(command, deadline)
+
+        self.route.accept = delayed
+        self.answer.set_result(FIX["verdict"])
+        await self.replay(REQUEST)
+        await self.audio(WINDOW)
+        self.assertTrue(entered.is_set())
+        return release
+
+    async def test_assembled_small_packets_during_join(self):
+        release = await self.delayed_join()
+        # LiveKit batches subscriber updates for three seconds. Simulate
+        # 3.216 seconds of 16 ms packets plus the first live callback.
+        packets = [bytes([i])*512 for i in range(201)]
+        for packet in packets:
+            await self.route.audio(packet, b"raw")
+        self.assertTrue(self.route.claimed)
+        self.assertFalse(self.frames)
+        release.set()
+        await asyncio.sleep(0)
+        await self.audio(PCM)
+        expected = WINDOW[35200:] + b"".join(packets) + PCM
+        self.assertTrue(b"".join(f.pcm_s16le for f in self.frames) == expected)
+        await self.stop()
+
+    async def test_assembled_join_discard(self):
+        for reason in ("disconnect", "overflow"):
+            release = await self.delayed_join()
+            await self.route.audio(bytes(512))
+            if reason == "disconnect":
+                self.route.disconnect()
+            else:
+                for _ in range(51):
+                    await self.route.audio(bytes(4096))
+            release.set()
+            await self.closed()
+            self.assertFalse(self.frames or self.effects["join"])
+
     async def test_assembled_rejections_leave_room_closed(self):
         for cause, event in (
             ("rejected", {"type": "wake-word-rejected", "wake_word_output": {}}),

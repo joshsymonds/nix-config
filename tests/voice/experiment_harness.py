@@ -28,6 +28,7 @@ CASES = {
     "bridge": (
         "test_original_grant_and_observed_sender",
         "test_verified_suffix_reframing",
+        "test_cold_recognizer_resumes_without_losing_audio",
         "test_final_decision_and_response_identity",
         "test_onset_during_pending_write_keeps_correction",
         "test_unknown_progress_and_no_replay",

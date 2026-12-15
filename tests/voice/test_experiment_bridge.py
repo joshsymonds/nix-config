@@ -135,6 +135,20 @@ async def broker_side():
                 speech._events.put_nowait(c.Final(speech.id, *value))
             elif op == "onset":
                 speech._events.put_nowait(Onset(speech.id))
+            elif op == "cold":
+                # The SDK does not consume queued frames until the socket opens.
+                queue = speech._scribe._input_ch
+                for _ in range(100):
+                    queue.put_nowait(None)
+                size = queue.qsize
+
+                def first_check():
+                    queue.qsize = size
+                    loop.call_soon(queue.get_nowait)
+                    return size()
+
+                queue.qsize = first_check
+                report("cold")
             elif op == "forge":
                 forged = True
                 report("forged")
@@ -161,7 +175,7 @@ async def broker_side():
                            new_id=iter(UUID(int=i) for i in range(1, 10)).__next__,
                            worker_factory=open_worker, connector=connector)
     runner.token = lambda i: "service-token"
-    with patch.object(house_room, "HouseSpeech", Speech), patch.object(loop, "call_at"):
+    with patch.object(house_room, "HouseSpeech", Speech):
         async with asyncio.TaskGroup() as group:
             task = group.create_task(commands())
             try:
@@ -300,6 +314,15 @@ class Interaction(unittest.IsolatedAsyncioTestCase):
             forwarded += frame
         self.assertEqual(data, forwarded)
         print(f"input samples={len(data)//2} forwarded samples={len(forwarded)//2}")
+
+    async def test_cold_recognizer_resumes_without_losing_audio(self):
+        await self.begin()
+        await self.expect("mic")
+        self.command("cold")
+        await self.expect("cold")
+        packet = bytes(range(160))
+        await self.session.microphone(1, packet)
+        self.assertEqual(await self.expect("mic"), packet.hex())
 
     async def test_final_decision_and_response_identity(self):
         await self.begin()

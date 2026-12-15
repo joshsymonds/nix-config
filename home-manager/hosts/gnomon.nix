@@ -45,6 +45,12 @@
     window-rule {
         variable-refresh-rate "fullscreen-only"
     }
+
+    // Keep the wallpaper visible through translucent Orrery panes in fullscreen.
+    window-rule {
+        match app-id=r#"^io\.github\.joshsymonds\.Orrery$"#
+        clip-fullscreen-backdrop-to-window true
+    }
   '';
 
   # Do not install the standalone qBittorrent app here: it bypasses the VPN.

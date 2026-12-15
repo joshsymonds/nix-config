@@ -58,12 +58,46 @@ system and must match both Nix-installed revisions. Refresh outside the
 checker. Pass the verified deployment to HA separately. Never derive these
 observations from report rows. Dirty or unverified builds cannot pass.
 
-On first opt-in call `Events.start(opted_in=True, deployment=observed,
-interaction=interaction_id, background=background, trial=trial, pair=ordinal,
-tv_level=level, position=position)`. Use a fresh ordinal per correction,
-reused for its matching control and any phone comparison. Record zero for
-quiet and the observed positive volume for ordinary TV dialogue. Use near,
-seat or far consistently. Reserve attempts before outcomes are known.
+HA already reserves one row per opt-in with `begin_trial`. Ordinary use
+needs no classification. For a controlled trial, work privately on
+Ultraviolet as the authorized HA owner (`hass`). Use the installed
+`env/bin/python -B -P` and package PYTHONPATH shown in
+`systemctl cat living-room-voice-expiry.service` from a trusted directory.
+In one private producer session take the first snapshot immediately before
+the opt-in and the second after handback. Confirm exactly one new sequence
+and match its creation time to the interaction you observed.
+
+```python
+import os
+from voice_experiment import diagnostics as d
+
+try:
+    before = d.snapshot(d.REPORT, os.geteuid()).high_water
+except FileNotFoundError:
+    before = 0
+# Observe one controlled opt-in through handback.
+after = d.snapshot(d.REPORT, os.geteuid())
+sequence = before + 1
+if after.high_water != sequence or not after.attempts or after.attempts[-1].sequence != sequence:
+    raise ValueError("ambiguous attempt")
+print(sequence, after.attempts[-1].created_s)
+# Only after confirming the time and these actual conditions:
+store = d.collector(opted_in=True)
+store.review(sequence, background="tv", trial="correction",
+             pair=11, position="seat", tv_level=30)
+```
+
+Classify every controlled attempt once in original order, including misses
+and aborted attempts. Leave ambiguous attempts or unknown conditions
+unclassified. Use a fresh positive pair ordinal per correction across both
+backgrounds. Reuse it for the matching speech-free `control` at the same
+position (`near`, `seat` or `far`) and level and for any phone comparison.
+Use `quiet` with zero or `tv` with the observed positive ordinary dialogue
+volume. Never reserve a second row or use the read-only checkers to edit.
+Feedback flags are subjective and supply neither measurements nor outcomes.
+
+For event instrumentation on the existing sequence, construct
+`Events(store, sequence, interaction_id, monotonic_us)` at admission.
 On a serial private executor supply `event` with admitted Mic, Allocated,
 Speaker, Cancel and the Progress returned by sink flush. Pass only live
 events, discard immediately and never log payloads. Only response ordinals,

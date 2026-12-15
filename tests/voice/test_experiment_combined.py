@@ -1,5 +1,6 @@
 """One installed HA owner, broker and daemon on private temporary Unix sockets."""
 import asyncio
+from dataclasses import replace
 import json
 import os
 from pathlib import Path
@@ -436,6 +437,12 @@ class Combined(ha.LivingRoom):
         await self.buttons[0].async_press()
         await self.buttons[0].async_press()
         row, = d.snapshot(d.REPORT, os.getuid()).attempts
+        conditions = dict(background="quiet", trial="correction", pair=1,
+                          position="seat", tv_level=0)
+        d.collector(opted_in=True).review(row.sequence, **conditions)
+        original = row
+        row, = d.snapshot(d.REPORT, os.getuid()).attempts
+        self.assertEqual(row, replace(original, **conditions))
         self.assertEqual(row.feedback, ("missed-opening",))
         self.assertTrue(row.restored and row.verified_owner)
         self.assertEqual(row.deployment, self.observed)

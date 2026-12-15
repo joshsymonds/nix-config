@@ -41,6 +41,8 @@ CASES = {
         "test_disabled_startup_and_generation_restore",
     ),
     "reports": (
+        "test_ha_trial_classification_reaches_both_scorers",
+        "test_ha_trial_classification_is_atomic_and_once",
         "test_private_retention_and_feedback",
         "test_acoustic_clock_and_uncertainty",
         "test_r8_nearest_rank_misses_and_controls",

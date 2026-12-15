@@ -13,6 +13,8 @@ import voice_experiment
 voice_experiment.__path__.append(str(CHECKER / "voice_experiment"))
 from voice_experiment import acoustics, check, contract as c, diagnostics as d, report_contract as r
 
+from test_experiment_classification import Classification as Classification
+
 print("Synthetic fixtures only — private outcome diagnostics", flush=True)
 DEPLOY = r.Deployment(1, "a"*40, "b"*40, *["c"*64]*4, "2026.11.2", "26.11.0-2",
                       "2026.12.0", "1.19", "sEvGe9OwdHzYMnAxOHZM", True)

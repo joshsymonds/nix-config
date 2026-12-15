@@ -20,7 +20,7 @@ test_locked_adapter_matches_flake() {
 
 test_private_inputs_are_unreachable() {
     # No flake.nix, private nodes or host configuration in this tree.
-    cp -r --parents tests/voice pkgs/voice-adapter hosts/ultraviolet/{voice_adapter,home-assistant.nix,hey-google-verification.patch} "$tree"
+    cp -r --parents tests/voice pkgs/voice-adapter hosts/ultraviolet/{voice_adapter,home-assistant.nix,hey-google-verification.patch,living-room-voice.patch} "$tree"
     jq '.nodes[.root].inputs |= {nixpkgs, "nixpkgs-home-assistant", mentat}
         | ([.root] + [.nodes[.root].inputs[]]) as $keep
         | .nodes |= with_entries(select(.key | IN($keep[])))' flake.lock > "$tree/flake.lock"

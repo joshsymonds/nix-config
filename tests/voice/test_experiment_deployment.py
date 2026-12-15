@@ -130,6 +130,10 @@ class Deployment(unittest.TestCase):
         self.assertFalse(json.loads(self.config["release"])["openFirewall"])
         broker = self.units["voice-broker.service"]
         self.assertNotIn("EnvironmentFile=", broker)
+        families = {s.split("=", 1)[1] for s in broker.splitlines()
+                    if s.startswith("RestrictAddressFamilies=")}
+        self.assertEqual(families, {"AF_UNIX", "AF_INET", "AF_INET6", "AF_NETLINK"})
+        self.assertIn("CapabilityBoundingSet=", broker.splitlines())
         self.assertEqual([s.split(":", 1)[0] for s in broker.splitlines() if s.startswith("LoadCredential=")],
                          ["LoadCredential=" + n for n in ("house-key", "house-secret", "elevenlabs-key")])
         self.assertIn("livekit-secrets:/run/living-room-keys/keys", self.units["livekit.service"])

@@ -19,7 +19,7 @@ from custom_components import living_room_voice as component
 class Contract(unittest.TestCase):
     def test_released_pair_and_isolated_imports(self):
         pin = json.loads(Path("flake.lock").read_text())["nodes"]["mentat"]["locked"]
-        self.assertEqual(pin["narHash"], "sha256-onIK9QKlcmXJ4o9EcZbcLm7E+SMJ27LqTmipBJqC7iQ=")
+        self.assertEqual(pin["narHash"], "sha256-EybHpslbTxtbGXkaFJiZ/YnVCVvGWap7S+dBOSFp5h0=")
         for package in (EXPERIMENT, BROKER, CONNECTOR, CHECKER):
             self.assertEqual((package / "mentat-rev").read_text().strip(), pin["rev"])
         for module in (bridge, c, r, component):

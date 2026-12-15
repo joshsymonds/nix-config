@@ -167,7 +167,9 @@ in {
           PrivateTmp = true;
           PrivateDevices = true;
           ReadWritePaths = ["/run/living-room-voice"];
-          RestrictAddressFamilies = ["AF_UNIX" "AF_INET" "AF_INET6"];
+          # WebRTC needs interface discovery for subsequent room joins.
+          # Without netlink the first call succeeds and the next stalls in ICE.
+          RestrictAddressFamilies = ["AF_UNIX" "AF_INET" "AF_INET6" "AF_NETLINK"];
           CapabilityBoundingSet = "";
           StandardOutput = "null";
           StandardError = "null";

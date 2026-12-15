@@ -53,6 +53,18 @@
     }
   '';
 
+  # Option+P for Planets. Keep the shared Notepad action on Shift+P here.
+  programs.niri.settings.binds = {
+    "Super+P" = lib.mkForce {
+      hotkey-overlay.title = "Focus or Launch Orrery";
+      action.spawn = ["focus-or-spawn" "--desktop" "io.github.joshsymonds.Orrery"];
+    };
+    "Super+Shift+P" = {
+      hotkey-overlay.title = "Toggle Notepad";
+      action.spawn = ["dms" "ipc" "call" "notepad" "toggle"];
+    };
+  };
+
   # Do not install the standalone qBittorrent app here: it bypasses the VPN.
   # Use the system's VPN-isolated instance at http://localhost:8080 instead.
 

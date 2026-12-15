@@ -6,7 +6,7 @@ import { userInfo } from 'node:os';
 
 const root = process.env.CONNECTOR;
 const { Admissions, consume, peer } = await import(root + '/daemon.ts');
-const { houseDispatch } = await import(root + '/mentat/src/house-session.ts');
+const { houseDispatch, housePrestart } = await import(root + '/mentat/src/house-session.ts');
 const { SessionTracker } = await import(root + '/mentat/src/server.ts');
 const { toWireLine } = await import(root + '/mentat/src/wire.ts');
 
@@ -23,6 +23,10 @@ async function exchange(data: Buffer, expected: number) {
   const seen: string[] = [];
   const tracker = new SessionTracker(() => 1);
   const backend = {
+    async [housePrestart](trusted) {
+      assert.deepEqual(trusted, admission);
+      seen.push('warm');
+    },
     async [houseDispatch](request, signal) {
       assert.deepEqual(request.admission, admission);
       seen.push('dispatch');
@@ -39,7 +43,7 @@ async function exchange(data: Buffer, expected: number) {
   channel.push(Buffer.concat([frame.subarray(3), data]));
   channel.push(null);
   await task;
-  assert.deepEqual(seen, expected ? ['dispatch','abort',sessionId] : [sessionId]);
+  assert.deepEqual(seen, expected ? ['warm','dispatch','abort',sessionId] : ['warm',sessionId]);
   assert.ok(channel.destroyed);
   assert.throws(() => admissions.admit(frame, admission), /spent/);
 }

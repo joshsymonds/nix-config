@@ -5,6 +5,7 @@ unset PYTHONOPTIMIZE
 export PYTHONNOUSERSITE=1 PYTHONPATH=hosts/ultraviolet
 [[ $# == 1 ]]
 case "$1" in
+    R8|experimental-R10) exec python3 -B -m voice_experiment.check "$1" ;;
     R10) exec python3 -B -m voice_probe check ;;
     R9)
         echo "Offline replay only. Ignore simulated wake prompts."

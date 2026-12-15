@@ -56,6 +56,7 @@ in
       ./services/flaresolverr.nix
       ./services/voice-support.nix
       ./services/voice-timing.nix
+      ./voice_experiment/expiry.nix
       ./services/obsidian.nix
       ./services/nextdns-linkip.nix
       ./services/sound-stage.nix

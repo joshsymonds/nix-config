@@ -308,6 +308,32 @@ def collector(*, opted_in=False):
     return Store(REPORT, lambda: int(time.time()))
 
 
+# Only the non-secret projection goes to HA. The reader always requires
+# its own fresh root observation, even after HA has recorded a trial.
+READY = Path("/run/living-room-voice-ready.json")
+
+
+def authorize():
+    import grp
+    observed = running(int(time.time()))
+    _write(READY, json.dumps([str(SYSTEM.resolve(strict=True)), asdict(observed)]).encode())
+    os.chown(READY, -1, grp.getgrnam("voice-ha").gr_gid)
+    READY.chmod(0o640)
+
+
+def begin_trial(binding):
+    system, values = json.loads(READY.read_bytes(), object_pairs_hook=_unique)
+    observed = _parse(Deployment, values)
+    revisions(observed)
+    device = dict(satellite=binding.satellite, device=binding.device, area=binding.area)
+    digest = hashlib.sha256(json.dumps(device, sort_keys=True, separators=(",", ":")).encode())
+    if (system != str(SYSTEM.resolve(strict=True)) or not observed.verified
+            or digest.hexdigest() != observed.device_digest):
+        raise PermissionError("unverified generation")
+    store = collector(opted_in=True)
+    return store, store.begin(observed, "real", "house", "unknown", "unclassified")
+
+
 if __name__ == "__main__":
     import sys
     store = Store(REPORT, lambda: int(time.time()))

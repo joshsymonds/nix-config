@@ -6,8 +6,32 @@ case "$1" in
     contract|ha|bridge|deployment|reports|combined) ;;
     *) echo "Unknown experiment mode" >&2; exit 2 ;;
 esac
-paths=$(nix build --no-link --print-out-paths .#voice-adapter .#voice-experiment-ha \
+if [[ $1 == combined ]]; then
+    echo 'R7 synthetic pre-release only | Ultraviolet evaluation (disabled + staged)'
+    COMPOSITION=$(nix build --no-link --print-out-paths --impure --expr 'let
+  host = (builtins.getFlake (toString ./.)).nixosConfigurations.ultraviolet;
+  c = (host.extendModules { modules = [{services.living-room-voice.enable = true;}]; }).config;
+  ha = c.services.home-assistant;
+  release = cfg: cfg.environment.etc."living-room-voice/release.json".text;
+in host.pkgs.writeText "ultraviolet-voice-composition.json" (builtins.toJSON {
+  unit = toString c.systemd.units."home-assistant.service".unit;
+  services = map (name: toString c.systemd.units."${name}.service".unit) ["mentatd" "mentat-voice" "voice-keys" "voice-broker"];
+  python = c.systemd.services.home-assistant.environment.PYTHONPATH;
+  components = map toString ha.customComponents;
+  enabled = ha.config ? living_room_voice;
+  baseline = release host.config;
+  staged = release c;
+  binary = toString c.services.mentat.claudePackage;
+  commands = map toString (builtins.filter (p: builtins.elem (p.name or "") ["voice-results" "voice-deployment"]) c.environment.systemPackages);
+})')
+    export COMPOSITION
+    echo "Ultraviolet composed service inputs $COMPOSITION"
+    jq -er '.unit, .services[], .components[], .commands[], .binary' "$COMPOSITION"
+    paths=$(jq -er '.staged | fromjson | .packages[]' "$COMPOSITION")
+else
+    paths=$(nix build --no-link --print-out-paths .#voice-adapter .#voice-experiment-ha \
     .#voice-broker .#voice-daemon-connector .#voice-experiment-check)
+fi
 unset ADAPTER EXPERIMENT BROKER CONNECTOR CHECKER PYTHONOPTIMIZE PYTHONHOME NODE_OPTIONS NODE_PATH
 while read -r path; do
     echo "Installed $path"
@@ -27,9 +51,47 @@ echo "mentatd $(realpath "$CONNECTOR/mentat")"
 wrapper="$ADAPTER/ha/bin/.hass-wrapped"
 site=lib/python3.14/site-packages
 export PYTHONNOUSERSITE=1
-export PYTHONPATH="$EXPERIMENT:$ADAPTER/$site:$ADAPTER/deps/$site:$PWD/tests/voice"
+if [[ $1 == combined ]]; then
+    export PYTHONPATH
+    root=$(mktemp -d)
+    trap 'rm -rf "$root"' EXIT
+    mkdir "$root/custom_components"
+    components=$(jq -er '.components[]' "$COMPOSITION")
+    while read -r component; do
+        manifests=$(find "$component" -name manifest.json)
+        [[ -n $manifests ]]
+        while read -r manifest; do
+            ln -s "$(dirname "$manifest")" "$root/custom_components/"
+        done <<< "$manifests"
+    done <<< "$components"
+    service_path=$(jq -er '.python' "$COMPOSITION")
+    PYTHONPATH="$root:$service_path:$PWD/tests/voice"
+else
+    export PYTHONPATH="$EXPERIMENT:$ADAPTER/$site:$ADAPTER/deps/$site:$PWD/tests/voice"
+fi
 {
     head -3 "$wrapper"
     echo 'from experiment_harness import run'
     echo 'run(sys.argv[1])'
 } | "$(head -1 "$wrapper" | cut -c3-)" -B -P - "$1"
+
+if [[ $1 == combined ]]; then
+    # Keep the standalone adapter's direct package path and fresh module cache.
+    export PYTHONPATH="$ADAPTER/$site:$ADAPTER/deps/$site:$PWD/tests/voice"
+    {
+        head -3 "$wrapper"
+        cat <<'PY'
+import adapter_harness
+for mode in ("interfaces", "R5", "R6", "R9"):
+    print("Installed adapter", mode, adapter_harness.MODES[mode], flush=True)
+    adapter_harness.run(mode)
+PY
+    } | "$(head -1 "$wrapper" | cut -c3-)" -B -P -
+    echo "R9 offline HA replay. Ignore simulated wake prompts (shared R5 home_assistant.py verification)"
+    export PYTHONPATH="$ADAPTER/deps/$site"
+    { head -3 "$wrapper"; cat tests/voice/test_duplex_ha.py; } |
+        "$(head -1 "$wrapper" | cut -c3-)" -B - | awk '
+            { print }
+            /^All seven HA checks passed with zero skips$/ { ha=1 }
+            END { if (!ha) exit 1 }'
+fi

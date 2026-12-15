@@ -218,7 +218,14 @@ def status(release, probe, observations):
           and all((p / "mentat-rev").read_text().strip() == release["mentat"]
                   for p in (adapter, ha, broker, connector, checker))
           and Path(__file__).resolve().is_relative_to(checker)))
-    check("backup", lambda: restorable(GOOD))
+    def backup():
+        original = read(GOOD / "etc/living-room-voice/release.json")
+        return restorable(GOOD) and all(original[key] == release[key]
+                                        for key in ("phone", "mentat", "claude"))
+
+    check("backup", backup)
+    check("binary", lambda: process("mentatd")[1][b"MENTAT_CLAUDE_BIN"] == release["claude"].encode()
+          and release["claude"].endswith("-claude-code-cli-2.1.321/bin/claude"))
     check("daemon", lambda: (release["daemon"] + "/lib/mentat/src/main.ts").encode()
           in process("mentatd")[0] if not enabled else
           release["daemon"] == str(connector) and
@@ -312,8 +319,8 @@ def publish(release, observations):
 
 
 def main():
-    if sys.argv[1:] not in (["status"], ["preflight"]):
-        raise SystemExit("usage: voice-deployment status|preflight")
+    if sys.argv[1:] not in (["status"], ["verify"], ["preflight"]):
+        raise SystemExit("usage: voice-deployment status|verify|preflight")
     probe = sys.argv[1] == "preflight"
     if probe:
         CURRENT.unlink(missing_ok=True)
@@ -323,11 +330,14 @@ def main():
         print(key, value if re.fullmatch("[a-f0-9]{40}", value) else "unknown")
     print("experiment", "installed" if release["enable"] else "disabled")
     observations = {}
-    checks = status(release, probe, observations)
+    verify = sys.argv[1] == "verify"
+    checks = status(release, probe or verify, observations)
+    if verify:
+        print("Read-only deployment verification")
     for key, ok in checks.items():
         print(key, "ok" if ok is True else "mismatch" if ok is False else "unknown")
     failed = any(ok is not True for k, ok in checks.items()
-                   if not (ok is None and (k == "concurrency" or (not probe and k == "provider"))))
+                   if not (ok is None and not (probe or verify) and k in ("provider", "concurrency")))
     if probe and release["enable"] and not failed:
         try:
             publish(release, observations)
@@ -339,8 +349,19 @@ def main():
     return int(failed)
 
 
+def command():
+    if sys.argv[1:] != ["preflight"]:
+        return main()
+    diagnostics = publisher()
+    diagnostics.READY.unlink(missing_ok=True)
+    result = main()
+    if not result and read(ACTIVE)["enable"]:
+        diagnostics.authorize()
+    return result
+
+
 if __name__ == "__main__":
     try:
-        sys.exit(main())
+        sys.exit(command())
     except Exception:
         sys.exit("Deployment observations unavailable")

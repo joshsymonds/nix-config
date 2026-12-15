@@ -16,7 +16,7 @@ from voice_adapter.admission import Admission, Lifecycle, LocalVerifier, _ROUTE
 from voice_adapter.ports import Binding, Disabled, Limits, Owner, Turn
 from voice_adapter.routing import HomeAssistantServices
 from voice_adapter.transport import DeviceSink
-from voice_experiment import bridge
+from voice_experiment import bridge, diagnostics
 from voice_experiment.contract import (
     Activity, BROKER, Health, WINDOW_SECONDS, decode, frame_size, negotiate,
 )
@@ -115,12 +115,13 @@ class Playback(DeviceSink):
 
 
 class Controller:
-    def __init__(self, hass, clock=None, channel=Channel, connect=bridge.connect):
+    def __init__(self, hass, clock=None, channel=Channel, connect=None):
         self.hass, self.clock = hass, clock or hass.loop.time
         self.channel, self.connect = channel, connect
         self.activity = Activity.OFF
         self.listeners = set()
-        self.run = self.last = None
+        self.run = self.last = self.recovered = self.trial = None
+        self.inspecting = False
         route = hass.data.get(_ROUTE)
         self.generation = (route.generation or 0) if route else 0
 
@@ -133,10 +134,37 @@ class Controller:
         for listener in tuple(self.listeners):
             listener()
 
+    async def inspect(self):
+        # A silent local arm/detach is safe before the broker comes up.
+        if self.run or self.inspecting:
+            return
+        if self.recovered and self.hass.data.get(_ROUTE) is self.recovered:
+            try:
+                if self.recovered._owned() and not self.recovered.failed:
+                    return
+            except (AttributeError, KeyError):
+                self.recovered = None
+        self.inspecting = True
+        self.recovered = None
+        self.generation += 2
+        probe = Interaction(self, self.generation)
+        try:
+            async with asyncio.timeout(LIMITS.startup):
+                probe.select()
+                deadline = self.clock() + LIMITS.startup
+                await probe.rehearse(self.generation - 1, deadline, local=True)
+                self.recovered = probe.route
+        except Exception:
+            self.recovered = None
+        finally:
+            probe.timer.cancel()
+            self.inspecting = False
+
     async def on(self):
-        if self.run:
+        if self.run or self.inspecting:
             return
         self.generation += 2  # First generation is spent on silent rehearsal.
+        self.recovered = None
         run = self.run = Interaction(self, self.generation)
         self.show(Activity.UNAVAILABLE)
         deadline = min(run.end, self.clock() + LIMITS.startup)
@@ -155,9 +183,12 @@ class Controller:
         if self.run:
             await asyncio.shield(self.run.stop())
 
-    def feedback(self, event):
+    async def feedback(self, event):
         if self.last is not None and event not in self.last:
-            if recorder := self.hass.data.get("living_room_voice.recorder"):
+            if self.trial:
+                store, sequence = self.trial
+                await asyncio.to_thread(store.feedback, sequence, event)
+            elif recorder := self.hass.data.get("living_room_voice.recorder"):
                 recorder.feedback(self.last_generation, event)
             self.last.add(event)
 
@@ -171,6 +202,8 @@ class Interaction:
         self.timer = self.hass.loop.call_later(WINDOW_SECONDS, self.stop)
         self.monitor = None
         self.route = self.session = self.cleanup = self.remove_button = None
+        self.timings = {}
+        self.trial = None
         self.activity = Activity.OFF
         self.turn = Turn("en", uuid4().hex, Context())
 
@@ -209,13 +242,15 @@ class Interaction:
                         for w in active)
                 and selectors(self.route.sat) == self.pipelines)
 
-    async def rehearse(self, generation, deadline):
+    async def rehearse(self, generation, deadline, *, local=False):
         binding = self.resolve(generation)
         await self.verify(binding, deadline)
-        await self.channel.open()
-        await negotiate(self.channel, generation + 1, deadline)
-        health = (await self.channel.receive(generation + 1, deadline)).message
-        require(health == Health(True, True) and self.live)
+        if not local:
+            await self.channel.open()
+            await negotiate(self.channel, generation + 1, deadline)
+            health = (await self.channel.receive(generation + 1, deadline)).message
+            require(health == Health(True, True) and self.live)
+            self.channel.negotiated = True
 
         async def reject(*args):
             raise Disabled
@@ -227,24 +262,48 @@ class Interaction:
         self.route.arm(probe, reject, reject)
         await probe.stop(generation, deadline)
         await self.verify(binding, deadline)
-        return health
+        if not local:
+            return health
 
-    async def arm(self, generation, deadline):
-        require(generation == self.generation and self.live)
+    def record_timing(self, timing):
+        row = self.timings.setdefault(timing.response, {})
+        row.update({k: v for k, v in vars(timing).items() if k != "response" and v is not None})
+
+    def save(self, restored):
+        store, sequence = self.trial
+        for response, fields in self.timings.items():
+            store.timing(sequence, response, **fields)
+        store.review(sequence, verified_owner=True, restored=restored)
+
+    def select(self):
         self.route = self.hass.data[_ROUTE]
         sat = self.route.sat
         self.words = tuple(sat._satellite_config.active_wake_words)
         self.pipelines = selectors(sat)
+
+    async def arm(self, generation, deadline):
+        require(generation == self.generation and self.live)
+        self.select()
+        sat = self.route.sat
         self.binding = binding = self.resolve(generation)
         await self.rehearse(generation - 1, deadline)
         require(self.live and self.resolve(generation) == binding)
-        ports = self.controller.connect(self.channel, generation, self.clock, self)
+        if self.controller.connect is None:
+            self.trial = await asyncio.to_thread(diagnostics.begin_trial, binding)
+            require(self.live)
+            ports = bridge.connect(self.channel, generation, self.clock, self,
+                                   turn=lambda interaction, utterance: self.turn,
+                                   timing=self.record_timing)
+            rooms = ports.room
+        else:
+            ports = self.controller.connect(self.channel, generation, self.clock, self)
+            rooms = ports.room.rooms
         require(ports.generation == generation)
         self.sink = Playback(binding, self.clock, LIMITS)
         session = self.session = create_adapter(
             enabled=True, binding=binding, clock=self.clock, limits=LIMITS,
             verifier=LocalVerifier(), services=HomeAssistantServices(self, self.clock),
-            rooms=ports.room.rooms, room=ports.room, worker=ports.worker, sink=self.sink)
+            rooms=rooms, room=ports.room, worker=ports.worker, sink=self.sink)
         current = session.admission.current
 
         def valid(g):
@@ -265,6 +324,7 @@ class Interaction:
         self.sink.watchdog.cancel()
         self.route.arm(session.lifecycle, self.start, self.feed)
         self.remove_button = self.route.connection.add_message_callback(self.button, (EventResponse,))
+        self.controller.trial = self.trial
         self.controller.last_generation = generation
         self.controller.last = set()
         self.check_health()
@@ -355,9 +415,15 @@ class Interaction:
                     require(self.resolve(self.generation) == self.binding and self.route._owned())
                     await self.verify(self.binding, end)
                     status = Activity.OFF
+                    self.controller.recovered = self.route
         except Exception:
             status = Activity.UNAVAILABLE
         finally:
+            if self.trial:
+                try:
+                    await asyncio.to_thread(self.save, status == Activity.OFF)
+                except Exception:
+                    status = Activity.UNAVAILABLE
             if self.controller.run is self:
                 self.controller.run = None
                 self.controller.show(status)

@@ -12,6 +12,27 @@ or a missing verdict it stays silent. The firmware waits for STT start
 before showing the listening animation. It also clears the wake phrase
 after acceptance so a follow-up stays a follow-up.
 
+## R7 packaged one-person acceptance
+
+Run `bash tests/voice/duplex-check R7` from the repository root. It builds
+Ultraviolet's composed HA unit and component set, the pinned adapter,
+broker, daemon and voice environment, and the deployment and results tools.
+It stages the option only in Nix evaluation. The synthetic run uses
+temporary Unix sockets, recorded ESPHome messages, an injected clock and
+external service doubles. Ignore all simulated prompts. Do not follow
+the separate firmware or legacy room trial steps below for R7.
+
+The command runs the named experiment suites, installed interfaces, R5
+including the isolated verifier, R6, adapter R9 isolation and offline R9
+replay. It shares immutable outputs and the identical HA verification
+regression. Missing cases, skips and empty suites fail acceptance.
+Negative preflight cases deliberately show unknowns and mismatches.
+
+For actual release follow the [Ultraviolet runbook](../../hosts/ultraviolet/voice_experiment/README.md).
+The read-only `voice-deployment verify` on the running host, the separate
+root publication step and later R8 and experimental-R10 results each
+require their own evidence. R7 never performs a release.
+
 ## Offline checks
 
 Run from the repository root on ultraviolet. Load the new image from

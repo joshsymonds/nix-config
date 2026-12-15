@@ -1,8 +1,84 @@
 # Living Room Interruptible Voice
 
-This is a disabled interface release. Nothing registers a listener, reads a
-credential, opens a device or starts a service on import. The stubs reject
-activation, report unhealthy and leave both assessments pending.
+## Attended release on Ultraviolet only
+
+The normal nix-config lock pins Mentat
+`e17b51b9664b77a4fb2278b32b4ab09fcc5b57ed` independently of Claude Code
+CLI 2.1.321. Keep both pins through staging and rollback. Do not use a
+local Mentat checkout or override inputs. Run
+`bash tests/voice/duplex-check R7` on the reviewed revision first.
+This synthetic result proves neither live readiness nor hearing quality.
+
+1. From a clean, committed checkout on Ultraviolet, confirm `hostname -s`
+   is `ultraviolet`, check the reviewed commit and lock, and run
+   `sudo nixos-rebuild switch --flake .#ultraviolet` with
+   `services.living-room-voice.enable` at its default false. Schedule an
+   idle window so a service restart cannot interrupt a phone call.
+   Follow [the backup and restore procedure](deployment.md) to pin that
+   running generation and save the encrypted HA backup and both selectors.
+   Provision the single Voice PE binding and temporary root-only admin token
+   as described there. Preserve physical mute. If muted, wait for the
+   operator to choose an unmuted attended window.
+2. **Read-only release check.** As root on that host run
+   `/run/current-system/sw/bin/voice-deployment verify`. This uses the
+   packaged preflight against running units, credentials, authenticated HA
+   and ElevenLabs voice metadata. It writes no observation and sends no
+   audio. Check the printed revisions, disabled state, backup, actual
+   tailnet-only media and loopback signaling. Confirm both English Assist
+   selectors prefer local intents, use Mentat and ElevenLabs, and resolve
+   to Mike Mills `sEvGe9OwdHzYMnAxOHZM`. Confirm the phone uses the same
+   spoken style and voice. Require the checks to pass, including at least
+   two spare provider slots. Missing capacity headers, unknowns or
+   mismatches block release even if an account limit is known.
+3. Stage only `services.living-room-voice.enable = true;` in a reviewed,
+   committed Ultraviolet module change. Confirm this is the only diff
+   from the R7 revision and repeat the local rebuild. Keep the UI off. Wait for HA's silent ownership rehearsal,
+   repeat `voice-deployment verify` and compare the actual settings with
+   the backup. Require exactly the living room binding, HA 2026.12.0,
+   ESPHome 2026.11.2, project 26.11.0-2, API 1.19, verified Hey Google,
+   both private sockets, idle, no capture and verified handback. Confirm
+   the switch and indicator below are off. Do not flash firmware, run the
+   legacy probe, wake a speaker or change global Assist routing.
+4. **Publish readiness separately.** Only after verification run
+   `voice-deployment preflight` locally as root. Require publication and
+   zero exit. This repeats the checks, refreshes the five-minute private
+   reader observation and gives HA a generation-bound deployment digest.
+   Remove the temporary token. Repeat verification and publication after
+   reboot, generation change or credential rotation. Offer the switch
+   only on success. On failure keep it off and restore the baseline.
+
+## One person, one interaction
+
+In HA's Living Room popup turn on **Living Room Interruptible Voice**
+(`switch.living_room_interruptible_voice`). Watch **Voice activity**
+`sensor.living_room_interruptible_voice_active` for **ready**, then ask
+“Hey Google, tell me a story about a lighthouse.” During **replying** try
+“Actually, make it about a train.” **Listening** means the interaction is
+active. The maximum is two minutes from opt-in including the wait for wake.
+Use **Off now** immediately to opt out. Expiry, cancellation, loss or restart
+ends the lease. Confirm capture and playback stop, the indicator returns
+to **off** and ordinary locally verified Assist owns the next fresh wake.
+An **unavailable** indicator blocks use. Do not retry uncertain actions.
+Keep all other rooms and the phone independent.
+
+On any doubt physically mute immediately and leave mute in place.
+Stop the service with `sudo systemctl stop voice-broker.service` on
+Ultraviolet. Do not stop the shared SFU or phone to end a trial.
+For generation rollback use the exact protected profile restore in
+[deployment.md](deployment.md), revert the staging option for future
+builds, restore any drifted HA settings privately and repeat the disabled
+checks with the original shared voice pin. Let the operator verify the
+next ordinary local wake when safe. Never unmute for them.
+
+## Later real-use evidence
+
+The three feedback buttons record missed opening, false cut or late stop.
+Unclassified conversations carry no inferred room conditions or acoustic
+score. Follow [report.md](report.md) for controlled observations. With a
+fresh root preflight use `voice-results R8` and
+`voice-results experimental-R10` separately. Both readers leave the
+report unchanged. Missing evidence is pending (exit 2). A readiness pass
+does not establish a real-use result.
 
 ## Installed boundaries
 

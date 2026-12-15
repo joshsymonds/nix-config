@@ -1,9 +1,27 @@
 from homeassistant.components.switch import SwitchEntity
 
+from voice_adapter.admission import _ROUTE
+
 from . import Control, DOMAIN
 
 
 class OptIn(Control, SwitchEntity):
+    _attr_should_poll = True
+
+    async def async_update(self):
+        await self.controller.inspect()
+
+    @property
+    def extra_state_attributes(self):
+        route = self.controller.hass.data.get(_ROUTE)
+        api = route.sat.cli.api_version if route else None
+        return {
+            "api_version": f"{api.major}.{api.minor}" if api else None,
+            "capturing": bool(route and route.claimed),
+            "recovery_verified": bool(route and route is self.controller.recovered
+                                      and not route.active and not route.failed and route._owned()),
+        }
+
     @property
     def is_on(self):
         return self.controller.enabled

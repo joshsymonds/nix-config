@@ -49,7 +49,7 @@ class Broker:
         finally:
             await channel.close(self.clock() + 2)
 
-    async def serve(self, channel, generation, deadline):
+    async def serve(self, channel, generation, deadline, *, negotiated=False):
         if self.busy or type(generation) is not int or generation <= self.last:
             raise PermissionError("stale generation")
         self.busy = True
@@ -57,7 +57,8 @@ class Broker:
         deadline = min(deadline, self.clock() + 120)
         try:
             async with asyncio.timeout(deadline - self.clock()):
-                await negotiate(channel, generation, deadline)
+                if not negotiated:
+                    await negotiate(channel, generation, deadline)
                 start = (await channel.receive(generation, deadline)).message
                 if (type(start) is not Start or self.clock() >= deadline or
                         (start.satellite, start.device, start.area) != self.binding):
@@ -132,3 +133,80 @@ def start(issuer, *, worker_factory=open_household_worker):
     if not issuer:
         raise PermissionError("broker disabled")
     return Broker(**issuer, worker_factory=worker_factory)
+
+
+def configured(directory, devices, *, clock, unix_clock, daemon_uid, ha_uid):
+    import json
+    import re
+    from .contract import CREDENTIALS
+
+    target, = json.loads(devices.read_bytes())
+    if set(target) != {"satellite", "device", "area"}:
+        raise ValueError("invalid allowlist")
+    binding = tuple(target[k] for k in ("satellite", "device", "area"))
+    if any(type(value) is not str or not value.strip() for value in binding):
+        raise ValueError("invalid binding")
+    key, secret, speech = [(directory / name).read_text() for name in CREDENTIALS]
+    if (not re.fullmatch("house_[a-f0-9]{32}", key)
+            or not re.fullmatch("[a-f0-9]{64}", secret)
+            or len(speech.strip()) < 16 or len(set(speech)) < 6
+            or re.search("replace|placeholder|change.?me|example|dummy|your.?key", speech, re.I)):
+        raise PermissionError("invalid runtime credentials")
+
+    def eligible(admission):
+        identity = admission.expected
+        return (identity.satellite, identity.device, identity.area) == binding
+
+    return start(dict(key=key, secret=secret.encode(), api_key=speech, binding=binding,
+                      clock=clock, unix_clock=unix_clock, daemon_uid=daemon_uid, ha_uid=ha_uid,
+                      eligible=eligible, timing=None))
+
+
+async def listen(runner, path):
+    import json
+    from .contract import Hello, decode, frame_size
+
+    async def client(reader, writer):
+        try:
+            channel = UnixChannel(reader, writer, runner.ha_uid, runner.clock)
+            deadline = runner.clock() + 120
+            async with asyncio.timeout(5):
+                prefix = await reader.readexactly(4)
+                body = await reader.readexactly(frame_size(prefix))
+                generation = json.loads(body)[1]
+                hello = decode(prefix + body, generation)
+                if (hello.message != Hello() or runner.busy or generation <= runner.last
+                        or not DAEMON.is_socket() or DAEMON.stat().st_uid != runner.daemon_uid):
+                    raise PermissionError("unavailable")
+                await channel.send(hello, deadline)
+                await channel.send(Envelope(generation, Health(True, True)), deadline)
+            await runner.serve(channel, generation, deadline, negotiated=True)
+        except Exception:
+            # Reject only this stream. Never log a private wire payload.
+            return
+        finally:
+            writer.close()
+
+    server = await asyncio.start_unix_server(client, path, start_serving=False)
+    path.chmod(0o660)
+    await server.start_serving()
+    return server
+
+
+async def main():
+    import os
+    from pathlib import Path
+    import pwd
+    import time
+    from .contract import BROKER
+
+    runner = configured(Path(os.environ["CREDENTIALS_DIRECTORY"]),
+                        Path("/etc/living-room-voice/devices.json"),
+                        clock=asyncio.get_running_loop().time, unix_clock=lambda: int(time.time()),
+                        daemon_uid=pwd.getpwnam("mentat").pw_uid, ha_uid=pwd.getpwnam("hass").pw_uid)
+    async with await listen(runner, BROKER) as server:
+        await server.serve_forever()
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

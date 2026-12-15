@@ -12,7 +12,7 @@ class Outcome(Control, ButtonEntity):
         self.event = event
 
     async def async_press(self):
-        self.controller.feedback(self.event)
+        await self.controller.feedback(self.event)
 
 
 async def async_setup_platform(hass, config, async_add_entities, discovery_info=None):

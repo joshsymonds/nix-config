@@ -607,7 +607,7 @@ in {
     # Add extra Python packages for integrations that need them
     extraPackages = python3Packages:
       with python3Packages; [
-        (toPythonModule (haPkgs.runCommand "living-room-voice-imports" {} ''
+        (toPythonModule (haPkgs.runCommand "living-room-ha-path" {} ''
           site=$out/${python.sitePackages}
           mkdir -p "$site"
           ln -s ${voicePackages.voice-adapter}/${python.sitePackages}/{voice,voice_adapter} "$site/"
@@ -627,12 +627,6 @@ in {
 
     # Custom components (like Nest Protect)
     customComponents = with haPkgs.home-assistant-custom-components; [
-      (haPkgs.buildHomeAssistantComponent {
-        owner = "joshsymonds";
-        domain = "living_room_voice";
-        version = "0.1.0";
-        src = voicePackages.voice-experiment-ha;
-      })
       # HA 2026.12 made DeviceInfo a dataclass. At runtime HA only logs dict-style access from a
       # custom integration (homeassistant/helpers/device_registry.py:150-167 in homeassistant-2026.12.0:
       # custom_integration_behavior=ReportBehavior.LOG, breaks_in_ha_version 2027.12.0), so the
@@ -742,7 +736,6 @@ in {
     config = {
       # Basic configuration
       default_config = {};
-      living_room_voice = {};
       wake_on_lan = {};
 
       homeassistant = {

@@ -48,7 +48,8 @@ class Bridge(RemoteIssuer):
             if self.started or binding.generation != self.generation:
                 raise Disabled
             self.started = True
-            await negotiate(self.channel, self.generation, deadline)
+            if not getattr(self.channel, "negotiated", False):
+                await negotiate(self.channel, self.generation, deadline)
             fields = binding.satellite, binding.device, binding.area
             await self.send(Start(start, *fields), deadline)
             joined = (await self.channel.receive(self.generation, deadline)).message

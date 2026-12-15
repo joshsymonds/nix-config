@@ -7,26 +7,53 @@ export PYTHONNOUSERSITE=1 PYTHONPATH=hosts/ultraviolet
 case "$1" in
     R8|experimental-R10) exec python3 -B -m voice_experiment.check "$1" ;;
     R10) exec python3 -B -m voice_probe check ;;
-    R9)
-        echo "Offline replay only. Ignore simulated wake prompts."
-        bash tests/voice/duplex-ha-check | awk '
-            { print }
-            /^All seven HA checks passed with zero skips$/ { ha=1 }
-            /^Existing HA verification regression tests\/voice\/home_assistant.py passed$/ { pipeline=1 }
-            END { if (!ha || !pipeline) exit 1 }'
-        echo "Pinned HA spies: zero STT, conversation, TTS, intent dispatch, WAV or persistent byte writes; isolated verifier; ordinary satellite retained HA callbacks; timers and mute untouched"
-        python3 -B - <<'PY'
+    R7|R9)
+        if [[ $1 == R7 ]]; then
+            bash tests/voice/experiment-check combined | awk '
+                { print }
+                /^PASS verifier_startup_and_hey_google / { startup++ }
+                /^PASS verifier_ctc_boundary_and_margin / { margin++ }
+                /^PASS verifier_timeout_and_error_rejection / { rejection++ }
+                /^home_assistant.py passed$/ { pipeline++ }
+                /^Media sentence and script checks passed$/ { media++ }
+                /^All seven HA checks passed with zero skips$/ { ha++ }
+                END {
+                    if (startup != 1 || margin != 1 || rejection != 1 ||
+                        pipeline != 1 || media != 1 || ha != 1) exit 1
+                }'
+            echo "R9 offline replay | HA callbacks, contract, audio, report and rehearsal"
+        else
+            echo "Offline replay only. Ignore simulated wake prompts."
+            bash tests/voice/duplex-ha-check | awk '
+                { print }
+                /^All seven HA checks passed with zero skips$/ { ha=1 }
+                /^Existing HA verification regression tests\/voice\/home_assistant.py passed$/ { pipeline=1 }
+                END { if (!ha || !pipeline) exit 1 }'
+            echo "Pinned HA spies: zero STT, conversation, TTS, intent dispatch, WAV or persistent byte writes; isolated verifier; ordinary satellite retained HA callbacks; timers and mute untouched"
+        fi
+        python3 -B - "$1" <<'PY'
 import sys
 import unittest
 sys.path.insert(0, "tests/voice")
-for name in ("contract", "audio", "report", "rehearsal"):
+required = {
+    "contract": "test_interfaces_import_without_io",
+    "audio": "test_first_words_survive_overlap",
+    "report": "test_synthetic_and_unsafe_reports_rejected",
+    "rehearsal": "test_checker_separates_r9_and_r10",
+}
+for name, case in required.items():
     suite = unittest.defaultTestLoader.loadTestsFromName("test_duplex_" + name)
+    if sys.argv[1] == "R7" and case not in {test.id().split(".")[-1] for group in suite for test in group}:
+        raise RuntimeError(f"R9 missing {case}")
     count = suite.countTestCases()
     result = unittest.TextTestRunner(verbosity=2).run(suite)
     if not count or result.testsRun != count or result.skipped or not result.wasSuccessful():
         sys.exit(1)
     print(f"{name}: {count} passed, zero skips", flush=True)
 PY
+        if [[ $1 == R7 ]]; then
+            echo "R7 synthetic acceptance passed, zero skips. Live Ultraviolet verification and real-use results pending."
+        fi
         ;;
     *) exit 2 ;;
 esac

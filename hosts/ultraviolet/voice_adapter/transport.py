@@ -270,14 +270,28 @@ class Transport:
 
 # Streaming FLAC, mono signed 16-bit, variable blocks. Verbatim subframes
 # avoid an encoder's lookahead and allow revocation at each input boundary.
-def _crc(data, width, polynomial):
-    value = 0
-    for byte in data:
-        value ^= byte << (width-8)
+def _crc_table(width, polynomial):
+    table = []
+    for byte in range(256):
+        value = byte << (width-8)
         for _ in range(8):
             value <<= 1
             if value & (1 << width):
                 value ^= polynomial
+        table.append(value)
+    return table
+
+
+_CRC8 = _crc_table(8, 0x107)
+_CRC16 = _crc_table(16, 0x18005)
+
+
+def _crc(data, width, table):
+    value = 0
+    shift = width - 8
+    mask = (1 << width) - 1
+    for byte in data:
+        value = ((value << 8) & mask) ^ table[(value >> shift) ^ byte]
     return value.to_bytes(width//8, "big")
 
 
@@ -293,7 +307,7 @@ def _flac(frame):
         offset >>= 6
     number = bytes([(256-(128 >> len(tail)) if tail else 0) | offset]) + tail
     header = b"\xff\xf9\x7a\x08" + number + (count-1).to_bytes(2, "big")
-    block = header + _crc(header, 8, 0x107) + b"\x02"
+    block = header + _crc(header, 8, _CRC8) + b"\x02"
     block += b"".join(sample.to_bytes(2, "big", signed=True)*repeat
                       for sample in _samples(frame.pcm_s16le))
     prefix = b""
@@ -301,7 +315,7 @@ def _flac(frame):
         info = (48000 << 44) | (15 << 36)
         prefix = (b"fLaC\x80\x00\x00\x22\x00\x10\xff\xff" + bytes(6)
                   + info.to_bytes(8, "big") + bytes(16))
-    return prefix + block + _crc(block, 16, 0x18005)
+    return prefix + block + _crc(block, 16, _CRC16)
 
 
 _STREAMS = HassKey("voice_adapter.device_streams")
@@ -483,16 +497,23 @@ class DeviceSink:
                     return response
                 frame, deadline, done = item
                 async with asyncio.timeout(_remaining(self.clock, deadline)):
-                    # At most one frame ahead of real time at the sender.
-                    if ahead > self.clock():
-                        await asyncio.sleep(ahead-self.clock())
+                    # Encode during the previous frame. Count sample time,
+                    # so write overhead and late wakeups do not accumulate.
+                    data = _flac(frame)
+                    duration = len(frame.pcm_s16le)/(2*frame.rate_hz)
+                    delay = ahead - self.clock()
+                    if delay > 0:
+                        await asyncio.sleep(delay)
+                    now = self.clock()
+                    if now - ahead >= duration:
+                        # A producer stall must not trigger a catch-up burst.
+                        ahead = now
                     self.session._ready()
                     _require(self.response == key and not done.done())
-                    data = _flac(frame)
                     _remaining(self.clock, deadline)
                     self.sent += len(frame.pcm_s16le)//2
                     await response.write(data)
-                    ahead = self.clock() + len(frame.pcm_s16le)/(2*frame.rate_hz)
+                    ahead += duration
                     if self.response == key and not done.done():
                         done.set_result(None)
         finally:

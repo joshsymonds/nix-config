@@ -51,7 +51,9 @@ routing, output and handback.
    by a late Ack.
 6. The broker limits output to eight outstanding writes. The HA reader,
    control loop and ordered speaker loop run independently with queues
-   capped at 50. A successful write returns Progress with unknown playback
+   capped at 50. HA paces FLAC writes by sample duration and absorbs
+   encoding and scheduling time within that interval. A stall of a frame
+   or longer restarts the clock to avoid a burst. A successful write returns Progress with unknown playback
    for flow control. Onset retires the ID and starts backend, provider and
    sink cancellation independently. HA drops stale output and flushes even
    during a blocked write. The released controller preserves known action

@@ -6,7 +6,7 @@ import struct
 import subprocess
 from types import SimpleNamespace as NS
 import unittest
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 from uuid import UUID
 
 from aioesphomeapi import APIClient
@@ -155,6 +155,34 @@ class Audio(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(web.HTTPNotFound):
             await sink.serve(request, "device", token)
         return request, reader
+
+    async def test_sample_clock_absorbs_write_cost_and_rebases_after_starvation(self):
+        session, sink = self.device()
+        clock = self.env.clock
+
+        async def delayed_wakeup(seconds):
+            clock.advance(seconds + .001)
+
+        async def write(data):
+            clock.advance(.003)
+
+        request, reader = await self.open_stream(session, sink)
+        request._payload_writer.write.side_effect = write
+        with patch("voice_adapter.transport.asyncio.sleep", delayed_wakeup):
+            for index in range(1, 51):
+                await session.speaker(GEN, frame(index=index), clock()+2)
+            elapsed = clock()
+            # A delayed producer must not dump its backlog into the speaker.
+            clock.advance(.5)
+            await session.speaker(GEN, frame(index=51), clock()+2)
+            resumed = clock()
+            await session.speaker(GEN, frame(index=52), clock()+2)
+            spacing = clock()-resumed
+        sink.queue.put_nowait(None)
+        await reader
+        sink.detach()
+        self.assertAlmostEqual(elapsed, 1.004, delta=.001)
+        self.assertAlmostEqual(spacing, .020, delta=.002)
 
     async def test_pinned_device_duplex_and_echo(self):
         session, sink = self.device()

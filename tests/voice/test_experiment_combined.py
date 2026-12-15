@@ -463,6 +463,49 @@ class Combined(ha.LivingRoom):
         self.assertEqual(await self.expect(self.node, "tracked"), phone)
         await self.ordinary()
 
+    async def test_persistent_ready_and_rearm(self):
+        self.assertTrue(self.composition["persistent"])
+        await self.start()
+        self.control.persistent = self.control.automatic = True
+        # A missing generation publication cannot arm the speaker.
+        publication = d.READY.read_bytes()
+        d.READY.unlink()
+        await self.control.resume()
+        self.assertFalse(self.control.run or self.route.active)
+        d.READY.write_bytes(publication)
+        self.control.retry.cancel()
+        self.control.retry = None
+        await self.control.resume()
+        run = self.control.run
+        self.assertEqual(self.active.native_value, "ready")
+        self.assertIsNone(run.timer)
+        self.clock.advance(3600)
+        run.check_health()
+        self.assertTrue(self.opt.extra_state_attributes["standby_verified"])
+        self.assertFalse(d.REPORT.exists() or self.route.claimed or run.session.identity)
+        self.preflight()
+        await self.replay(REQUEST)
+        await self.audio(wire.WINDOW)
+        self.assertFalse(d.REPORT.exists())
+        self.answer.set_result(FIX["verdict"])
+        await self.expect(self.worker, "mic")
+        self.assertFalse(self.opt.extra_state_attributes["standby_verified"])
+        await self.replay(wire.VoiceAssistantRequest(start=False))
+        await self.route.cleanup
+        await run.cleanup
+        self.assertTrue(self.control.retry)
+        self.control.retry.cancel()
+        self.control.retry = None
+        await self.control.resume()
+        self.assertEqual(self.active.native_value, "ready")
+        self.assertGreater(self.control.run.generation, run.generation)
+        self.assertIsNone(self.control.run.session.identity)
+        self.assertFalse(self.route.claimed)
+        self.assertEqual(len(d.snapshot(d.REPORT, os.getuid()).attempts), 1)
+        await self.opt.async_turn_off()
+        await self.control.resume()
+        self.assertFalse(self.control.run or self.route.active or self.control.retry)
+
     async def test_loss_expiry_restart_and_verified_restore(self):
         await self.start()
         self.pipeline.language = "fr"

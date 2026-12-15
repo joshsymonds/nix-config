@@ -15,9 +15,9 @@ cards:
             entity_id: switch.living_room_interruptible_voice
   - type: markdown
     content: >-
-      Turn on, wait for Ready, say “Hey Google, tell me a story,” then interrupt
-      with “Make it shorter” (one interaction, 120 seconds including the wait).
-      Tap Off now to return to ordinary Assist, then use a fresh wake.
+      When Ready, say “Hey Google, tell me a story.” Interrupt with “Make it
+      shorter” while Mentat is speaking. Each new conversation starts with
+      “Hey Google.” Off now pauses Mentat until you turn it on or HA restarts.
   - type: horizontal-stack
     cards:
       - type: button

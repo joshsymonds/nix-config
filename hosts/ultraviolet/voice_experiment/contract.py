@@ -246,6 +246,9 @@ class UnixChannel:
     def _limit(self, deadline):
         import asyncio
 
+        if deadline is None:
+            return asyncio.timeout(None)
+
         remaining = deadline - self.clock()
         if remaining <= 0:
             raise TimeoutError

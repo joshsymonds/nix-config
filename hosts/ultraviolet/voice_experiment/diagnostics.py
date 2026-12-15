@@ -340,7 +340,7 @@ def authorize():
     READY.chmod(0o640)
 
 
-def begin_trial(binding):
+def check_ready(binding):
     system, values = json.loads(READY.read_bytes(), object_pairs_hook=_unique)
     observed = _parse(Deployment, values)
     revisions(observed)
@@ -349,6 +349,18 @@ def begin_trial(binding):
     if (system != str(SYSTEM.resolve(strict=True)) or not observed.verified
             or digest.hexdigest() != observed.device_digest):
         raise PermissionError("unverified generation")
+    try:
+        report = snapshot(REPORT, os.geteuid())
+    except FileNotFoundError:
+        pass
+    else:
+        if report.safety_failure:
+            raise PermissionError("unsafe trial stopped")
+    return observed
+
+
+def begin_trial(binding):
+    observed = check_ready(binding)
     store = collector(opted_in=True)
     return store, store.begin(observed, "real", "house", "unknown", "unclassified")
 

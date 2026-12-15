@@ -80,7 +80,7 @@ in
       ../../modules/linux-base/shutdown-hardening.nix
     ];
 
-    # Install the single-speaker control. Each interaction still needs a fresh HA opt-in.
+    # Keep the verified living room route ready between independent requests.
     services.living-room-voice.enable = true;
 
     # ── Boot: lanzaboote-signed UKI on the LUKS + btrfs-impermanence disk ──

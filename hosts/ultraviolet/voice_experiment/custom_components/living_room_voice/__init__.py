@@ -1,4 +1,4 @@
-"""One HA-owned, non-restoring living room interaction."""
+"""One HA-owned living room route with independent interactions."""
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.helpers.discovery import async_load_platform
 from homeassistant.helpers.entity import Entity
@@ -17,7 +17,9 @@ async def async_setup(hass, config):
     if previous := hass.data.get(DOMAIN):
         await previous.off()
         return True
-    controller = hass.data[DOMAIN] = Controller(hass)
+    controller = hass.data[DOMAIN] = Controller(
+        hass, persistent=(config[DOMAIN] or {}).get("persistent") is True)
+    controller.schedule()
 
     async def shutdown(event):
         await controller.off()

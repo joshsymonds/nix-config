@@ -24,6 +24,7 @@ in host.pkgs.writeText "ultraviolet-voice-composition.json" (builtins.toJSON {
   python = c.systemd.services.home-assistant.environment.PYTHONPATH;
   components = map toString ha.customComponents;
   enabled = ha.config ? living_room_voice;
+  persistent = ha.config.living_room_voice.persistent or false;
   baseline = release off;
   staged = release c;
   binary = toString c.services.mentat.claudePackage;

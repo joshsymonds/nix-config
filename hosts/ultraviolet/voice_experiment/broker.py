@@ -52,15 +52,18 @@ class Broker:
     async def serve(self, channel, generation, deadline, *, negotiated=False):
         if self.busy or type(generation) is not int or generation <= self.last:
             raise PermissionError("stale generation")
+        # Only a credential-checked local peer that completed the handshake
+        # can wait indefinitely for a verified start. No room exists yet.
+        if deadline is None and not negotiated:
+            raise PermissionError("missing admission deadline")
         self.busy = True
         self.last = generation
-        deadline = min(deadline, self.clock() + 120)
         try:
-            async with asyncio.timeout(deadline - self.clock()):
+            async with asyncio.timeout(None if deadline is None else deadline - self.clock()):
                 if not negotiated:
                     await negotiate(channel, generation, deadline)
                 start = (await channel.receive(generation, deadline)).message
-                if (type(start) is not Start or self.clock() >= deadline or
+                if (type(start) is not Start or (deadline is not None and self.clock() >= deadline) or
                         (start.satellite, start.device, start.area) != self.binding):
                     raise PermissionError("unapproved start")
                 grant = self.rooms.issue(start.approved, *self.binding)
@@ -85,7 +88,8 @@ class Broker:
 
         async def incoming():
             while True:
-                message = (await channel.receive(generation, deadline)).message
+                limit = self.clock() + 15 if deadline is None else deadline
+                message = (await channel.receive(generation, limit)).message
                 async with asyncio.timeout(2):
                     await relay.receive(message)
                     if relay.stopped.is_set():
@@ -169,7 +173,7 @@ async def listen(runner, path):
     async def client(reader, writer):
         try:
             channel = UnixChannel(reader, writer, runner.ha_uid, runner.clock)
-            deadline = runner.clock() + 120
+            deadline = runner.clock() + 5
             async with asyncio.timeout(5):
                 prefix = await reader.readexactly(4)
                 body = await reader.readexactly(frame_size(prefix))
@@ -180,7 +184,7 @@ async def listen(runner, path):
                     raise PermissionError("unavailable")
                 await channel.send(hello, deadline)
                 await channel.send(Envelope(generation, Health(True, True)), deadline)
-            await runner.serve(channel, generation, deadline, negotiated=True)
+            await runner.serve(channel, generation, None, negotiated=True)
         except Exception:
             # Reject only this stream. Never log a private wire payload.
             return

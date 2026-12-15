@@ -2,11 +2,10 @@
 
 ## Persistent installation on Ultraviolet
 
-Ultraviolet installs the control on every rebuild. The Home Assistant switch
-starts off, and each interaction requires a fresh opt-in. The single private
-device binding survives reboot. The readiness check runs again for each
-generation and never enables the switch. See [one interaction](#one-person-one-interaction)
-to try it.
+Ultraviolet keeps Mentat ready for verified wakes on one living room speaker.
+The device binding survives reboot. Home Assistant waits for a successful
+preflight on the running system and rehearses local handback before
+arming. No room, speech provider session or timing record starts in standby.
 
 ## Deployment checks
 
@@ -64,15 +63,12 @@ Preserve all existing rollback roots and private backups.
 
 ## One person, one interaction
 
-In HA's Living Room popup turn on **Living Room Interruptible Voice**
-(`switch.living_room_interruptible_voice`). Watch **Voice activity**
-`sensor.living_room_interruptible_voice_active` for **ready**, then ask
+In HA's Living Room popup check **Voice activity** for **ready**. Ask
 “Hey Google, tell me a story about a lighthouse.” During **replying** try
-“Actually, make it about a train.” **Listening** means the interaction is
-active. The maximum is two minutes from opt-in including the wait for wake.
-Use **Off now** immediately to opt out. Expiry, cancellation, loss or restart
-ends the lease. Confirm capture and playback stop, the indicator returns
-to **off** and ordinary locally verified Assist owns the next fresh wake.
+“Actually, make it about a train.” After the conversation ends, the
+speaker returns to **ready** for a fresh wake. **Off now** pauses the
+route until you enable it again or HA restarts. Use the physical mute
+switch to keep the microphone muted through a restart.
 An **unavailable** indicator blocks use. Do not retry uncertain actions.
 Keep all other rooms and the phone independent. Admit one household
 generation only. Rate refusal must end it automatically without retry or
@@ -124,12 +120,11 @@ experiment_harness.CASES. Missing modules or cases are errors.
 
 ## Ownership and admission
 
-The switch starts off without restoration. Unavailable means the owner,
-binding, version, verifier, secrets, broker health or rollback rehearsal
-cannot be confirmed. Rehearse handback before ready. One opt-in allows one
-interaction including eligible follow-up. Its absolute monotonic deadline
-is 120 seconds from opt-in, including the wait for wake. Never extend it.
-Use the earlier of this deadline and each adapter deadline. Ready, listening
+Ultraviolet enables persistent standby after verification. Each wake starts
+a new interaction with its own identity and eligible follow-up. The local
+broker socket can wait for approval indefinitely. Startup, media, silence
+and cleanup deadlines still apply. The optional manual configuration
+retains the original 120-second one-shot test. Ready, listening
 and replying are distinct. Only a fresh approved wake or physical receipt
 can transition ready to listening. The switch grants no microphone access.
 Off, loss, expiry, reload or failure fences the generation immediately,

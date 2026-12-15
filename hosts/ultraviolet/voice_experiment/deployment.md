@@ -95,14 +95,14 @@ Current usage remains unknown and two free slots are never guaranteed.
 Require zero exit and all other checks to pass before staging.
 
 After a clean baseline, switch to the reviewed Ultraviolet configuration.
-The HA switch must still start off. Confirm live HA 2026.12.0 ownership, API 1.19, verified Hey Google,
+Wait for local verification before standby. Confirm live HA 2026.12.0 ownership, API 1.19, verified Hey Google,
 unmuted idle, no audio capture, rehearsed handback, both sockets and
 owner-only report storage. Require a successful automatic preflight
 with verified handback and publication before trying the control. On failure keep the UI off and
 restore the protected disabled generation. Stop on an unknown required
 check, stale revision or dependency failure. Do not work around an unavailable
 control. Check speech and phone overlap only in person after authorization.
-Admit only one household generation for at most 120 seconds from opt-in.
+Admit only one household interaction at a time. Expect ready between wakes.
 On rate or concurrency refusal require automatic household teardown,
 no retry or replay, released capture and ordinary verified Assist handback.
 Stop the trial, leave the phone alone and keep the control off. Claim

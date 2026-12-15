@@ -1,6 +1,7 @@
 from homeassistant.components.switch import SwitchEntity
 
 from voice_adapter.admission import _ROUTE
+from voice_experiment.contract import Activity
 
 from . import Control, DOMAIN
 
@@ -18,6 +19,10 @@ class OptIn(Control, SwitchEntity):
         return {
             "api_version": f"{api.major}.{api.minor}" if api else None,
             "capturing": bool(route and route.claimed),
+            "standby_verified": bool(self.controller.persistent and self.controller.enabled
+                                     and self.controller.activity == Activity.READY and route
+                                     and route.active and not route.claimed and not route.failed
+                                     and route._owned() and route is self.controller.run.route),
             "recovery_verified": bool(route and route is self.controller.recovered
                                       and not route.active and not route.failed and route._owned()),
         }

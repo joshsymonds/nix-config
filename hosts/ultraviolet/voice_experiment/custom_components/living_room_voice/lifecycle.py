@@ -115,15 +115,48 @@ class Playback(DeviceSink):
 
 
 class Controller:
-    def __init__(self, hass, clock=None, channel=Channel, connect=None):
+    def __init__(self, hass, clock=None, channel=Channel, connect=None, *, persistent=False):
         self.hass, self.clock = hass, clock or hass.loop.time
         self.channel, self.connect = channel, connect
         self.activity = Activity.OFF
         self.listeners = set()
         self.run = self.last = self.recovered = self.trial = None
+        self.persistent = self.automatic = persistent
+        self.retry = None
         self.inspecting = False
         route = hass.data.get(_ROUTE)
         self.generation = (route.generation or 0) if route else 0
+
+    def schedule(self, delay=1):
+        if self.automatic and self.retry is None and not self.run:
+            def resume():
+                self.retry = None
+                if self.automatic:
+                    self.hass.async_create_task(self.resume())
+
+            self.retry = self.hass.loop.call_later(delay, resume)
+
+    async def resume(self):
+        # Wait for the root preflight and the exact device before taking
+        # ownership. A failed rehearsal never starts or replays a request.
+        if not self.automatic or self.run:
+            return
+        try:
+            await self.inspect()
+            if not self.recovered or self.run:
+                return
+            self.show(self.activity)
+            if self.connect is None:
+                try:
+                    probe = Interaction(self, self.generation)
+                    binding = probe.resolve(self.generation)
+                    await asyncio.to_thread(diagnostics.check_ready, binding)
+                except Exception:
+                    return
+            if self.automatic:
+                await self._arm()
+        finally:
+            self.schedule(5)
 
     @property
     def enabled(self):
@@ -157,12 +190,20 @@ class Controller:
         except Exception:
             self.recovered = None
         finally:
-            probe.timer.cancel()
+            if probe.timer:
+                probe.timer.cancel()
             self.inspecting = False
 
     async def on(self):
+        self.automatic = self.persistent
+        await self._arm()
+
+    async def _arm(self):
         if self.run or self.inspecting:
             return
+        if self.persistent:
+            # The broker can outlive a reload of this component.
+            self.generation = max(self.generation, int(self.clock() * 1_000_000))
         self.generation += 2  # First generation is spent on silent rehearsal.
         self.recovered = None
         run = self.run = Interaction(self, self.generation)
@@ -180,6 +221,10 @@ class Controller:
                 raise
 
     async def off(self):
+        self.automatic = False
+        if self.retry:
+            self.retry.cancel()
+            self.retry = None
         if self.run:
             await asyncio.shield(self.run.stop())
 
@@ -197,9 +242,9 @@ class Interaction:
     def __init__(self, controller, generation):
         self.controller, self.generation = controller, generation
         self.hass, self.clock = controller.hass, controller.clock
-        self.end = self.clock() + WINDOW_SECONDS
+        self.end = float('inf') if controller.persistent else self.clock() + WINDOW_SECONDS
         self.channel = controller.channel(self.clock)
-        self.timer = self.hass.loop.call_later(WINDOW_SECONDS, self.stop)
+        self.timer = None if controller.persistent else self.hass.loop.call_later(WINDOW_SECONDS, self.stop)
         self.monitor = None
         self.route = self.session = self.cleanup = self.remove_button = None
         self.timings = {}
@@ -286,10 +331,14 @@ class Interaction:
         self.select()
         sat = self.route.sat
         self.binding = binding = self.resolve(generation)
+        if self.controller.persistent and self.controller.connect is None:
+            await asyncio.to_thread(diagnostics.check_ready, binding)
+            require(self.live)
         await self.rehearse(generation - 1, deadline)
         require(self.live and self.resolve(generation) == binding)
         if self.controller.connect is None:
-            self.trial = await asyncio.to_thread(diagnostics.begin_trial, binding)
+            if not self.controller.persistent:
+                self.trial = await asyncio.to_thread(diagnostics.begin_trial, binding)
             require(self.live)
             ports = bridge.connect(self.channel, generation, self.clock, self,
                                    turn=lambda interaction, utterance: self.turn,
@@ -324,11 +373,15 @@ class Interaction:
         self.sink.watchdog.cancel()
         self.route.arm(session.lifecycle, self.start, self.feed)
         self.remove_button = self.route.connection.add_message_callback(self.button, (EventResponse,))
-        self.controller.trial = self.trial
-        self.controller.last_generation = generation
-        self.controller.last = set()
+        if not self.controller.persistent:
+            self.begin_feedback()
         self.check_health()
         self.show(Activity.READY)
+
+    def begin_feedback(self):
+        self.controller.trial = self.trial
+        self.controller.last_generation = self.generation
+        self.controller.last = set()
 
     def check_health(self):
         # Detect a dead broker and registry changes even while waiting for wake.
@@ -338,6 +391,12 @@ class Interaction:
         self.monitor = self.hass.loop.call_later(.5, self.check_health)
 
     async def start(self, command, deadline):
+        if self.controller.persistent:
+            # Recheck generation at actual use. Idle standby creates no report.
+            if self.controller.connect is None:
+                self.trial = await asyncio.to_thread(diagnostics.begin_trial, self.binding)
+                require(self.live)
+            self.begin_feedback()
         self.show(Activity.LISTENING)
         self.sink._watch()
         await self.session.start(command, min(deadline, self.end))
@@ -380,7 +439,8 @@ class Interaction:
     def stop(self):
         if self.cleanup:
             return self.cleanup
-        self.timer.cancel()
+        if self.timer:
+            self.timer.cancel()
         self.cleanup = asyncio.create_task(self.release())
         if self.monitor:
             self.monitor.cancel()
@@ -427,3 +487,4 @@ class Interaction:
             if self.controller.run is self:
                 self.controller.run = None
                 self.controller.show(status)
+                self.controller.schedule(0.25 if status == Activity.OFF else 5)

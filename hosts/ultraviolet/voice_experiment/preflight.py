@@ -60,13 +60,15 @@ def observe_ha(call, entries, allowed, enabled, observations=None):
     }
     controls = [s for s in states.values() if s["entity_id"].startswith("switch.")
                 and s["attributes"].get("friendly_name") == "Living Room Interruptible Voice"]
-    checks["control"] = (len(controls) == 1 and controls[0]["state"] == "off"
-                         if enabled else not controls)
     attrs = controls[0]["attributes"] if len(controls) == 1 else {}
+    standby = (len(controls) == 1 and controls[0]["state"] == "on"
+               and attrs.get("standby_verified") is True and attrs.get("capturing") is False)
+    checks["control"] = (len(controls) == 1 and (controls[0]["state"] == "off" or standby)
+                         if enabled else not controls)
     checks["no_capture"] = not controls and checks["idle"]
     if enabled:
         checks["no_capture"] = attrs["capturing"] is False if "capturing" in attrs else None
-    checks["handback"] = attrs.get("recovery_verified") if enabled else checks["idle"]
+    checks["handback"] = (standby or attrs.get("recovery_verified")) if enabled else checks["idle"]
 
     if enabled and observations is not None:
         api = attrs.get("api_version")

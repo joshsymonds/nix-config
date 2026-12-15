@@ -11,19 +11,18 @@ interpreter and site setup.
 `voice_adapter.create_adapter()` returns None. Supplying dependencies
 alone changes nothing. Explicit enabled construction requires every port
 and returns a single-use Session. Import and construction subscribe to
-nothing. Ordinary Assist retains ownership. Ultraviolet registers a disabled-by-default
-control for the living room only.
+nothing. Ultraviolet activates the adapter after preflight for the living room only.
 
 ## Living room first try and rollback
 
 In Home Assistant open **Overview → Overview → Living Room → ⋯ → Living
-Room Lights → Living Room Interruptible Voice**. Turn it on, wait for
-**ready**, say “Hey Google, tell me a story,” then interrupt with “Make
-it shorter.” Tap **Off now** at any point and use a fresh Hey Google for
-ordinary verified Assist. The switch never restores on startup.
+Room Lights → Living Room Interruptible Voice**.
+Wait for **ready**, say “Hey Google, tell me a story,” then interrupt
+with “Make it shorter.” Tap **Off now** to pause the route until you turn
+it back on or HA restarts.
 
-Ready arms one interaction for at most 120 seconds from opt-in, including
-rehearsal and waiting. No audio goes to the broker on opt-in. A fresh
+The speaker returns to ready between conversations. No audio goes to the
+broker while waiting. A fresh
 verified wake releases only the command suffix. For an intentional physical
 start, double-press the idle center button while ready, then single-press
 within five seconds. The encrypted button event supplies a one-use receipt.

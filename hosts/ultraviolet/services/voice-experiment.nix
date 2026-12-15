@@ -24,7 +24,7 @@
     '';
   };
 in {
-  options.services.living-room-voice.enable = lib.mkEnableOption "the attended living room voice experiment";
+  options.services.living-room-voice.enable = lib.mkEnableOption "interruptible voice on the living room speaker";
   config = lib.mkMerge [
     {
       environment.systemPackages = [status reader];
@@ -53,7 +53,7 @@ in {
               isHomeAssistantComponent = true;
             })
         ];
-        config.living_room_voice = {};
+        config.living_room_voice.persistent = true;
       };
       users.groups.voice-channel = {};
       users.groups.voice-ha = {};
@@ -96,7 +96,7 @@ in {
           ExecStart = "${checker}/env/bin/python -IB ${checker}/voice_experiment/credentials.py";
         };
       };
-      # HA checks the exact running generation before it accepts an opt-in.
+      # HA checks the exact running generation before it arms the living room route.
       # Repeat the silent verification on boot and switch. Never restore a session.
       systemd.services.living-room-voice-preflight = {
         description = "Verify the idle living room voice control for this generation";

@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+
+test_locked_adapter_matches_flake() {
+    local normal isolated attr package
+    for package in adapter ha; do
+        case "$package" in
+            adapter) attr=voice-adapter ;;
+            ha) attr=nixosConfigurations.ultraviolet.config.services.home-assistant.package ;;
+        esac
+        normal=$(nix eval --offline --no-update-lock-file --raw ".#$attr.drvPath")
+        isolated=$(bash tests/voice/locked-adapter eval --raw "$package.drvPath")
+        echo "normal $package $normal"
+        echo "isolated $package $isolated"
+        [[ $normal == /nix/store/*.drv && $normal == "$isolated" ]]
+    done
+    echo "test_locked_adapter_matches_flake ... ok"
+}
+
+test_private_inputs_are_unreachable() {
+    # No flake.nix, private nodes or host configuration in this tree.
+    cp -r --parents tests/voice pkgs/voice-adapter hosts/ultraviolet/{voice_adapter,home-assistant.nix,hey-google-verification.patch} "$tree"
+    jq '.nodes[.root].inputs |= {nixpkgs, "nixpkgs-home-assistant", mentat}
+        | ([.root] + [.nodes[.root].inputs[]]) as $keep
+        | .nodes |= with_entries(select(.key | IN($keep[])))' flake.lock > "$tree/flake.lock"
+    echo "Installed interfaces suite with public inputs only and networking disabled"
+    unshare --user --map-root-user --net bash "$tree/tests/voice/duplex-adapter-check" interfaces
+    echo "test_private_inputs_are_unreachable ... ok"
+}
+
+test_lock_mismatch_fails() {
+    local hash=sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+    jq --arg hash "$hash" '.nodes[.nodes[.root].inputs.mentat].locked.narHash = $hash' \
+        "$tree/flake.lock" > "$tree/bad.lock"
+    mv "$tree/bad.lock" "$tree/flake.lock"
+    if unshare --user --map-root-user --net bash "$tree/tests/voice/locked-adapter" \
+        eval --raw adapter.drvPath > "$tree/log" 2>&1; then
+        echo "Accepted mismatched Mentat lock" >&2
+        exit 1
+    fi
+    grep -F 'mentat missing or mismatched' "$tree/log"
+    grep -Fq "$hash" "$tree/log"
+    echo "test_lock_mismatch_fails ... ok"
+}
+
+test_locked_adapter_matches_flake
+tree=$(mktemp -d)
+trap 'rm -rf "$tree"' EXIT
+test_private_inputs_are_unreachable
+test_lock_mismatch_fails

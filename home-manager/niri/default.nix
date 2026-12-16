@@ -583,6 +583,10 @@ in {
       hotkey-overlay.title = "Mirror: Toggle Design Board";
       action.spawn = ["sh" "-c" "cd ~/.local/share/mirror-shell && exec python3 -m mirror.shell toggle design"];
     };
+    "${mod}+Alt+M" = {
+      hotkey-overlay.title = "Mirror: Toggle Director";
+      action.spawn = ["sh" "-c" "cd ~/.local/share/mirror-shell && exec python3 -m mirror.shell toggle director"];
+    };
     "${mod}+I" = {
       hotkey-overlay.title = "Focus or Launch Morgen";
       action.spawn = ["focus-or-spawn" "--desktop" "morgen"];
@@ -1254,6 +1258,12 @@ in {
       window-rule {
           match app-id="^mirror$" title="^mirror-design$"
           default-floating-position x=892 y=0 relative-to="left"
+      }
+      // The director pane opens just inside the stream, which is docked
+      // to the right edge (420 wide at x=4), so neither covers the other.
+      window-rule {
+          match app-id="^mirror$" title="^mirror-director$"
+          default-floating-position x=432 y=0 relative-to="right"
       }
       window-rule {
           match app-id="^mirror$" title="^mirror-doorbell$"

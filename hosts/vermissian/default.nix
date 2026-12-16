@@ -172,6 +172,17 @@ in
 
     users.users.joshsymonds.extraGroups = ["podman" "docker"];
 
+    # user-1000.slice holds every user job. Keep it off CPUs 0/1 and their SMT
+    # siblings 16/17, which stay with system services, and let system IO win
+    # under contention.
+    systemd.slices."user-1000" = {
+      overrideStrategy = "asDropin";
+      sliceConfig = {
+        AllowedCPUs = "2-15,18-31";
+        IOWeight = 75;
+      };
+    };
+
     # System services
     systemd.services = {
       "agenix-import-ssh-${user}" = let

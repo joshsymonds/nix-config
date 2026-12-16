@@ -133,6 +133,16 @@
   xdg.configFile."systemd/user/app.slice.d/memory.conf".text = ''
     [Slice]
     MemoryMax=48G
-    MemorySwapMax=8G
+    MemorySwapMax=12G
+  '';
+
+  # orrery-node runs in app.slice, and its devenv children reached ~13G at
+  # peak. It gets a memory floor and CPU/IO priority, and no cap of its own.
+  # The drop-in only adds these settings; the unit's ExecStart is unchanged.
+  xdg.configFile."systemd/user/orrery-node.service.d/resources.conf".text = ''
+    [Service]
+    MemoryLow=1G
+    CPUWeight=200
+    IOWeight=200
   '';
 }

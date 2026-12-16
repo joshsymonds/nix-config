@@ -32,10 +32,8 @@
     Install.WantedBy = ["graphical-session.target"];
   };
 
-  # niri-float-sticky for the mirror's windows: carries them to whichever
-  # workspace has focus, on whichever output, so they ride along with
-  # Josh. Scoped to app-id "mirror"; Zoom runs its own instance for its
-  # popups (hosts/gnomon.nix).
+  # Follow workspace switches on each Mirror window's own monitor.
+  # Zoom runs a separate instance for its popups (hosts/gnomon.nix).
   systemd.user.services.mirror-sticky = {
     Unit = {
       Description = "niri-float-sticky for the mirror's windows";
@@ -43,7 +41,7 @@
       After = ["graphical-session.target"];
     };
     Service = {
-      ExecStart = "${inputs.niri-float-sticky.packages.${pkgs.stdenv.hostPlatform.system}.default}/bin/niri-float-sticky -app-id ^mirror$$ -allow-moving-to-foreign-monitors";
+      ExecStart = "${inputs.niri-float-sticky.packages.${pkgs.stdenv.hostPlatform.system}.default}/bin/niri-float-sticky -app-id ^mirror$$";
       Restart = "on-failure";
       RestartSec = 2;
     };

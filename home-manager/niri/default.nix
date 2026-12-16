@@ -1206,7 +1206,7 @@ in {
       // switcher (josh/hide-in-window-pickers). They open where their rules below
       // say without taking focus; Josh moves them by their headers and
       // resizes them by their edges, and mirror-sticky carries them to
-      // the focused workspace and output.
+      // the active workspace on each window's own output.
       window-rule {
           match app-id="^mirror$"
           open-floating true

@@ -1,0 +1,148 @@
+house_openings:
+  alias: Check doors and windows
+  description: >-
+    Check whether the house is secure, what is open, and which door or window
+    contacts are unavailable. Includes the garage and shed once each. Reports
+    contact state only, never whether doors are locked.
+  sequence:
+    - variables:
+        doors: [front_door, kitchen_door, gallery_door, office_door, back_deck_door, back_deck_side_door, front_deck_sliding_door, shed_door]
+        windows: [front_deck_left_window, front_deck_right_window, office_deck_window, main_bedroom_side_window]
+        report: >-
+          {% set ns = namespace(open=[], unknown=[], closed=[]) %}
+          {% for id in doors + windows + ['garage_door'] %}
+            {% set garage = id == 'garage_door' %}
+            {% set value = states('cover.garage_door' if garage else 'binary_sensor.' ~ id) %}
+            {% set name = id | replace('_', ' ') %}
+            {% if value == ('closed' if garage else 'off') %}
+              {% set ns.closed = ns.closed + [name] %}
+            {% elif value == ('open' if garage else 'on') %}
+              {% set ns.open = ns.open + [name] %}
+            {% else %}
+              {% set ns.unknown = ns.unknown + [name ~ ' (' ~ value ~ ')'] %}
+            {% endif %}
+          {% endfor %}
+          {{ dict(open=ns.open, closed=ns.closed, unconfirmed=ns.unknown,
+                  all_monitored_closed=not ns.open and not ns.unknown) }}
+    - stop: Monitored openings
+      response_variable: report
+
+water_sensor_status:
+  alias: Check water sensors
+  description: >-
+    Check every water leak sensor and battery. Report any water or unavailable
+    readings before saying anything is dry. Battery levels are percentages.
+  sequence:
+    - variables:
+        batteries:
+          crawl_space: crawl_space_battery_level
+          main_bathroom: leak_sensor_battery_level
+          kitchen_sink: sink_leak_sensor_battery_level
+          side_bathroom: sink_leak_sensor_battery_level_2
+          refrigerator: refrigerator_leak_sensor_battery_level
+          attic: water_leak_xs_sensor_battery_level
+          shed: sink_leak_battery_level
+          laundry_room: washing_machine_leak_battery_level
+        report: >-
+          {% set ns = namespace(wet=[], dry=[], missing=[], low=[], batteries={}) %}
+          {% for id, battery in batteries.items() %}
+            {% set name = id | replace('_', ' ') %}
+            {% set value = states('binary_sensor.leak_' ~ id) %}
+            {% if value == 'on' %}
+              {% set ns.wet = ns.wet + [name] %}
+            {% elif value == 'off' %}
+              {% set ns.dry = ns.dry + [name] %}
+            {% else %}
+              {% set ns.missing = ns.missing + [name] %}
+            {% endif %}
+            {% set level = states('sensor.' ~ battery) | float(none) %}
+            {% set ns.batteries = dict(ns.batteries, **{name: level}) %}
+            {% if level is not none and level <= 20 %}
+              {% set ns.low = ns.low + [name] %}
+            {% endif %}
+          {% endfor %}
+          {{ dict(water_detected=ns.wet, dry=ns.dry, unavailable=ns.missing,
+                  battery_percent=ns.batteries, low_battery=ns.low,
+                  crawl_space_last_seen=states('sensor.crawl_space_last_seen'),
+                  speech=states('sensor.leak_alert_summary')) }}
+    - stop: Water sensor report
+      response_variable: report
+
+silence_water_alerts:
+  alias: Quiet spoken water alerts
+  description: >-
+    Snooze spoken water warnings for 15 minutes by default or 60 minutes,
+    resume speech, or acknowledge one active leak by location until dry.
+    Phone alerts always remain enabled. Never use to check sensor status.
+  fields:
+    operation:
+      name: Speech control
+      default: Snooze 15 minutes
+      selector:
+        select:
+          options: [Snooze 15 minutes, Snooze 60 minutes, Acknowledge, Resume]
+    location:
+      name: Location required for acknowledgement
+      selector:
+        select:
+          options: [Crawl Space, Main Bathroom, Kitchen Sink, Side Bathroom, Refrigerator, Attic, Shed, Laundry Room]
+  sequence:
+    - variables:
+        choice: "{{ operation | default('Snooze 15 minutes') }}"
+        place: "{{ location | default('') | lower | replace(' ', '_') }}"
+        ack: "{{ 'input_boolean.leak_ack_' ~ ('laundry' if place == 'laundry_room' else place) }}"
+    - choose:
+        - conditions: "{{ choice == 'Resume' }}"
+          sequence:
+            - action: timer.cancel
+              target:
+                entity_id: timer.leak_alert_snooze
+            - action: input_boolean.turn_off
+              target:
+                entity_id: input_boolean.leak_alert_acknowledged
+        - conditions: "{{ choice == 'Acknowledge' }}"
+          sequence:
+            - if: >-
+                {{ place not in ['crawl_space','main_bathroom','kitchen_sink','side_bathroom',
+                                'refrigerator','attic','shed','laundry_room']
+                   or not is_state('binary_sensor.leak_' ~ place, 'on') }}
+              then:
+                - stop: Specify a location with an active water alert
+                  error: true
+            - action: input_boolean.turn_on
+              target:
+                entity_id: "{{ ack }}"
+        - conditions: >-
+            {{ choice in ['Snooze 15 minutes', 'Snooze 60 minutes']
+               and state_attr('sensor.leak_alert_summary', 'active_count') | int(0) > 0 }}
+          sequence:
+            - action: timer.start
+              target:
+                entity_id: timer.leak_alert_snooze
+              data:
+                duration: "{{ '01:00:00' if choice == 'Snooze 60 minutes' else '00:15:00' }}"
+      default:
+        - stop: No active water warning to snooze
+          error: true
+
+# Internal only. Music Assistant restores the group after an announcement.
+announce_water_leak:
+  alias: Announce a water leak on Whole House
+  mode: queued
+  sequence:
+    - condition: state
+      entity_id: input_boolean.leak_alert_tts_enabled
+      state: 'on'
+    - condition: state
+      entity_id: input_boolean.leak_alert_acknowledged
+      state: 'off'
+    - condition: state
+      entity_id: timer.leak_alert_snooze
+      state: idle
+    - action: music_assistant.play_announcement
+      target:
+        entity_id: media_player.whole_house
+      data:
+        message: "{{ message }}"
+        tts_entity_id: tts.piper
+        announce_volume: "{{ (states('input_number.leak_alert_tts_volume') | float(0.35) * 100) | round | int }}"

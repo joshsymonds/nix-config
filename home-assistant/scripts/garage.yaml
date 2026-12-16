@@ -1,0 +1,97 @@
+# Expose only the request script and the read-only garage status to Assist.
+# The physical cover and the background approval script stay private.
+request_garage_door:
+  alias: Request garage door movement
+  description: >-
+    Request opening or closing the garage door. Both directions require Josh's
+    approval on Shrike. Report the returned status. A request is not a completed
+    movement. For status only, check Garage Door Status.
+  fields:
+    direction:
+      name: Requested movement
+      required: true
+      selector:
+        select:
+          options: [open, close]
+  sequence:
+    - variables:
+        current: "{{ states('cover.garage_door') }}"
+        requestable: >-
+          {{ (direction == 'open' and current == 'closed') or
+             (direction == 'close' and current == 'open') }}
+    - if: "{{ requestable and is_state('binary_sensor.garage_door_operational_problem', 'off') }}"
+      then:
+        - action: script.turn_on
+          target:
+            entity_id: script.garage_phone_approval
+          data:
+            variables:
+              direction: "{{ direction }}"
+        - variables:
+            result:
+              status: Awaiting Josh's approval on Shrike for up to one minute
+      else:
+        - variables:
+            result:
+              status: No movement requested
+              garage: "{{ current }}"
+              operational_problem: "{{ states('binary_sensor.garage_door_operational_problem') }}"
+    - stop: Garage request status
+      response_variable: result
+
+garage_phone_approval:
+  alias: Wait for Josh to approve a garage movement
+  mode: restart
+  sequence:
+    - variables:
+        owner: "{{ state_attr('person.josh_symonds', 'user_id') }}"
+        initial: "{{ states('cover.garage_door') }}"
+        changed: "{{ states.cover.garage_door.last_changed.isoformat() }}"
+        approve: "{{ 'GARAGE_' ~ direction ~ '_' ~ context.id ~ '_' ~ now().timestamp() }}"
+    - condition: template
+      value_template: >-
+        {{ owner and is_state('binary_sensor.garage_door_operational_problem', 'off')
+           and ((direction == 'open' and initial == 'closed') or
+                (direction == 'close' and initial == 'open')) }}
+    - action: notify.shrike
+      data:
+        title: "Approve garage {{ direction }}?"
+        message: "A voice request wants to {{ direction }} the garage door. Check the doorway before approving. Expires in 60 seconds."
+        data:
+          tag: garage-approval
+          timeout: 60
+          priority: high
+          ttl: 60
+          actions:
+            - action: "{{ approve }}"
+              title: "{{ direction | title }} garage"
+              authenticationRequired: true
+            - action: "{{ 'CANCEL_' ~ approve }}"
+              title: Cancel
+    - wait_for_trigger:
+        - trigger: event
+          id: approve
+          event_type: mobile_app_notification_action
+          event_data:
+            action: "{{ approve }}"
+        - trigger: event
+          id: cancel
+          event_type: mobile_app_notification_action
+          event_data:
+            action: "{{ 'CANCEL_' ~ approve }}"
+        - trigger: state
+          id: moved
+          entity_id: cover.garage_door
+          from: null
+      timeout: "00:01:00"
+    - condition: template
+      value_template: >-
+        {{ wait.completed and wait.trigger.id == 'approve'
+           and wait.trigger.event.context.user_id == owner
+           and owner == state_attr('person.josh_symonds', 'user_id')
+           and is_state('cover.garage_door', initial)
+           and states.cover.garage_door.last_changed.isoformat() == changed
+           and is_state('binary_sensor.garage_door_operational_problem', 'off') }}
+    - action: "cover.{{ direction }}_cover"
+      target:
+        entity_id: cover.garage_door

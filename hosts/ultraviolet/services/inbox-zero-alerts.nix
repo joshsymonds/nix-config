@@ -1,4 +1,4 @@
-# Watcher that alerts via Home Assistant (notify.mobile_app_spire) when an
+# Watcher that alerts via Home Assistant (notify.shrike) when an
 # Inbox Zero email account's Gmail refresh token has been revoked. The signal
 # is the literal string Google returns on every webhook attempt once a refresh
 # token is dead: "Token has been expired or revoked."
@@ -65,7 +65,7 @@
       }')
 
       ${pkgs.curl}/bin/curl --fail --silent --show-error \
-        -X POST http://localhost:8123/api/services/notify/mobile_app_spire \
+        -X POST http://localhost:8123/api/services/notify/shrike \
         -H "Authorization: Bearer $TOKEN" \
         -H "Content-Type: application/json" \
         --data "$PAYLOAD" >/dev/null
@@ -82,7 +82,7 @@
     TOKEN=$(${pkgs.coreutils}/bin/cat ${haTokenPath} 2>/dev/null || echo "")
     [ -z "$TOKEN" ] && exit 0
     ${pkgs.curl}/bin/curl --fail --silent --show-error \
-      -X POST http://localhost:8123/api/services/notify/mobile_app_spire \
+      -X POST http://localhost:8123/api/services/notify/shrike \
       -H "Authorization: Bearer $TOKEN" \
       -H "Content-Type: application/json" \
       --data '{"title":"Inbox Zero watcher failed","message":"Check journalctl -u inbox-zero-alerts on ultraviolet."}' \

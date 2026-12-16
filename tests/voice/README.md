@@ -337,3 +337,39 @@ revision and attempt**, records its proof run ID for **each** endpoint,
 then lifts only the Director's own pauses. Preserve owner pauses. Verifying
 or shipped phase alone, missing or stale proof, unavailable unit, failure
 or any uncertain result keeps both held.
+
+## Household controls
+
+Run the household test from the same shell as the Assist checks above.
+It uses an isolated event bus. No push notification, audio, or garage movement
+leaves the test process.
+
+```sh
+{ head -3 "$wrapper"; cat tests/voice/house.py; } | "$(head -1 "$wrapper" | cut -c3-)" -
+```
+
+Home Assistant stores conversation exposure in its registry. After restoring
+a backup, verify these settings in Voice assistants before using the speaker.
+
+- Keep `cover.garage_door`, `script.garage_phone_approval`, and
+  `script.announce_water_leak` hidden from Assist. Expose
+  `sensor.garage_door_status` and `script.request_garage_door`. Check that
+  Mentat's live context has no garage cover. The phone action requires Josh's
+  account, an unlocked device, and the matching pending request. A change
+  of door state invalidates approval. Keychains and other direct controls
+  remain independent.
+- Expose `script.house_openings` and one binary sensor per contact, using
+  the names listed in that script. Keep duplicate contacts hidden. The
+  garage and twelve contacts report open or closed, not lock status.
+- Expose `script.water_sensor_status`, `script.silence_water_alerts`,
+  `sensor.leak_alert_summary` and all eight `binary_sensor.leak_*` entities.
+  Verify that the crawl-space entity is enabled. Missing readings must be
+  reported separately from dry ones. Battery levels at or below 20% are low.
+- Verify that `notify.shrike` points to Josh's Android Companion App push
+  action. Its registration still uses `mobile_app_pixel_11_pro_xl`. If the
+  phone is re-registered under a new name, change the group target in
+  `hosts/ultraviolet/home-assistant.nix` and recheck the owner.
+- Acknowledgements and snoozes quiet subsequent spoken reminders. They
+  leave new phone alerts enabled. Music Assistant announces through Whole
+  House using local Piper speech. Every two minutes, unacknowledged wet
+  locations are announced again while speech is enabled and unsnoozed.

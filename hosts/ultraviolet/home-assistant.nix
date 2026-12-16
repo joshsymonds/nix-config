@@ -364,9 +364,11 @@
       'binary_sensor.leak_shed': 'input_boolean.leak_ack_shed',
       'binary_sensor.leak_laundry_room': 'input_boolean.leak_ack_laundry',
     } %}
-    {% set ns = namespace(active=0, unacked=0) %}
+    {% set ns = namespace(active=0, unacked=0, missing=0) %}
     {% for leak in leak_entities %}
-      {% if is_state(leak, 'on') %}
+      {% if not has_value(leak) %}
+        {% set ns.missing = ns.missing + 1 %}
+      {% elif is_state(leak, 'on') %}
         {% set ns.active = ns.active + 1 %}
         {% set ack = ack_map[leak] %}
         {% if ack is none or not is_state(ack, 'on') %}
@@ -389,7 +391,7 @@
               leakSummaryLogic
               + ''
                 {% if ns.active == 0 %}
-                  No leaks
+                  {{ 'Sensor unavailable' if ns.missing else 'No leaks' }}
                 {% elif snoozed %}
                   Snoozed
                 {% elif global_ack or ns.unacked == 0 %}
@@ -403,7 +405,7 @@
                 leakSummaryLogic
                 + ''
                   {% if ns.active == 0 %}
-                    idle
+                    {{ 'unavailable' if ns.missing else 'idle' }}
                   {% elif snoozed %}
                     snoozed
                   {% elif global_ack or ns.unacked == 0 %}
@@ -446,7 +448,7 @@
                 leakSummaryLogic
                 + ''
                   {% if ns.active == 0 %}
-                    mdi:water-check
+                    {{ 'mdi:water-alert' if ns.missing else 'mdi:water-check' }}
                   {% elif snoozed %}
                     mdi:alarm-check
                   {% elif global_ack or ns.unacked == 0 %}
@@ -472,7 +474,7 @@
                 leakSummaryLogic
                 + ''
                   {% if ns.active == 0 %}
-                    No leaks
+                    {{ 'Sensor unavailable' if ns.missing else 'No leaks' }}
                   {% elif ns.unacked > 0 and not global_ack %}
                     Acknowledge ({{ ns.unacked }})
                   {% else %}
@@ -516,7 +518,7 @@
                 leakSummaryLogic
                 + ''
                   {% if ns.active == 0 %}
-                    No leaks
+                    {{ 'Sensor unavailable' if ns.missing else 'No leaks' }}
                   {% elif snoozed %}
                     {% set remaining = state_attr('timer.leak_alert_snooze','remaining') %}
                     Snoozed {{ remaining if remaining else "" }}
@@ -738,6 +740,28 @@ in {
       default_config = {};
       wake_on_lan = {};
 
+      # The Companion App uses its original registration name for push actions.
+      notify = [
+        {
+          platform = "group";
+          name = "Shrike";
+          services = [{action = "mobile_app_pixel_11_pro_xl";}];
+        }
+      ];
+
+      # Expose this read-only state to Assist in place of the physical cover.
+      template = [
+        {
+          sensor = [
+            {
+              name = "Garage Door Status";
+              unique_id = "garage_door_status";
+              state = "{{ states('cover.garage_door') }}";
+            }
+          ];
+        }
+      ];
+
       homeassistant = {
         name = "Home";
         # Location is loaded from secrets.yaml to keep it out of git
@@ -775,6 +799,7 @@ in {
           "binary_sensor.leak_laundry_room".friendly_name = "Laundry Room Leak";
           "binary_sensor.leak_shed".friendly_name = "Shed Leak";
           "binary_sensor.shed_door".friendly_name = "Shed Door";
+          "binary_sensor.office_deck_window".device_class = "window";
           "binary_sensor.office_deck_window".friendly_name = "Office Deck Window";
           "binary_sensor.front_door".friendly_name = "Front Door";
           "binary_sensor.kitchen_door".friendly_name = "Kitchen Door";
@@ -782,8 +807,11 @@ in {
           "binary_sensor.back_deck_side_door".friendly_name = "Back Deck Side Door";
           "binary_sensor.front_deck_sliding_door".friendly_name = "Front Deck Sliding Door";
           "binary_sensor.office_door".friendly_name = "Office Door";
+          "binary_sensor.front_deck_left_window".device_class = "window";
           "binary_sensor.front_deck_left_window".friendly_name = "Front Deck Left Window";
+          "binary_sensor.front_deck_right_window".device_class = "window";
           "binary_sensor.front_deck_right_window".friendly_name = "Front Deck Right Window";
+          "binary_sensor.main_bedroom_side_window".device_class = "window";
           "binary_sensor.main_bedroom_side_window".friendly_name = "Main Bedroom Side Window";
         };
       };

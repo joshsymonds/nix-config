@@ -185,12 +185,10 @@
         is_open: "{{ new_state == 'open' }}"
         emoji: "{{ '🚪' if is_open else '🔒' }}"
         message: "{{ emoji ~ ' Garage Door ' ~ ( 'Open triggered' if is_open else 'Closed triggered' ) }}"
-    - service: notify.mobile_app_spire
+    - service: notify.shrike
       data:
         title: "Garage Door"
         message: "{{ message }}"
         data:
-          push:
-            interruption-level: active
-            sound: default
+          channel: Garage door
           tag: garage-door-state

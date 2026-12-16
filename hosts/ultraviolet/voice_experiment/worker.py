@@ -1,5 +1,6 @@
 """Flow control and allocation hooks around the pinned TurnController."""
 import asyncio
+from collections import deque
 from dataclasses import replace
 
 from voice.house_ports import Onset
@@ -13,6 +14,7 @@ class Output:
         self.response, self.local = response, local
         self.ack = asyncio.Event()
         self.credit = asyncio.Semaphore(8)
+        self.pending_ends = deque()
         self.task = self.terminal = None
         self.complete = False
 
@@ -88,6 +90,8 @@ class Relay:
         if self.matches(frame):
             await output.credit.acquire()
             if self.output is output:
+                if not output.local:
+                    output.pending_ends.append(frame.sample_offset + len(frame.pcm_s16le) // 2)
                 await self.original.sink.enqueue(frame)
 
     async def local_reply(self, output, text):
@@ -159,6 +163,11 @@ class Relay:
             if self.matches(event):
                 self.output.credit.release()
                 if not self.output.local:
+                    # The bridge returns one credit per successful paced write
+                    # in order. The final flush can also report unknown progress
+                    # after all credits have returned. Neither proves audibility.
+                    if event.played_samples is None and self.output.pending_ends:
+                        self.controller.written(self.output.response, self.output.pending_ends.popleft())
                     # Hold the terminal count until HA has checked follow-up
                     # eligibility. Mic remains continuous across that check.
                     if event.played_samples is not None and self.output.complete:
@@ -179,11 +188,11 @@ class Relay:
             if self.output.local:
                 self.original.speech.playback_ended()
             else:
-                if self.controller._awaiting_followup:
-                    await self.worker.allow_followup(observed)
-                else:
-                    # Unknown playback cannot retire the release's active reply.
-                    self.controller.interrupt(Cancel(event.interaction_id, event.response_id))
+                if not self.controller._awaiting_followup:
+                    # HA finished delivery and authorized a follow-up. Preserve
+                    # this child without manufacturing a played sample count.
+                    self.controller.finish_delivery(self.output.response)
+                await self.worker.allow_followup(observed)
             self.output = None
         elif type(event) is Teardown:
             self.stopped.set()

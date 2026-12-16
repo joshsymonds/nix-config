@@ -84,6 +84,11 @@ async def broker_side():
         async def synthesize(self, response, text, *, continuing):
             assert continuing
             report("synthesis", text)
+            if text == "Story.":
+                for start, end, piece in ((0, 2, "Opening."), (2, 122, " Unheard ending.")):
+                    yield Segment(piece, tuple(c.Speaker(self.id, n, n*320, 16000, bytes(640),
+                                                        response.response_id) for n in range(start, end)))
+                return
             yield Segment(text, tuple(c.Speaker(self.id, n, n*320, 16000, bytes(640),
                                                 response.response_id) for n in range(2)))
 
@@ -383,6 +388,24 @@ class Interaction(unittest.IsolatedAsyncioTestCase):
                          ("confirmed", 640, 640))
         self.command("final", [2, "follow up"])
         self.assertIn("follow up", (await self.expect("dispatch"))["request"]["text"])
+
+    async def test_paced_credits_are_separate_from_playback_confirmation(self):
+        await self.begin()
+        await self.dispatch()
+        self.release.set()
+        self.command("backend", dict(kind="text_delta", text="Story."))
+        # With eight credits, at least 110 writes must have completed.
+        for _ in range(118):
+            await self.expect("speaker_packet")
+        self.command("onset")
+        await self.flushed.wait()
+        self.command("final", [1, "go on"])
+        text = (await self.expect("dispatch"))["request"]["text"]
+        previous = json.loads(text.split("\n")[-1])["previous"]
+        self.assertEqual(previous["progress"], "uncertain")
+        self.assertEqual(previous["audible_prefix_estimate"], "")
+        self.assertEqual(previous["unconfirmed_earlier_audio"], "Opening.")
+        self.assertNotIn("Unheard ending", text)
 
     async def test_unknown_progress_and_no_replay(self):
         await self.begin()

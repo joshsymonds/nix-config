@@ -10,7 +10,7 @@ arming. No room, speech provider session or timing record starts in standby.
 ## Deployment checks
 
 The normal nix-config lock pins Mentat
-`0bc4c081acf2220be055d596c56b1eb6f4366d96` independently of Claude Code
+`2b1009ec3f9caae271370bed532e6933ca36068c` independently of Claude Code
 CLI 2.1.321. Keep both pins through staging and rollback. Do not use a
 local Mentat checkout or override inputs. Run
 `bash tests/voice/duplex-check R7` on the reviewed revision first.
@@ -70,8 +70,12 @@ No wake word or special opening is needed. Sustained independent speech
 and a growing transcript can stop playback before you finish speaking.
 Only the final transcript reaches Home Assistant. Short or overlapping
 phrases can still be missed, especially if they repeat the speaker.
-After the conversation ends, the
-speaker returns to **ready** for a fresh wake. **Off now** pauses the
+The speaker supplies no exact played sample count. When interrupted, the
+worker discards the model's unplayed history and rebuilds context from
+recent requests, action records and whole segments. Audio sent at least
+two seconds before the last acknowledged write can help orient the model,
+but remains explicitly unconfirmed. This margin is an estimate.
+After the conversation ends, the speaker returns to **ready** for a fresh wake. **Off now** pauses the
 route until you enable it again or HA restarts. Use the physical mute
 switch to keep the microphone muted through a restart.
 An **unavailable** indicator blocks use. Do not retry uncertain actions.

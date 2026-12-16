@@ -32,6 +32,7 @@ CASES = {
         "test_cold_recognizer_resumes_without_losing_audio",
         "test_final_decision_and_response_identity",
         "test_onset_during_pending_write_keeps_correction",
+        "test_paced_credits_are_separate_from_playback_confirmation",
         "test_unknown_progress_and_no_replay",
         "test_teardown_keeps_phone_independent",
     ),

@@ -10,7 +10,7 @@ arming. No room, speech provider session or timing record starts in standby.
 ## Deployment checks
 
 The normal nix-config lock pins Mentat
-`455b02c5f5d27526f4a7995f480e17c210f9a1e1` independently of Claude Code
+`0bc4c081acf2220be055d596c56b1eb6f4366d96` independently of Claude Code
 CLI 2.1.321. Keep both pins through staging and rollback. Do not use a
 local Mentat checkout or override inputs. Run
 `bash tests/voice/duplex-check R7` on the reviewed revision first.
@@ -64,13 +64,13 @@ Preserve all existing rollback roots and private backups.
 ## One person, one interaction
 
 In HA's Living Room popup check **Voice activity** for **ready**. Ask
-“Hey Google, tell me a story about a lighthouse.” During **replying** try
-“Actually, make it about a train.” During playback start a correction with
-“actually”, “wait”, “stop”, “pause”, “cancel”, “enough” or “make it”.
-Finish the phrase and pause. Only the final transcript can interrupt the
-speaker. Say “no, wait” instead of “no” alone.
-A cue that matches the reply may be filtered as echo. Ordinary requests
-after playback need no interruption cue. After the conversation ends, the
+“Hey Google, tell me a story about a king.” During **replying**, speak
+normally over the story, for example “Tell me more about the king.”
+No wake word or special opening is needed. Sustained independent speech
+and a growing transcript can stop playback before you finish speaking.
+Only the final transcript reaches Home Assistant. Short or overlapping
+phrases can still be missed, especially if they repeat the speaker.
+After the conversation ends, the
 speaker returns to **ready** for a fresh wake. **Off now** pauses the
 route until you enable it again or HA restarts. Use the physical mute
 switch to keep the microphone muted through a restart.

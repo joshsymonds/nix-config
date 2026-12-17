@@ -73,7 +73,7 @@ in
     export ORRERY_PG_BACKUP_DIR="$PWD/nas"
     mkdir -p "$HOME/.local/state/orrery/pg-archive" "$PGHOST"
     initdb -U orrery_owner --no-locale -E UTF8 -D source
-    echo "listen_addresses=''" >> source/postgresql.conf
+    echo "listen_addresses='''" >> source/postgresql.conf
     echo "unix_socket_directories='$PGHOST'" >> source/postgresql.conf
     pg_ctl -D source -l source.log -w start
     trap 'pg_ctl -D source -m immediate stop || true' EXIT

@@ -66,9 +66,9 @@
             die(f"{plan} catalog lacks routed models: {sorted(missing)}")
 
     assignments = {
-        "astra-high": ["planner", "exceptional", "fleet_warden"],
+        "astra-high": ["planner", "exceptional"],
         "astra-medium": ["orchestrator", "integrator", "triage"],
-        "astra-low": [],
+        "astra-low": ["fleet_warden"],
         "opus-high": ["release", "judge", "verifier", "recovery"],
         "fable-high": ["steelman", "steelman_closure"],
         "haiku-high": ["scout", "evidence"],

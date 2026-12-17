@@ -61,7 +61,7 @@ in {
       director = {inherit (profileRoles.astra-high) harness model effort;};
       planner = profileRoles.astra-high;
       exceptional = profileRoles.astra-high;
-      fleet_warden = profileRoles.astra-high;
+      fleet_warden = profileRoles.astra-low;
       steelman_closure = profileRoles.fable-high;
       orchestrator = profileRoles.astra-medium;
       integrator = profileRoles.astra-medium;

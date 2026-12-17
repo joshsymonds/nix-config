@@ -6,7 +6,6 @@ import os
 from pathlib import Path
 import pwd
 import secrets
-import subprocess
 import sys
 import tempfile
 import urllib.request
@@ -30,15 +29,13 @@ def seed(path, owner, contents):
     os.replace(f.name, path)
 
 
-def setup(domain, mkpasswd):
+def setup(domain):
     os.umask(0o077)
     seed(PASSWORD, "root", secrets.token_urlsafe(24))
     password = PASSWORD.read_bytes().strip()
-    if not (STATE / "caddy.env").exists():
-        hashed = subprocess.check_output(
-            [mkpasswd, "-m", "bcrypt", "-R", "10", "-s"], input=password + b"\n"
-        ).decode().strip()
-        seed(STATE / "caddy.env", "root", "CRITERION_HASH=" + hashed)
+    # Reuse Prowlarr's qBittorrent login for Caddy's private upstream.
+    auth = base64.b64encode(b"criterion:" + password).decode("ascii")
+    seed(STATE / "qb-auth.env", "root", "CRITERION_QB_AUTH=" + auth)
 
     for directory, owner in [(STASH, "stash"), (INDEXERS, "criterion-indexers"),
                              (QB.parent, "joshsymonds"), (QB, "joshsymonds")]:
@@ -54,7 +51,7 @@ def setup(domain, mkpasswd):
     for name in ("jwt", "session"):
         seed(STASH / ("criterion-" + name), "stash", secrets.token_hex(32))
 
-    # External authentication is provided by Caddy. Never inherit the
+    # Caddy restricts external access by network. Never inherit the
     # household instance's config, DB, application sync or API key.
     seed(INDEXERS / "config.xml", "criterion-indexers", f"""<Config>
   <BindAddress>127.0.0.1</BindAddress>

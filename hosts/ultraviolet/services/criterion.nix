@@ -36,7 +36,7 @@
   automation = "${pkgs.python3}/bin/python3 ${./criterion.py}";
 in {
   # No inbound port on the host or VPN for any backend. Only Caddy
-  # accepts remote requests. Authenticate before dispatching any path.
+  # accepts remote requests. Match the actual peer before dispatching any path.
   services.caddy.virtualHosts."${domain}" = {
     logFormat = null;
     extraConfig = ''
@@ -51,9 +51,6 @@ in {
           Referrer-Policy "no-referrer"
           Cache-Control "private, no-store"
         }
-        basic_auth {
-          criterion {$CRITERION_HASH}
-        }
         route {
           request_header -Authorization
           request_header -X-Forwarded-For
@@ -65,6 +62,9 @@ in {
           }
           handle_path /downloads/* {
             reverse_proxy 127.0.0.1:18091 {
+              # Authenticate only this upstream. Other VPN namespace clients
+              # cannot get a session just by connecting to its loopback port.
+              header_up Authorization "Basic {env.CRITERION_QB_AUTH}"
               header_down Set-Cookie "(?i)path=/" "Path=/downloads/"
             }
           }
@@ -84,7 +84,7 @@ in {
   systemd.services.caddy =
     viaSetup
     // {
-      serviceConfig.EnvironmentFile = ["${state}/caddy.env"];
+      serviceConfig.EnvironmentFile = ["${state}/qb-auth.env"];
     };
 
   # Persist locally generated credentials outside the store. No dependency
@@ -101,7 +101,7 @@ in {
       UMask = "0077";
       StateDirectory = "criterion";
       StateDirectoryMode = "0700";
-      ExecStart = "${automation} setup ${domain} ${pkgs.mkpasswd}/bin/mkpasswd";
+      ExecStart = "${automation} setup ${domain}";
     };
   };
 
@@ -142,7 +142,8 @@ in {
       installPhase = ''install -Dm755 "$src" "$out/bin/stash"'';
       meta.mainProgram = "stash";
     };
-    # Caddy authenticates requests before forwarding to the local Stash UI.
+    # The module pairs username and passwordFile. An empty password file
+    # leaves Stash without a login behind Caddy's network allowlist.
     username = "criterion";
     passwordFile = "/dev/null";
     jwtSecretKeyFile = "/var/lib/stash/criterion-jwt";

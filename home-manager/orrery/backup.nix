@@ -2,11 +2,7 @@
 # content hashes, so a name already on the NAS holds the same bytes and is left
 # alone; nothing on the NAS is deleted. orreryd's in-progress `.blob-*` temp
 # files are skipped.
-{
-  pkgs,
-  hostname,
-  ...
-}: let
+{pkgs, ...}: let
   orreryBackup = pkgs.writeShellApplication {
     name = "orrery-backup";
     runtimeInputs = with pkgs; [coreutils rsync util-linux];
@@ -34,48 +30,21 @@
       rsync --archive --no-owner --no-group --ignore-existing --exclude='.blob-*' "$source/" "$dest/"
     '';
   };
-  # Hourly replication of the store to the NAS as a Litestream file replica.
-  # A negative truncate-page-n skips TRUNCATE checkpoints; 0 would mean
-  # Litestream's default, not off.
-  #
-  # Every local sync of the WAL (monitor-interval) becomes one level-0 file on
-  # the replica, whatever the sync-interval. At the 1s defaults the replica took
-  # a file a second and kept the NAS disks seeking. The WAL syncs every minute
-  # and the replica uploads hourly, so the NAS sees one burst of about 60 files
-  # an hour. monitor-interval stays short because Litestream only takes its
-  # read lock on the first sync: until then orreryd can restart the WAL, which
-  # forces a full snapshot, and between syncs the WAL cannot be checkpointed.
-  # One daily compaction level replaces the default 30s/5m/1h levels, which
-  # would each rewrite the hourly uploads.
-  litestreamConfig = (pkgs.formats.yaml {}).generate "orrery-litestream.yml" {
-    snapshot.retention = "336h";
-    levels = [{interval = "24h";}];
-    l0-retention-check-interval = "1h";
-    dbs = [
-      {
-        path = "$HOME/.local/state/orrery/orrery.db";
-        truncate-page-n = -1;
-        monitor-interval = "1m";
-        replica = {
-          type = "file";
-          path = "/mnt/claude/${hostname}/orrery-litestream";
-          sync-interval = "1h";
-        };
-      }
-    ];
+  pg = pkgs.postgresql_18;
+  ready = pkgs.writeShellScript "orrery-pg-ready" ''
+    until ${pg}/bin/pg_isready -q -h "$XDG_RUNTIME_DIR/orrery-postgres" -U orrery_owner -d orrery; do
+      ${pkgs.coreutils}/bin/sleep 1
+    done
+  '';
+  archive = pkgs.writeShellApplication {
+    name = "orrery-pg-archive";
+    runtimeInputs = with pkgs; [coreutils diffutils zstd];
+    text = builtins.readFile ./pg-archive.sh;
   };
-  # Refuse to start unless the NAS is mounted, so the replica never lands on the
-  # local disk. Same mount check as orrery-backup.
-  requireNas = pkgs.writeShellApplication {
-    name = "orrery-litestream-require-nas";
-    runtimeInputs = with pkgs; [coreutils util-linux];
-    text = ''
-      ls /mnt/claude >/dev/null 2>&1 || true
-      if ! findmnt -n -t nfs,nfs4 /mnt/claude >/dev/null 2>&1; then
-        echo "orrery-litestream: /mnt/claude is not mounted (NAS down?)" >&2
-        exit 1
-      fi
-    '';
+  backup = pkgs.writeShellApplication {
+    name = "orrery-pg-backup";
+    runtimeInputs = with pkgs; [pg coreutils findutils gnugrep rsync util-linux];
+    text = builtins.readFile ./pg-backup.sh;
   };
 in {
   home.packages = [orreryBackup];
@@ -91,20 +60,45 @@ in {
     };
   };
 
-  systemd.user.services.orrery-litestream = {
-    Unit = {
-      Description = "Replicate the orrery store to the NAS with Litestream";
-      After = ["network-online.target"];
-      # Restarts continue across a NAS outage; 0 disables the start-rate limit.
-      StartLimitIntervalSec = 0;
-    };
+  # The cutover creates the cluster explicitly. Never initialize a replacement
+  # automatically in response to a missing mount or a bad data directory.
+  systemd.user.services.orrery-postgres = {
+    Unit.Description = "Local PostgreSQL for the Orrery controller";
     Service = {
-      ExecStartPre = "${requireNas}/bin/orrery-litestream-require-nas";
-      ExecStart = "${pkgs.litestream}/bin/litestream replicate -config ${litestreamConfig}";
-      Restart = "always";
-      RestartSec = "60s";
+      Type = "simple";
+      RuntimeDirectory = "orrery-postgres";
+      RuntimeDirectoryMode = "0700";
+      ExecStart = "${pg}/bin/postgres -D %h/.local/state/orrery/pgdata -k %t/orrery-postgres -h '' -c archive_mode=on -c archive_timeout=1h -c \"archive_command=${archive}/bin/orrery-pg-archive %%p %%f\"";
+      ExecStartPost = "${ready}";
+      KillSignal = "SIGINT";
+      KillMode = "mixed";
+      TimeoutStopSec = 300;
+      Restart = "on-failure";
     };
     Install.WantedBy = ["default.target"];
+  };
+  systemd.user.services.orreryd.Unit = {
+    Wants = ["orrery-postgres.service"];
+    After = ["orrery-postgres.service"];
+  };
+  systemd.user.services.orrery-serve.Unit.After = ["orrery-postgres.service"];
+  systemd.user.services.orrery-pg-backup = {
+    Unit = {
+      Description = "Archive Orrery WAL and verified base backups to the NAS";
+      After = ["orrery-postgres.service" "network-online.target"];
+    };
+    Service = {
+      Type = "oneshot";
+      ExecStart = "${backup}/bin/orrery-pg-backup";
+    };
+  };
+  systemd.user.timers.orrery-pg-backup = {
+    Unit.Description = "Copy PostgreSQL WAL to the NAS hourly";
+    Timer = {
+      OnCalendar = "hourly";
+      Persistent = true;
+    };
+    Install.WantedBy = ["timers.target"];
   };
 
   systemd.user.timers.orrery-backup = {

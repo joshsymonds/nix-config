@@ -5,6 +5,7 @@
     hostname = "vermissian";
   };
   service = module.systemd.user.services.orrery-pg-backup.Service;
+  postgresStart = module.systemd.user.services.orrery-postgres.Service.ExecStart;
   backupService = module.systemd.user.services.orrery-backup.Service;
 in
   pkgs.runCommand "orrery-store-backup-check" {
@@ -75,20 +76,63 @@ in
     initdb -U orrery_owner --no-locale -E UTF8 -D source
     echo "listen_addresses='''" >> source/postgresql.conf
     echo "unix_socket_directories='$PGHOST'" >> source/postgresql.conf
+    # Use the actual service's archiver. A short checkpoint keeps the
+    # disposable cluster's spread base backup fast.
+    archiver=$(sed -E 's|.*archive_command=([^ ]+) .*|\1|' <<'EOF'
+    ${postgresStart}
+    EOF
+    )
+    test -x "$archiver"
+    cat >> source/postgresql.conf <<EOF
+    archive_mode=on
+    archive_command='$archiver %p %f'
+    checkpoint_timeout='30s'
+    checkpoint_completion_target=0.1
+    EOF
     pg_ctl -D source -l source.log -w start
     trap 'pg_ctl -D source -m immediate stop || true' EXIT
     createdb orrery
-    psql -X -d orrery -v ON_ERROR_STOP=1 -c 'CREATE TABLE events (id bigint); INSERT INTO events VALUES (42)'
+    psql -X -d orrery -v ON_ERROR_STOP=1 -c 'CREATE TABLE events (id bigint); INSERT INTO events VALUES (42); CREATE TABLE heads (high bigint); INSERT INTO heads VALUES (42)'
     id=$(psql -XAtq -d orrery -c 'SELECT system_identifier FROM pg_control_system()')
     "${service.ExecStart}"
+    CASE=wal-replay
+    psql -X -d orrery -v ON_ERROR_STOP=1 <<'SQL'
+    BEGIN;
+    INSERT INTO events VALUES (43);
+    UPDATE heads SET high = 43;
+    COMMIT;
+    SELECT pg_create_restore_point('after_event');
+    UPDATE heads SET high = 44;
+    SQL
+    segment=$(psql -XAtq -d orrery -c "SELECT pg_walfile_name(pg_switch_wal())")
+    for attempt in {1..60}; do
+      if test -f "$HOME/.local/state/orrery/pg-archive/$segment.zst"; then break; fi
+      sleep 1
+    done
+    "${service.ExecStart}"
+    test -f "$ORRERY_PG_BACKUP_DIR/$id/wal/$segment.zst" || { cat source.log; fail "missing WAL"; }
     pg_ctl -D source -w -m fast stop
     trap - EXIT
     base=$(find "$ORRERY_PG_BACKUP_DIR/$id/base" -mindepth 1 -maxdepth 1 -type d)
     pg_verifybackup "$base"
     cp -a "$base" restored
-    pg_ctl -D restored -l restored.log -w start
+    touch restored/recovery.signal
+    cat >> restored/postgresql.conf <<EOF
+    archive_mode=off
+    restore_command='zstd -dc "$ORRERY_PG_BACKUP_DIR/$id/wal/%f.zst" > "%p"'
+    recovery_target_name='after_event'
+    recovery_target_action=promote
+    hot_standby=off
+    EOF
+    pg_ctl -D restored -l restored.log -w start || { cat restored.log; fail "recovery failed"; }
     trap 'pg_ctl -D restored -m immediate stop || true' EXIT
-    test "$(psql -XAtq -d orrery -c 'SELECT id FROM events')" = 42 || fail "missing restored event"
+    for attempt in {1..60}; do
+      if pg_isready -q -d orrery; then break; fi
+      sleep 1
+    done
+    pg_isready -q -d orrery || { cat restored.log; fail "restore never became ready"; }
+    result=$(psql -XAtq -d orrery -c "SELECT string_agg(id::text, ',' ORDER BY id), (SELECT high FROM heads) FROM events")
+    test "$result" = '42,43|43' || fail "wrong restored events or cursor $result"
     pg_ctl -D restored -w -m fast stop
     trap - EXIT
     touch $out

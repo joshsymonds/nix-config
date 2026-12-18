@@ -89,10 +89,27 @@ in
     checkpoint_timeout='30s'
     checkpoint_completion_target=0.1
     EOF
+    # Carry the PostgreSQL service's preload setting into this cluster and its backup.
+    sed -nE 's/.* -c shared_preload_libraries=([^ ]+).*/shared_preload_libraries=\1/p' <<'EOF' >> source/postgresql.conf
+    ${postgresStart}
+    EOF
     pg_ctl -D source -l source.log -w start
     trap 'pg_ctl -D source -m immediate stop || true' EXIT
+    CASE=statement-statistics
+    check_stats() {
+      ${module.systemd.user.services.orrery-postgres.Service.ExecStartPost}
+      psql -X -d orrery -v ON_ERROR_STOP=1 -c 'SELECT count(*) FROM events' >/dev/null
+      test "$(psql -XAtq -d postgres -v ON_ERROR_STOP=1 -c "
+        SELECT EXISTS (SELECT FROM pg_stat_statements
+          WHERE dbid = (SELECT oid FROM pg_database WHERE datname = 'orrery')
+            AND query = 'SELECT count(*) FROM events' AND calls > 0)")" = t || fail "missing controller query"
+      test "$(psql -XAtq -d orrery -c "SELECT to_regclass('public.pg_stat_statements') IS NULL")" = t ||
+        fail "statistics installed in controller schema"
+    }
     createdb orrery
     psql -X -d orrery -v ON_ERROR_STOP=1 -c 'CREATE TABLE events (id bigint); INSERT INTO events VALUES (42); CREATE TABLE heads (high bigint); INSERT INTO heads VALUES (42)'
+    check_stats
+    CASE=pg-restore
     id=$(psql -XAtq -d orrery -c 'SELECT system_identifier FROM pg_control_system()')
     "${service.ExecStart}"
     CASE=wal-replay
@@ -133,6 +150,7 @@ in
     pg_isready -q -d orrery || { cat restored.log; fail "restore never became ready"; }
     result=$(psql -XAtq -d orrery -c "SELECT string_agg(id::text, ',' ORDER BY id), (SELECT high FROM heads) FROM events")
     test "$result" = '42,43|43' || fail "wrong restored events or cursor $result"
+    check_stats
     pg_ctl -D restored -w -m fast stop
     trap - EXIT
     touch $out

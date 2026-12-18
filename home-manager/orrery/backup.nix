@@ -35,6 +35,10 @@
     until ${pg}/bin/pg_isready -q -h "$XDG_RUNTIME_DIR/orrery-postgres" -U orrery_owner -d orrery; do
       ${pkgs.coreutils}/bin/sleep 1
     done
+    # Keep monitoring views outside the sealed controller schema. The local
+    # owner can inspect statement totals for all databases from postgres.
+    ${pg}/bin/psql -X -v ON_ERROR_STOP=1 -h "$XDG_RUNTIME_DIR/orrery-postgres" -U orrery_owner -d postgres \
+      -c "CREATE EXTENSION IF NOT EXISTS pg_stat_statements"
   '';
   archive = pkgs.writeShellApplication {
     name = "orrery-pg-archive";
@@ -68,7 +72,7 @@ in {
       Type = "simple";
       RuntimeDirectory = "orrery-postgres";
       RuntimeDirectoryMode = "0700";
-      ExecStart = "${pg}/bin/postgres -D %h/.local/state/orrery/pgdata -k %t/orrery-postgres -h '' -c archive_mode=on -c archive_timeout=1h -c \"archive_command=${archive}/bin/orrery-pg-archive %%p %%f\"";
+      ExecStart = "${pg}/bin/postgres -D %h/.local/state/orrery/pgdata -k %t/orrery-postgres -h '' -c shared_preload_libraries=pg_stat_statements -c archive_mode=on -c archive_timeout=1h -c \"archive_command=${archive}/bin/orrery-pg-archive %%p %%f\"";
       ExecStartPost = "${ready}";
       KillSignal = "SIGINT";
       KillMode = "mixed";

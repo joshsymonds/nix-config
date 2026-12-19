@@ -184,6 +184,35 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(calls), 2)
         self.assertEqual(self.io.effects["dispatch"], 0)
 
+    def replace_lamp(self, lamp):
+        self.entities.async_remove(lamp)
+        self.hass.states.async_remove(lamp)
+        other = self.entities.async_get_or_create(
+            "light", "test", "replacement", original_name="Reading Lamp",
+            suggested_object_id="Reading Lamp")
+        self.assertEqual(other.entity_id, lamp)
+        self.entities.async_update_entity(lamp, area_id=self.binding.area)
+        exposed_entities.async_expose_entity(self.hass, "conversation", lamp, True)
+        self.hass.states.async_set(lamp, "on", {"friendly_name": "Reading Lamp"})
+
+    async def test_light_replaced_during_first_service_call(self):
+        calls = await self.setup_lights()
+
+        @callback
+        def swap(call):
+            calls.append(call.data["entity_id"])
+            self.replace_lamp(call.data["entity_id"])
+
+        self.hass.services.async_register("homeassistant", "turn_on", swap)
+        first = await self.submit("turn on the reading lamp")
+        self.assertIs(first.status, Local.HANDLED)
+        self.assertIsNotNone(self.router.followup(1, first.reply, 100))
+        answer = await self.submit("turn it off", 1)
+        self.assertIs(answer.status, Local.HANDLED)
+        self.assertIn("Which light", answer.reply)
+        self.assertEqual(calls, ["light.reading_lamp"])
+        self.assertEqual(self.io.effects["dispatch"], 0)
+
     async def test_light_followup_rechecks_exposure_and_identity(self):
         calls = await self.setup_lights()
         lamp = "light.reading_lamp"
@@ -208,15 +237,7 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
                 elif change == "alias":
                     self.entities.async_update_entity("light.desk_lamp", aliases={lamp})
                 else:
-                    self.entities.async_remove(lamp)
-                    self.hass.states.async_remove(lamp)
-                    other = self.entities.async_get_or_create(
-                        "light", "test", "replacement", original_name="Reading Lamp",
-                        suggested_object_id="Reading Lamp")
-                    self.assertEqual(other.entity_id, lamp)
-                    self.entities.async_update_entity(lamp, area_id=self.binding.area)
-                    exposed_entities.async_expose_entity(self.hass, "conversation", lamp, True)
-                    self.hass.states.async_set(lamp, "on", {"friendly_name": "Reading Lamp"})
+                    self.replace_lamp(lamp)
                 answer = await self.submit("turn it off", 1)
                 self.assertIs(answer.status, Local.HANDLED)
                 self.assertIn("Which light", answer.reply)

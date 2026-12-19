@@ -178,6 +178,7 @@ CASES = {
         "test_media_requires_room_when_origin_is_unknown",
         "test_light_followup_uses_one_successful_target",
         "test_light_followup_rechecks_exposure_and_identity",
+        "test_light_replaced_during_first_service_call",
         "test_light_followup_explicit_target_and_expiry",
         "test_light_followup_drops_target_after_intervening_request",
         "test_light_followup_timeout_after_effect_does_not_replay",

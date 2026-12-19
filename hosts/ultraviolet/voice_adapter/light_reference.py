@@ -12,6 +12,16 @@ from homeassistant.helpers import entity_registry as er, intent
 from .ports import Final, Turn
 
 
+def light_snapshot(hass: HomeAssistant) -> dict[str, tuple[er.RegistryEntry, str | None]]:
+    """Freeze candidate identities before a service can replace or move one."""
+    registry = er.async_get(hass)
+    return {
+        name: (entry, er.async_get_effective_area_id(hass, entry))
+        for name in hass.states.async_entity_ids("light")
+        if (entry := registry.async_get(name)) is not None
+    }
+
+
 @dataclass(frozen=True)
 class LightReference:
     """One successful local turn. An ambiguous light selection has no entity."""
@@ -22,7 +32,7 @@ class LightReference:
     area: str | None
 
     @classmethod
-    def remember(cls, hass: HomeAssistant, turn: Turn, final: Final,
+    def remember(cls, snapshot: dict[str, tuple[er.RegistryEntry, str | None]], turn: Turn, final: Final,
                  response: intent.IntentResponse) -> "LightReference | None":
         if (not response.intent or response.intent.intent_type not in
                 (intent.INTENT_TURN_ON, intent.INTENT_TURN_OFF, INTENT_SET)):
@@ -32,11 +42,10 @@ class LightReference:
                   and t.id and t.id.startswith("light.")]
         if not lights:
             return None
-        entry = None
+        entry = area = None
         if (len(targets) == 1 and not response.failed_results
                 and response.response_type == intent.IntentResponseType.ACTION_DONE):
-            entry = er.async_get(hass).async_get(lights[0])
-        area = er.async_get_effective_area_id(hass, entry) if entry else None
+            entry, area = snapshot.get(lights[0], (None, None))
         return cls(final.interaction_id, turn.conversation_id, entry, area)
 
     async def followup(self, hass: HomeAssistant, request: conversation.ConversationInput,

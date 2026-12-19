@@ -7,7 +7,7 @@ from homeassistant.components import conversation
 from homeassistant.helpers import chat_session, device_registry as dr, entity_registry as er
 
 from .followup import WINDOW_SECONDS, is_dismissal, media_player_active
-from .light_reference import LightReference
+from .light_reference import LightReference, light_snapshot
 from .ports import Binding, Clock, Decision, Final, Limits, Local, Owner, Services, Turn
 
 
@@ -94,12 +94,13 @@ class HomeAssistantServices:
             if speech is None:
                 if not self._current(binding) or self.clock() >= deadline:
                     return Decision(Local.UNCERTAIN)
+                snapshot = light_snapshot(hass)
                 response = await conversation.async_handle_intents(hass, request, log)
                 if response is None:
                     if not self._current(binding):
                         return Decision(Local.UNCERTAIN)
                     return Decision(Local.UNHANDLED)
-                self._light = LightReference.remember(hass, turn, final, response)
+                self._light = LightReference.remember(snapshot, turn, final, response)
                 speech = response.speech.get("plain", {}).get("speech", "")
             if not self._current(binding):
                 return Decision(Local.UNCERTAIN)

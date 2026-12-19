@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock, MagicMock, Mock, patch
 from uuid import UUID
 
 import aiohttp
+from multidict import CIMultiDict
 
 from homeassistant.components import voice_support
 from homeassistant.components.assist_pipeline.const import DATA_LAST_WAKE_UP
@@ -26,6 +27,8 @@ from homeassistant.components.voice_support import client
 ENV = "MENTAT_WAKE_KEY_FILE"
 SATELLITE = "assist_satellite.synthetic"
 KEY = "ab" * 32
+CLIP_URL = "http://127.0.0.1:8484/v1/wake/clip"
+OFFER = "X-Mentat-Wake-Clip"
 
 
 def accepted(**extra):
@@ -40,7 +43,7 @@ VERIFIED = accepted(hey_google_verified=True)
 
 async def check(session, phrase="Hey Google", duration=1500, event=VERIFIED, *,
                 allowed=False, satellite=SATELLITE, cooldown=None, duplicate=False,
-                chunks=None):
+                chunks=None, schedule_clip=None):
     """Use the real pipeline, cooldown and VoiceSupportClient, with no sockets."""
     session.reset_mock()
     if cooldown is None:
@@ -48,7 +51,13 @@ async def check(session, phrase="Hey Google", duration=1500, event=VERIFIED, *,
     hass = Mock(data={DATA_LAST_WAKE_UP: cooldown})
     hass.async_add_executor_job = AsyncMock(side_effect=lambda fn, *args: fn(*args))
 
-    def discard_task(coro, *args, **kwargs):
+    clip_tasks = []
+
+    def background_task(coro, *args, **kwargs):
+        if args == ("Mentat wake clip",):
+            clip_tasks.append(kwargs)
+            if schedule_clip is not None:
+                return schedule_clip(coro)
         # Drive the feeder and inject events synchronously below.
         coro.close()
         return Mock()
@@ -57,7 +66,7 @@ async def check(session, phrase="Hey Google", duration=1500, event=VERIFIED, *,
         for chunk in chunks:
             yield chunk
 
-    hass.async_create_background_task.side_effect = discard_task
+    hass.async_create_background_task.side_effect = background_task
     host = Mock(hass=hass, satellite_id=satellite, start_stage=PipelineStage.STT,
                 end_stage=PipelineStage.STT)
     host.accept_wake_word.side_effect = partial(PipelineRun.accept_wake_word, host)
@@ -116,6 +125,7 @@ async def check(session, phrase="Hey Google", duration=1500, event=VERIFIED, *,
             host.process_event.assert_called_once()
             assert host.process_event.call_args.args[0].type == PipelineEventType.WAKE_WORD_REJECTED
     assert hass.async_add_executor_job.await_count <= 1
+    assert clip_tasks == ([] if schedule_clip is None else [{"eager_start": False}])
     return hass.async_add_executor_job
 
 
@@ -148,6 +158,7 @@ async def exercise(session, key_file):
 
     response = session.post.return_value.__aenter__.return_value
     response.status = 200
+    response.headers = CIMultiDict()
     ids = set()
 
     def assert_claim(key, satellite=SATELLITE, *, quality=None):
@@ -166,6 +177,7 @@ async def exercise(session, key_file):
             json=expected, allow_redirects=False,
         )
         assert body["active"] is False and body["headset"] is False
+        return str(uid)
 
     def reply(won=True):
         return {"id": session.post.call_args.kwargs["json"]["id"], "won": won}
@@ -239,30 +251,120 @@ async def exercise(session, key_file):
         session.post.assert_not_called()
     key_file.write_text(KEY)
     for invalid in (None, "switch.invalid", "assist_satellite." + "a" * 256):
-        await check(session, satellite=invalid)
+        await check(session, satellite=invalid, chunks=[reference])
         session.post.assert_not_called()
 
+    # Both endpoints use the same mocked session. Offer only the current id.
+    upload = MagicMock()
+    upload.__aenter__.return_value.status = 204
+
+    def post(url, *, offers=("{}",), **kwargs):
+        if url == CLIP_URL:
+            return upload
+        uid = kwargs["json"]["id"]
+        response.headers = CIMultiDict((OFFER, value.format(uid)) for value in offers)
+        return session.post.return_value
+
+    for offers in ((), ("another",), ("{} ",), ("{}", "{}")):
+        session.post.side_effect = partial(post, offers=offers)
+        await check(session, chunks=[reference], allowed=True)
+        assert_claim(KEY, quality=89)
+    session.post.side_effect = post
+    for phrase, event, allowed in (
+        ("Hey Google", accepted(), False),
+        ("Hey Google", "timeout", False),
+        ("Okay Nabu", VERIFIED, True),
+    ):
+        await check(session, phrase, event=event, chunks=[reference], allowed=allowed)
+        session.post.assert_not_called()
+
+    for chunks in ([], [b""], [reference[:-1]]):
+        # A truncated stream cannot supply the original detector boundary.
+        await check(session, chunks=chunks, allowed=True)
+        assert_claim(KEY)
+
+    # Defer the entire upload until after the real pipeline and socket close.
+    # The verified boundary is 1100 ms, independent of the satellite timestamps.
+    command = frames(-12345, 10)
+    tail = pack("<h", -7) * (19 * 16)
+    pending = []
+    for won, duration, chunks, expected, quality in (
+        (True, 3500, [clipped[:-1], clipped[-1:] + reference[:1], b"",
+                      reference[1:] + reference[:-1], reference[-1:] + command, command],
+         reference * 2, 89),
+        (False, 1519, [reference, tail[:3], tail[3:] + command], reference + tail, 89),
+        (True, 1, [tail[:1], tail[1:] + command], tail[:32], None),
+    ):
+        response.json = AsyncMock(side_effect=partial(reply, won))
+        cooldown = {}
+        await check(session, duration=duration, chunks=chunks, allowed=won,
+                    cooldown=cooldown, schedule_clip=pending.append)
+        assert bool(cooldown) == won
+        uid = assert_claim(KEY, quality=quality)
+        session.post.reset_mock()
+        await pending.pop()
+        session.post.assert_called_once_with(
+            CLIP_URL, headers={
+                "Authorization": f"Bearer {KEY}", "X-Mentat-Wake": uid,
+                "Content-Type": "application/octet-stream", "Content-Length": str(len(expected)),
+            }, data=expected, allow_redirects=False,
+        )
+
+    response.json = AsyncMock(side_effect=reply)
+    with patch.object(client._WakeClip, "feed", side_effect=ValueError) as feed:
+        await check(session, chunks=[reference, command], allowed=True)
+        feed.assert_called_once()
+        assert_claim(KEY, quality=89)
+    failed_schedule = Mock(side_effect=RuntimeError)
+    await check(session, chunks=[reference], allowed=True, schedule_clip=failed_schedule)
+    assert failed_schedule.call_args.args[0].cr_frame is None
+    assert_claim(KEY, quality=89)
+
+    # A pending upload occupies one slot. Excess captures must not queue or
+    # delay STT, and the slot is reusable even after an upload timeout.
+    with patch.object(client, "MAX_WAKE_CLIPS", 1):
+        await check(session, chunks=[reference], allowed=True, schedule_clip=pending.append)
+        assert_claim(KEY, quality=89)
+        await check(session, chunks=[reference], allowed=True)
+        assert_claim(KEY, quality=89)
+        upload.__aenter__.side_effect = asyncio.Event().wait
+        async with asyncio.timeout(2):
+            with patch.object(client, "MENTAT_CLIP_SECONDS", 0):
+                await pending.pop()
+        assert session.post.call_count == 2
+        for failure in (SimpleNamespace(status=307), SimpleNamespace(status=500),
+                        aiohttp.ClientError()):
+            upload.__aenter__.side_effect = [failure]
+            await check(session, chunks=[reference], allowed=True, schedule_clip=pending.append)
+            assert_claim(KEY, quality=89)
+            await pending.pop()
+            assert session.post.call_count == 2
+            assert session.post.call_args.args == (CLIP_URL,)
+            assert session.post.call_args.kwargs["allow_redirects"] is False
+
+    # Even a matching offer cannot authorize a clip without a valid decision.
     for status in (201, 307, 401, 500):
         response.status = status
-        await check(session)
-        assert_claim(KEY)
+        await check(session, chunks=[reference])
+        assert_claim(KEY, quality=89)
     response.status = 200
     for invalid in (
         ValueError("invalid JSON"), TimeoutError(), aiohttp.ClientError(),
-        lambda: reply(1), lambda: reply("true"), lambda: {"won": True},
+        lambda: reply(1), lambda: reply(0), lambda: reply("true"), lambda: {"won": True},
+        lambda: {"id": reply()["id"]},
         lambda: {"id": "another", "won": True}, lambda: [reply()],
     ):
         response.json = AsyncMock(side_effect=invalid)
-        await check(session)
-        assert_claim(KEY)
+        await check(session, chunks=[reference])
+        assert_claim(KEY, quality=89)
         response.json.assert_awaited_once()
 
     # Force a real timeout at the next suspension, without sleeping.
     response.json = AsyncMock(side_effect=asyncio.Event().wait)
     async with asyncio.timeout(2):
         with patch.object(client, "MENTAT_CLAIM_SECONDS", 0):
-            await check(session)
-            assert_claim(KEY)
+            await check(session, chunks=[reference])
+            assert_claim(KEY, quality=89)
             response.json.assert_awaited_once()
     response.json = AsyncMock(side_effect=asyncio.CancelledError)
     try:

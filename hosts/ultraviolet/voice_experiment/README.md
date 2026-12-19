@@ -25,8 +25,8 @@ Preserve all existing rollback roots and private backups.
 1. Use a clean, committed checkout on Ultraviolet. Schedule an idle window
    so a service restart cannot interrupt a phone call. Follow the
    [backup and restore procedure](deployment.md) to keep a disabled
-   generation, an encrypted HA backup and both selectors. Verify the
-   single persisted Voice PE binding. Preserve physical mute.
+   generation, an encrypted HA backup and both selectors. Verify every
+   persisted Voice PE binding. Preserve physical mute.
 2. **Read-only release check.** As root on that host run
    `voice-deployment verify` with the temporary credential described in
    the runbook. This uses the
@@ -36,21 +36,22 @@ Preserve all existing rollback roots and private backups.
    tailnet-only media and loopback signaling. Confirm both English Assist
    selectors prefer local intents, use Mentat and ElevenLabs, and resolve
    to Mike Mills `sEvGe9OwdHzYMnAxOHZM`. Confirm the phone uses the same
-   spoken style and voice. Require two spare requests when concurrency
+   spoken style and voice. Budget one request per enabled speaker plus
+   one for the phone. Require that many spare requests when concurrency
    headers are present. Partial, invalid, contradictory or insufficient
    counts stop release. Only when both are absent may a fresh authenticated
    [active Creator subscription](https://elevenlabs.io/docs/api-reference/user/subscription/get)
-   establish [entitlement for both interactions](https://elevenlabs.io/docs/overview/models#concurrency-and-priority).
+   establish [plan entitlement](https://elevenlabs.io/docs/overview/models#concurrency-and-priority).
    Both profiles use `eleven_v4_turbo` (five standard API requests)
-   and `scribe_v3_live` (fifteen realtime STT streams). Require two of
-   each. Ignore Flash allowances. Stop on narrower insufficient limits,
+   and `scribe_v3_live` (fifteen realtime STT streams). Apply the same
+   budget to each. Ignore Flash allowances. Stop on narrower insufficient limits,
    ambiguous evidence or HTTP 429 from either GET.
    With both counts absent, `entitlement ok` with `concurrency unknown` means usage
    is unknown. It guarantees no free slots. Stop on any other unknown,
    mismatch or nonzero verify exit. Keep account data private.
 3. Switch to the tested Ultraviolet configuration. Keep the UI off.
    Check the automatic preflight and compare the actual settings with
-   the backup. Require exactly the living room binding, HA 2026.12.0,
+   the backup. Require exact inventory agreement, HA 2026.12.0,
    ESPHome 2026.11.2, project 26.11.0-2, API 1.19, verified Hey Google,
    both private sockets, idle, no capture and verified handback. Confirm
    the switch and indicator below are off. Do not flash firmware, run the
@@ -79,8 +80,8 @@ After the conversation ends, the speaker returns to **ready** for a fresh wake. 
 route until you enable it again or HA restarts. Use the physical mute
 switch to keep the microphone muted through a restart.
 An **unavailable** indicator blocks use. Do not retry uncertain actions.
-Keep all other rooms and the phone independent. Admit one household
-generation only. Rate refusal must end it automatically without retry or
+Keep all other rooms and the phone independent. Admit one interaction
+per speaker at a time. Rate refusal must end it automatically without retry or
 replay. Stop the trial and verify handback. Require genuine opted-in phone
 overlap with uninterrupted independent use before claiming measured success.
 
@@ -127,6 +128,54 @@ The ha, bridge, deployment, reports and combined selectors require the
 corresponding test_experiment_<mode> module and exact cases in
 experiment_harness.CASES. Missing modules or cases are errors.
 
+## Speaker inventory
+
+Only the living room is enrolled. The HA adapter and deployment checker
+both read the packaged [speaker inventory](../../../lib/voice-satellites.json).
+Each opted-in row names a reserved IP and an exact HA area in
+`interruptibleArea`. An IP-only reservation keeps ordinary Assist.
+Each configured address has its own controller, controls, generation
+counter and handback. Unknown addresses retain ordinary Assist.
+
+The broker and daemon independently load the private device list. Each
+row binds one unique satellite entity to one unique device and its area.
+An address alone never grants access. Standby occupies only that speaker's
+slot. A second room may use the same generation number. Every interaction
+gets a fresh Mentat session with household permissions. Neither device
+identity nor room membership establishes who is speaking. Phone sessions
+retain their existing credentials and public handler.
+
+Preflight publishes one generation only after all speakers pass. HA
+matches the device, satellite and area to a verified entry before
+opening that speaker's report. Each speaker retains its own recovery
+history. Keep inventory keys stable across upgrades.
+
+R7 exercises two synthetic speakers. A second physical installation
+still needs an in-room check that a shared wake produces one action and
+that separate conversations can overlap a live phone call. The wake
+arbiter can combine two detections of the same word within one second.
+
+## Personal desktop calls
+
+Gnomon is a candidate for a personal client. The offline test covers
+session creation and isolation only. No desktop client is installed by
+this configuration.
+
+- Start a call only on an explicit user action. Use the desktop's default
+  PipeWire microphone and output, show capture state, and release both
+  on hangup. Gnomon's WirePlumber configuration hides the Katana loopback
+  source so the webcam microphone can serve as the default.
+- Use the same tailnet `POST /v1/voice/token` route as the phone.
+  Request a fresh room for each call. The pinned Mentat issuer generates
+  `android-` room names and the personal worker checks that prefix. Keep
+  the returned room unchanged. Never add a desktop to the HA device list.
+- Send only the local time zone as optional call context. Keep the grant
+  in memory. No signing key or speech provider credential belongs on the
+  desktop.
+- Before enabling simultaneous phone and desktop use, increase the
+  preflight budget by one personal call. The current deployment covers
+  one personal call plus the enrolled speakers.
+
 ## Ownership and admission
 
 Ultraviolet enables persistent standby after verification. Each wake starts
@@ -150,8 +199,10 @@ Missing, placeholder or rotated credentials invalidate readiness.
 On broker.sock read exactly four big-endian length bytes, check frame_size
 before allocating, then read exactly that many bytes (at most 65536).
 Envelope uses compact UTF-8 JSON [1,generation,kind,payload], declaration
-order, canonical UUIDs and base64 PCM. Both peers negotiate Hello(house-v1)
-before Health or Start. Close on bad input, stale generation, overflow,
+order, canonical UUIDs and base64 PCM. HA sends DeviceHello with house-v1,
+satellite, device and area. The broker reserves the exact binding before
+echoing DeviceHello and sending Health. Start must match the same binding.
+Close on bad input, stale generation, overflow,
 deadline or EOF. Limit each audio queue to 50 frames. One SessionPorts
 pair per generation implements the existing Room and Worker callbacks.
 
@@ -187,9 +238,10 @@ teardown or EOF. Never reuse a binding or infer authority from dispatch.
 
 ## Private records
 
-Use report_contract.dump_report and load_report for version 1 at
-/var/lib/living-room-voice/report.json, owner-only with restricted reader
-access. Cap at 4 MiB and 256 attempts. Expire within seven days even when
+Use report_contract.dump_report and load_report for version 1 in
+/var/lib/living-room-voice. Keep `report.json` for the living room and
+`report-<speaker>.json` for additional speakers, each with owner-only
+access. Cap each at 4 MiB and 256 attempts. Expire within seven days even when
 idle. Preserve sequence high water, lost history and safety failures across
 cleanup and restarts. Deployment digests are SHA-256 over checked effective
 configuration, device binding, endpoints and style. Never expose private

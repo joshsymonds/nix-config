@@ -16,7 +16,7 @@ class Classification(unittest.TestCase):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.now = 100
         self.enterContext(patch.multiple(
-            d, READY=root / "ready", SYSTEM=root, REVISIONS=root / "revisions",
+            d, READY=root / "ready", CURRENT=root / "current", SYSTEM=root, REVISIONS=root / "revisions",
             REPORT=root / "private/report.json", time=SimpleNamespace(time=lambda: self.now)))
         self.binding = SimpleNamespace(satellite="test-satellite", device="private-device", area="room")
         self.deployment = d.deployment(
@@ -24,7 +24,7 @@ class Classification(unittest.TestCase):
             endpoints=dict(house=True), style=dict(short=True), firmware="2026.11.2",
             project="26.11.0-2", ha="2026.12.0", api="1.19", voice="sEvGe9OwdHzYMnAxOHZM")
         d.REVISIONS.write_text("a"*40 + "\n" + "b"*40)
-        d.READY.write_text(json.dumps([str(root.resolve()), asdict(self.deployment)]))
+        d.READY.write_text(json.dumps([str(root.resolve()), {d.PRIMARY: asdict(self.deployment)}]))
 
     def snapshot(self):
         return d.snapshot(d.REPORT, os.geteuid())
@@ -39,6 +39,54 @@ class Classification(unittest.TestCase):
                 self.assertTrue(line.startswith(
                     f"{background} corrections={count} controls={count} "), line)
             self.assertEqual(d.REPORT.read_bytes(), data)
+
+    def test_recovery_and_expiry_are_per_speaker(self):
+        kitchen = SimpleNamespace(satellite="other-satellite", device="other-device", area="k")
+        other = d.deployment(
+            "a"*40, "b"*40, config=dict(enabled=True), device=vars(kitchen),
+            endpoints=dict(house=True), style=dict(short=True), firmware="2026.11.2",
+            project="26.11.0-2", ha="2026.12.0", api="1.19", voice="sEvGe9OwdHzYMnAxOHZM")
+        observed = {d.PRIMARY: self.deployment, "kitchen": other}
+        d.publish(observed, observed)
+        private = d.read_private
+        with (patch.object(d, "read_private", side_effect=lambda path, owner: private(path, os.geteuid())),
+              patch("grp.getgrnam", return_value=SimpleNamespace(gr_gid=os.getgid())),
+              patch.object(d.os, "chown")):
+            self.assertEqual(d.running(self.now, "kitchen"), other)
+            d.authorize()
+        with self.assertRaises(PermissionError):
+            d.check_ready(SimpleNamespace(**{**vars(kitchen), "area": "room"}))
+        primary, first = d.begin_trial(self.binding)
+        secondary, second = d.begin_trial(kitchen)
+        self.assertEqual((first, second), (1, 1))
+        self.assertEqual(primary.path, d.REPORT)
+        self.assertEqual(secondary.path.name, "report-kitchen.json")
+        primary.feedback(first, "late-stop")
+        before = d.REPORT.read_bytes()
+        secondary.review(second, verified_owner=True, restored=False)
+        with self.assertRaises(PermissionError):
+            d.check_ready(kitchen)
+        self.assertEqual(d.check_ready(kitchen, persistent=True), other)
+        secondary.review(second, missed_mute=True)
+        with self.assertRaises(PermissionError):
+            d.begin_trial(kitchen, rehearsed=True)
+        self.assertEqual(d.REPORT.read_bytes(), before)
+        self.assertEqual(d.check_ready(self.binding), self.deployment)
+        self.now += r.RETENTION + 1
+        d.expire_reports()
+        for store, failed in ((primary, False), (secondary, True)):
+            report = d.snapshot(store.path, os.geteuid())
+            self.assertEqual(report.attempts, ())
+            self.assertEqual(report.high_water, 1)
+            self.assertIs(report.safety_failure, failed)
+        with self.assertRaises(PermissionError):
+            d.check_ready(kitchen, persistent=True)
+        self.assertEqual(d.begin_trial(self.binding)[1], 2)
+        with self.assertRaises(PermissionError):
+            d.publish(observed, {d.PRIMARY: self.deployment})
+        self.assertFalse(d.CURRENT.exists())
+        with self.assertRaises(ValueError):
+            d.report_path("../kitchen")
 
     def test_ha_trial_classification_reaches_both_scorers(self):
         expected = []

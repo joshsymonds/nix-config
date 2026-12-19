@@ -12,13 +12,13 @@ from homeassistant.core import Context
 from homeassistant.helpers import area_registry, device_registry
 
 from voice_adapter import create_adapter
-from voice_adapter.admission import Admission, Lifecycle, LocalVerifier, _ROUTE
+from voice_adapter.admission import Admission, Lifecycle, LocalVerifier, SPEAKERS, route_key
 from voice_adapter.ports import Binding, Disabled, Limits, Owner, Turn
 from voice_adapter.routing import HomeAssistantServices
 from voice_adapter.transport import DeviceSink
 from voice_experiment import bridge, diagnostics
 from voice_experiment.contract import (
-    Activity, BROKER, Health, WINDOW_SECONDS, decode, frame_size, negotiate,
+    Activity, BROKER, DeviceHello, Health, WINDOW_SECONDS, decode, frame_size, negotiate,
 )
 
 LIMITS = Limits()
@@ -115,7 +115,10 @@ class Playback(DeviceSink):
 
 
 class Controller:
-    def __init__(self, hass, clock=None, channel=Channel, connect=None, *, persistent=False):
+    def __init__(self, hass, clock=None, channel=Channel, connect=None, *, address, persistent=False):
+        self.address = address
+        self.key = route_key(address)
+        self.area_name = SPEAKERS[address]
         self.hass, self.clock = hass, clock or hass.loop.time
         self.channel, self.connect = channel, connect
         self.activity = Activity.OFF
@@ -124,7 +127,7 @@ class Controller:
         self.persistent = self.automatic = persistent
         self.retry = None
         self.inspecting = False
-        route = hass.data.get(_ROUTE)
+        route = hass.data.get(self.key)
         self.generation = (route.generation or 0) if route else 0
 
     def schedule(self, delay=1):
@@ -171,7 +174,7 @@ class Controller:
         # A silent local arm/detach is safe before the broker comes up.
         if self.run or self.inspecting:
             return
-        if self.recovered and self.hass.data.get(_ROUTE) is self.recovered:
+        if self.recovered and self.hass.data.get(self.key) is self.recovered:
             try:
                 if self.recovered._owned() and not self.recovered.failed:
                     return
@@ -262,14 +265,14 @@ class Interaction:
         self.controller.show(activity)
 
     def resolve(self, generation):
-        route = self.hass.data[_ROUTE]
+        route = self.hass.data[self.controller.key]
         sat = route.sat
         entry = sat.config_entry
         data = entry.runtime_data
         device, = device_registry.async_entries_for_config_entry(
             device_registry.async_get(self.hass), entry.entry_id)
         area = area_registry.async_get(self.hass).async_get_area(device.area_id)
-        require(area and area.name == "Living Room" and route._owned())
+        require(area and area.name == self.controller.area_name and route._owned())
         return Binding(self.hass, sat.entity_id, device.id, device.area_id, entry.entry_id,
                        entry.unique_id, data.client, route.owner, data.api_version,
                        data.device_info, generation)
@@ -292,7 +295,8 @@ class Interaction:
         await self.verify(binding, deadline)
         if not local:
             await self.channel.open()
-            await negotiate(self.channel, generation + 1, deadline)
+            hello = DeviceHello(satellite=binding.satellite, device=binding.device, area=binding.area)
+            await negotiate(self.channel, generation + 1, deadline, hello=hello)
             health = (await self.channel.receive(generation + 1, deadline)).message
             require(health == Health(True, True) and self.live)
             self.channel.negotiated = True
@@ -321,7 +325,7 @@ class Interaction:
         store.review(sequence, verified_owner=True, restored=restored)
 
     def select(self):
-        self.route = self.hass.data[_ROUTE]
+        self.route = self.hass.data[self.controller.key]
         sat = self.route.sat
         self.words = tuple(sat._satellite_config.active_wake_words)
         self.pipelines = selectors(sat)

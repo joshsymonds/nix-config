@@ -25,6 +25,7 @@ in {
   voice-experiment-check = package "voice-experiment-check" "diagnostics,check,acoustics" ''
     ln -s ${python3} "$out/env"
     cp ${src}/{credentials,preflight}.py .
+    cp ${../../lib/voice-satellites.json} speakers.json
     mkdir "$out/voice"
     touch "$out/voice/__init__.py"
     cp ${mentat}/voice/house_{contract,rooms,responses,channel,ports}.py "$out/voice/"

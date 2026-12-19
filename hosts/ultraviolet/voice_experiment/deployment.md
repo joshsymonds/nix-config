@@ -41,13 +41,24 @@ Privately retain the generation number, release commit, both selected
 pipeline IDs and names, local intent flags, provider options and voice
 overrides, and an encrypted HA backup. Never put registry exports, tokens
 or a device binding in the repository. Use the existing authenticated HA
-admin session and registry to identify the single ESPHome entry at
-172.31.0.83, its device ID, area ID and assist_satellite entity. Install
+admin session and registry to identify each opted-in ESPHome entry,
+its device ID, area ID and assist_satellite entity. The current inventory
+contains only the living room at 172.31.0.83. Install
 `/persist/etc/living-room-voice/devices.json` as a root-controlled JSON list
-of one object with exactly the string keys device, area and satellite.
+with one object per speaker and exactly the string keys device, area and
+satellite. Each satellite and device must be unique. List order is irrelevant.
 Impermanence mounts this file at `/etc/living-room-voice/devices.json`.
 Preserve the existing binding during migration. The host sets root:voice-channel
 0440 at activation. Never put a token in the persisted directory.
+
+For a new room, reserve its address in `lib/voice-satellites.json`.
+Use a stable lowercase key with digits or hyphens between words. Leave
+out `interruptibleArea` until enrollment. For enrollment set it to the
+exact HA area name and add the matching private binding in the same
+maintenance window. Each opted-in speaker needs a distinct address and
+area name. Check both English selectors for each entry. A missing or
+unexpected binding blocks publication for the whole generation. Inspect
+`speaker_1_`, `speaker_2_` and subsequent checks in public inventory order.
 
 The root oneshot `living-room-voice-preflight.service` uses systemd
 LoadCredential to read the existing hass-cli token. It runs at boot and
@@ -55,7 +66,7 @@ configuration switch. It waits for local readiness and publishes only
 after all required checks pass. Inspect the unit journal for the current
 commit and `publication ok`. To refresh verification after a repair or for
 a fresh result reading, run `sudo systemctl start living-room-voice-preflight`
-with the switch off and the satellite idle. For manual verification use
+with all switches off and satellites idle. For manual verification use
 `sudo systemd-run --pipe --wait --collect -p LoadCredential=ha-token:/home/joshsymonds/.config/home-assistant/token /run/current-system/sw/bin/voice-deployment verify`.
 Older disabled generations read a temporary root-only 0400 token at
 `/etc/living-room-voice/token`. Remove that file immediately after use.
@@ -78,7 +89,9 @@ Never change the global preferred pipeline.
 
 Require a matching [voice lookup](https://elevenlabs.io/docs/api-reference/voices/get)
 and check `current-concurrent-requests` and `maximum-concurrent-requests`.
-Both must be nonnegative decimal counts with at least two spare requests.
+Both must be nonnegative decimal counts. The displayed `speech slots required`
+is one per opted-in speaker plus one for the phone. Require two spare
+requests today and three when a second speaker joins.
 Partial, malformed, contradictory or insufficient counts stop release
 without fallback. Only if both are absent, require a fresh authenticated
 [GET /v1/user/subscription](https://elevenlabs.io/docs/api-reference/user/subscription/get)
@@ -86,12 +99,12 @@ returning HTTP 200, tier `creator` and status `active`. The provider's
 [concurrency table](https://elevenlabs.io/docs/overview/models#concurrency-and-priority)
 gives a conservative Creator budget of five standard API requests for
 `eleven_v4_turbo` synthesis and fifteen realtime STT streams for
-`scribe_v3_live`. Both pinned profiles need one of each. Require at least
-two of each, without applying the higher Flash allowance. Stop on any
+`scribe_v3_live`. Require the displayed number of slots for both TTS
+and STT without applying the higher Flash allowance. Stop on any
 contrary or ambiguous account limit or HTTP 429 from either endpoint. Reject other tiers, inactive,
 malformed or unavailable evidence. Any reported counts must still pass.
 With no counts, `entitlement ok` allows `concurrency unknown` only.
-Current usage remains unknown and two free slots are never guaranteed.
+Current usage remains unknown and free slots are never guaranteed.
 Require zero exit and all other checks to pass before staging.
 
 After a clean baseline, switch to the reviewed Ultraviolet configuration.
@@ -102,7 +115,7 @@ with verified handback and publication before trying the control. On failure kee
 restore the protected disabled generation. Stop on an unknown required
 check, stale revision or dependency failure. Do not work around an unavailable
 control. Check speech and phone overlap only in person after authorization.
-Admit only one household interaction at a time. Expect ready between wakes.
+Admit only one interaction per speaker at a time. Expect ready between wakes.
 On rate or concurrency refusal require automatic household teardown,
 no retry or replay, released capture and ordinary verified Assist handback.
 Stop the trial, leave the phone alone and keep the control off. Claim

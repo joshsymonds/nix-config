@@ -216,7 +216,7 @@ class Reports(unittest.TestCase):
         with (patch.multiple(d, SYSTEM=self.path.parent, CURRENT=current,
                              REVISIONS=revisions, read_private=private),
               patch.object(d.time, "time", return_value=100)):
-            d.publish(DEPLOY, replace(DEPLOY))
+            d.publish({d.PRIMARY: DEPLOY}, {d.PRIMARY: replace(DEPLOY)})
             self.assertEqual(d.running(100), DEPLOY)
             with self.assertRaises(ValueError):
                 d.running(401)
@@ -224,7 +224,7 @@ class Reports(unittest.TestCase):
             with self.assertRaises(PermissionError):
                 d.running(100)
             with self.assertRaises(PermissionError):
-                d.publish(DEPLOY, replace(DEPLOY, config_digest="d"*64))
+                d.publish({d.PRIMARY: DEPLOY}, {d.PRIMARY: replace(DEPLOY, config_digest="d"*64)})
             self.assertFalse(current.exists())
         self.path.write_bytes(b'{"version":1,' + data[1:])
         self.assertEqual(read()[0], "pending")

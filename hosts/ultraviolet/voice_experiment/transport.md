@@ -22,7 +22,9 @@ routing, output and handback.
 ## Callback order
 
 1. Admission consumes the exact verified command once within its startup
-   deadline. Both sides exchange Hello, then HA sends Start. All messages
+   deadline. The shared broker listener exchanges DeviceHello before
+   standby and checks the same device again on Start. The isolated
+   pre-bound Broker.accept test path uses Hello. All messages
    use the canonical versioned Envelope with a four-byte big-endian length
    bounded at 65536 bytes. The broker checks generation and binding before
    issuing the original HouseRooms grant.

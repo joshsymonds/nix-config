@@ -1,13 +1,15 @@
-"""One HA-owned living room route with independent interactions."""
+"""One independent HA controller for each explicitly configured speaker."""
+import asyncio
+
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.helpers.discovery import async_load_platform
 from homeassistant.helpers.entity import Entity
+from voice_adapter.admission import SPEAKERS
 from voice_experiment.contract import Activity
 
 from .lifecycle import Controller
 
 DOMAIN = "living_room_voice"
-SWITCH = "Living Room Interruptible Voice"
 INITIAL = Activity.OFF
 
 
@@ -15,14 +17,18 @@ async def async_setup(hass, config):
     if DOMAIN not in config:
         return False
     if previous := hass.data.get(DOMAIN):
-        await previous.off()
+        await asyncio.gather(*(controller.off() for controller in previous.values()))
         return True
-    controller = hass.data[DOMAIN] = Controller(
-        hass, persistent=(config[DOMAIN] or {}).get("persistent") is True)
-    controller.schedule()
+    persistent = (config[DOMAIN] or {}).get("persistent") is True
+    controllers = hass.data[DOMAIN] = {
+        address: Controller(hass, address=address, persistent=persistent)
+        for address in SPEAKERS
+    }
+    for controller in controllers.values():
+        controller.schedule()
 
     async def shutdown(event):
-        await controller.off()
+        await asyncio.gather(*(controller.off() for controller in controllers.values()))
 
     hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, shutdown)
     for platform in ("switch", "sensor", "button"):
@@ -35,7 +41,7 @@ class Control(Entity):
 
     def __init__(self, controller, suffix=""):
         self.controller = controller
-        self._attr_name = (SWITCH + " " + suffix).strip()
+        self._attr_name = f"{controller.area_name} Interruptible Voice {suffix}".strip()
 
     async def async_added_to_hass(self):
         listeners = self.controller.listeners

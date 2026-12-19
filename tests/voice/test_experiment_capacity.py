@@ -33,6 +33,9 @@ def voice(**kwargs):
 
 
 class Capacity(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch.dict(checker.SPEAKERS, {"living-room": {}}, clear=True))
+
     def verify(self, *responses, key=KEY):
         output = io.StringIO()
         release = dict(enable=False, config="a"*40, mentat="b"*40)
@@ -72,6 +75,21 @@ class Capacity(unittest.TestCase):
                 self.assertEqual(code, 0 if sufficient else 1)
                 self.assertIn("concurrency ok" if sufficient else "concurrency mismatch", output)
                 self.assertNotIn("entitlement", output)
+
+    def test_phone_and_multiple_speakers_require_full_headroom(self):
+        checker.SPEAKERS["kitchen"] = {}
+        for free in (2, 3):
+            code, output = self.verify(voice(current=str(5 - free), maximum="5"))
+            self.assertEqual(code, 0 if free == 3 else 1)
+            self.assertIn("speech slots required 3", output)
+        for field in ("tts_concurrency_limit", "realtime_stt_concurrency_limit"):
+            code, _ = self.verify(voice(), response({**CREATOR, field: 2}))
+            self.assertEqual(code, 1)
+        code, output = self.verify(voice(), response(CREATOR))
+        self.assertEqual(code, 0)
+        self.assertIn("concurrency unknown", output)
+        checker.SPEAKERS.update({name: {} for name in ("office", "bedroom", "den")})
+        self.assertEqual(self.verify(voice(), response(CREATOR))[0], 1)
 
     def test_provider_rejects_unusable_subscription(self):
         for account in (TimeoutError(), response(CREATOR, 403), response(CREATOR, 429), response(b"{"), response([]),

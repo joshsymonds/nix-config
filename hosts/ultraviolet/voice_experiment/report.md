@@ -123,8 +123,14 @@ and review for separate phone and exercise observations. Mark only the
 second-room simulation simulated. Record spoken, voice_match and concise
 after hearing both endpoints. No text field is accepted.
 
-The HA owner writes /var/lib/living-room-voice/report.json in a private
-0700 directory. The snapshot is 0600, limited to 4 MiB and 256 attempts.
+The HA owner keeps `/var/lib/living-room-voice/report.json` for the
+living room. Additional speakers use `report-<inventory-key>.json`
+in the same private 0700 directory. Each snapshot is 0600, limited to
+4 MiB and 256 attempts. Keep each public inventory key stable to retain
+its history. Use `voice-results R8 <inventory-key>` or
+`voice-results experimental-R10 <inventory-key>` after fresh preflight.
+Omitting the key selects the living room. Each result checks only that
+speaker's deployment and report. Cleanup covers retired speakers too.
 The Ultraviolet timer trims even while idle, slightly early to cover its
 minute interval. Readers reject expired evidence independently. For explicit
 cleanup run the installed checker Python with its output root on PYTHONPATH

@@ -5,12 +5,14 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
-from unittest.mock import Mock, patch
+from types import SimpleNamespace
+from unittest.mock import patch
 from uuid import UUID
 
 from experiment_harness import BROKER, CHECKER, CONNECTOR, EXPERIMENT
 from test_experiment_capacity import Capacity as Capacity
 from voice import house_contract as house
+from voice_experiment import diagnostics as d
 from voice_experiment.contract import daemon_bootstrap
 
 
@@ -158,7 +160,13 @@ class Deployment(unittest.TestCase):
             self.assertFalse((root / "house-secret").exists())
             self.assertEqual((root / "keys").read_bytes(), PHONE)
 
-    def test_preflight_rejects_mismatch_and_second_device(self):
+    def registry_fixture(self):
+        public = Path("lib/voice-satellites.json").read_bytes()
+        self.assertEqual((CHECKER / "voice_experiment/speakers.json").read_bytes(), public)
+        self.assertEqual((ADAPTER / "lib/python3.14/site-packages/voice_adapter/speakers.json").read_bytes(), public)
+        self.enterContext(patch.dict(preflight.SPEAKERS, {
+            "living-room": dict(ip="172.31.0.83", interruptibleArea="Living Room")
+        }, clear=True))
         sat = "assist_satellite.synthetic"
         target = dict(device="d", satellite=sat, area="area")
         entries = [dict(entry_id=k, domain=k, data=data) for k, data in {
@@ -176,6 +184,7 @@ class Deployment(unittest.TestCase):
                       sw_version="26.11.0-2 (ESPHome 2026.11.2)")
         states = {sat: "idle", "select.a": "preferred", "select.b": "English 2"}
         api = {
+            "config/area_registry/list": [dict(area_id="area", name="Living Room")],
             "config/device_registry/list": [device],
             "config/entity_registry/list": [
                 dict(entity_id=name, unique_id="id-" + key, device_id="d", config_entry_id="esphome")
@@ -188,6 +197,60 @@ class Deployment(unittest.TestCase):
             "assist_satellite/get_configuration": dict(active_wake_words=["hey_google"]),
             "assist_pipeline/pipeline/list": dict(preferred_pipeline="p", pipelines=[pipeline, other]),
         }
+
+        return api, entries, target, device, other, pipeline
+
+    def test_two_room_preflight_binds_each_registry_entry(self):
+        api, entries, target, device, _, _ = self.registry_fixture()
+        preflight.SPEAKERS["kitchen"] = dict(ip="192.0.2.45", interruptibleArea="Kitchen")
+        second = dict(device="d2", satellite="assist_satellite.kitchen", area="k")
+        kitchen = dict(device, id="d2", config_entries=["kitchen-esp"], area_id="k")
+        entries.append(dict(entry_id="kitchen-esp", domain="esphome",
+                            data=dict(entries[0]["data"], host="192.0.2.45")))
+        api["config_entries/get"].append(dict(entries[-1], state="loaded"))
+        api["config/area_registry/list"].append(dict(area_id="k", name="Kitchen"))
+        api["config/device_registry/list"].append(kitchen)
+        for name, key, state in ((second["satellite"], "sat", "idle"),
+                                 ("select.c", "pipeline", "preferred"),
+                                 ("select.d", "pipeline_2", "English 2")):
+            api["config/entity_registry/list"].append(dict(
+                entity_id=name, unique_id="kitchen-" + key, device_id="d2", config_entry_id="kitchen-esp"))
+            api["get_states"].append(dict(entity_id=name, state=state, attributes={}))
+        for key, speaker in preflight.SPEAKERS.items():
+            attrs = dict(friendly_name=speaker["interruptibleArea"] + " Interruptible Voice",
+                         capturing=False, recovery_verified=True, api_version="1.19")
+            api["get_states"].append(dict(entity_id="switch." + key.replace("-", "_"),
+                                          state="off", attributes=attrs))
+        wakes = {row["satellite"]: ["hey_google"] for row in (target, second)}
+        def call(kind, **kw):
+            if kind == "assist_satellite/get_configuration":
+                return dict(active_wake_words=wakes[kw["entity_id"]])
+            return api[kind]
+
+        observations = {}
+        def check():
+            return preflight.observe_ha(call, entries, [second, target], True, observations)
+
+        self.assertTrue(all(check().values()))
+        self.assertEqual(observations["living-room"]["device"], target)
+        self.assertEqual(observations["kitchen"]["device"], second)
+        self.assert_publication([second, target], observations)
+        for row, changes, failed in (
+                (kitchen, dict(area_id="area"), "allowlist"),
+                (kitchen, dict(sw_version="26.11.0-1 (ESPHome 2026.11.2)"), "firmware"),
+                (attrs, dict(capturing=True), "no_capture"),
+                (attrs, dict(recovery_verified=False), "handback"),
+                (api["config/entity_registry/list"][-1], dict(config_entry_id="esphome"), "english_2"),
+                (wakes, {second["satellite"]: []}, "verifier")):
+            with self.subTest(failed=failed), patch.dict(row, changes):
+                self.assertEqual([key for key, passed in check().items() if not passed],
+                                 ["speaker_2_" + failed])
+        for invalid in ([target], [target, target], [target, dict(second, device="d")]):
+            with self.assertRaises(ValueError):
+                preflight.inventory(invalid)
+
+    def test_preflight_rejects_mismatch_and_second_device(self):
+        api, entries, target, device, other, pipeline = self.registry_fixture()
 
         def check():
             return preflight.observe_ha(lambda kind, **kw: api[kind], entries, [target], False)
@@ -212,45 +275,7 @@ class Deployment(unittest.TestCase):
         self.assertIsNone(observe()["api"])
         control["attributes"]["api_version"] = "1.19"
         self.assertTrue(all(observe().values()))
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            current = root / "current"
-            active = root / "active"
-            release = json.loads(self.config["release"])
-            (root / "devices.json").write_text(json.dumps([target]))
-            (root / "release.json").write_text(json.dumps(release))
-            active.write_text(json.dumps(release))
-            current.write_text("previous")
-            diagnostics = Mock()
-            diagnostics.deployment.side_effect = lambda *args, **kwargs: (args, kwargs)
-
-            def compare(expected, observed):
-                if expected != observed:
-                    raise PermissionError
-                current.write_text("verified")
-
-            diagnostics.publish.side_effect = compare
-
-            def inspect(release, probe, values):
-                values.update(observations)
-                return {"provider": True if probe else None}
-
-            with (patch.multiple(preflight, CURRENT=current, ACTIVE=active, ETC=root,
-                                 publisher=lambda: diagnostics, status=inspect),
-                  patch.object(preflight.sys, "argv", ["voice-deployment", "status"])):
-                self.assertEqual(preflight.main(), 0)
-                self.assertEqual(current.read_text(), "previous")
-                diagnostics.publish.assert_not_called()
-                preflight.sys.argv[1] = "preflight"
-                self.assertEqual(preflight.main(), 0)
-                self.assertEqual(current.read_text(), "verified")
-                observations["device"]["area"] = "other"
-                self.assertEqual(preflight.main(), 1)
-                self.assertFalse(current.exists())
-                current.write_text("stale")
-                with patch.object(preflight, "publisher", return_value=object()):
-                    self.assertEqual(preflight.main(), 1)
-                self.assertFalse(current.exists())
+        self.assert_publication([target], observations)
         api["get_states"].pop()
         other["tts_voice"] = "wrong"
         self.assertFalse(check()["english_2"])
@@ -259,6 +284,52 @@ class Deployment(unittest.TestCase):
         api["config/device_registry/list"].append(dict(device, id="foreign"))
         with self.assertRaises(ValueError):
             check()
+
+    def assert_publication(self, allowed, observations):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            current, ready = root / "current", root / "ready"
+            active = root / "release.json"
+            release = dict(json.loads(self.config["release"]), config="a"*40)
+            (root / "devices.json").write_text(json.dumps(allowed))
+            active.write_text(json.dumps(release))
+            revisions = root / "revisions"
+            revisions.write_text(release["config"] + "\n" + release["mentat"])
+            current.write_text("previous")
+            read = d.read_private
+
+            def private(path, owner):
+                return read(path, os.geteuid() if path == current else owner)
+
+            def inspect(release, probe, values):
+                values.update(observations)
+                return {"provider": True if probe else None}
+
+            with (patch.multiple(preflight, CURRENT=current, ACTIVE=active, ETC=root,
+                                 publisher=lambda: d, status=inspect),
+                  patch.multiple(d, CURRENT=current, READY=ready, REVISIONS=revisions,
+                                 REPORT=root / "private/report.json", SYSTEM=root, read_private=private),
+                  patch("grp.getgrnam", return_value=SimpleNamespace(gr_gid=os.getgid())),
+                  patch.object(d.os, "chown"),
+                  patch.object(preflight.sys, "argv", ["voice-deployment", "status"])):
+                self.assertEqual(preflight.command(), 0)
+                self.assertEqual(current.read_text(), "previous")
+                self.assertFalse(ready.exists())
+                preflight.sys.argv[1] = "preflight"
+                self.assertEqual(preflight.command(), 0)
+                for name, values in observations.items():
+                    binding = SimpleNamespace(**values["device"])
+                    self.assertEqual(d.ready_record(binding, persistent=True),
+                                     (name, d.running(int(d.time.time()), name)))
+                # Change one observed area between registry checks and publication.
+                with patch.dict(observations[next(reversed(observations))]["device"], area="other"):
+                    self.assertEqual(preflight.command(), 1)
+                self.assertFalse(current.exists())
+                self.assertFalse(ready.exists())
+                current.write_text("stale")
+                with patch.object(preflight, "publisher", return_value=object()):
+                    self.assertEqual(preflight.main(), 1)
+                self.assertFalse(current.exists())
 
     def test_disabled_startup_and_generation_restore(self):
         self.assertIn("BindsTo=mentatd.service livekit.service home-assistant.service podman-voice-support.service",

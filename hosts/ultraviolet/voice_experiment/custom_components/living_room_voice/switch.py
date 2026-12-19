@@ -1,6 +1,5 @@
 from homeassistant.components.switch import SwitchEntity
 
-from voice_adapter.admission import _ROUTE
 from voice_experiment.contract import Activity
 
 from . import Control, DOMAIN
@@ -14,7 +13,7 @@ class OptIn(Control, SwitchEntity):
 
     @property
     def extra_state_attributes(self):
-        route = self.controller.hass.data.get(_ROUTE)
+        route = self.controller.hass.data.get(self.controller.key)
         api = route.sat.cli.api_version if route else None
         return {
             "api_version": f"{api.major}.{api.minor}" if api else None,
@@ -42,4 +41,4 @@ class OptIn(Control, SwitchEntity):
 
 
 async def async_setup_platform(hass, config, async_add_entities, discovery_info=None):
-    async_add_entities([OptIn(hass.data[DOMAIN])])
+    async_add_entities([OptIn(controller) for controller in hass.data[DOMAIN].values()])

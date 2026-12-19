@@ -61,11 +61,8 @@
     };
     # Home Assistant Voice PE satellites, on Wi-Fi and DHCP-reserved in UniFi. HA's esphome
     # integration reaches them on 6053 (encrypted API).
-    voice = {
-      living-room = {
-        ip = "172.31.0.83";
-      };
-    };
+    # A reservation alone does not opt a device into interruptible voice.
+    voice = builtins.fromJSON (builtins.readFile ./voice-satellites.json);
   };
 
   # Managed hosts

@@ -3,9 +3,9 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 unset PYTHONOPTIMIZE
 export PYTHONNOUSERSITE=1 PYTHONPATH=hosts/ultraviolet
-[[ $# == 1 ]]
+[[ $# == 1 || ( $# == 2 && ( $1 == R8 || $1 == experimental-R10 ) ) ]]
 case "$1" in
-    R8|experimental-R10) exec python3 -B -m voice_experiment.check "$1" ;;
+    R8|experimental-R10) exec python3 -B -m voice_experiment.check "$@" ;;
     R10) exec python3 -B -m voice_probe check ;;
     R7|R9)
         if [[ $1 == R7 ]]; then
@@ -14,11 +14,12 @@ case "$1" in
                 /^PASS verifier_startup_and_hey_google / { startup++ }
                 /^PASS verifier_ctc_boundary_and_margin / { margin++ }
                 /^PASS verifier_timeout_and_error_rejection / { rejection++ }
+                /^PASS verifier_shared_wake / { arbitration++ }
                 /^home_assistant.py passed$/ { pipeline++ }
                 /^Media sentence and script checks passed$/ { media++ }
                 /^All seven HA checks passed with zero skips$/ { ha++ }
                 END {
-                    if (startup != 1 || margin != 1 || rejection != 1 ||
+                    if (startup != 1 || margin != 1 || rejection != 1 || arbitration != 1 ||
                         pipeline != 1 || media != 1 || ha != 1) exit 1
                 }'
             echo "R9 offline replay | HA callbacks, contract, audio, report and rehearsal"

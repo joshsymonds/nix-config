@@ -33,11 +33,29 @@ type Device = Pick<HouseAdmission, 'satellite' | 'device' | 'area'>;
 // dispatch nor a second prelude can install or change the binding.
 export class Admissions {
   private used = new Set<string>();
+  private devices = new Map<string, Device>();
+  private active = new Map<string, HouseAdmission>();
 
-  admit(frame: Buffer, device: Device): HouseAdmission {
-    const { generation, admission: { interactionId: id } } =
+  constructor(devices: Device[]) {
+    if (!Array.isArray(devices) || !devices.length) throw Error('empty allowlist');
+    const ids = new Set<string>();
+    for (const { satellite, device, area, ...extra } of devices) {
+      if (Object.keys(extra).length || [satellite, device, area].some(
+        v => typeof v !== 'string' || !v || v.trim() !== v || /[\p{C}\p{Z}]/u.test(v.replaceAll(' ', ''))
+      ) || this.devices.has(satellite) || ids.has(device)) throw Error('invalid allowlist');
+      ids.add(device);
+      this.devices.set(satellite, { satellite, device, area });
+    }
+  }
+
+  get capacity() { return this.devices.size; }
+
+  admit(frame: Buffer): HouseAdmission {
+    const { generation, admission: { interactionId: id, satellite } } =
       JSON.parse(new TextDecoder('utf8', { fatal: true }).decode(frame.subarray(4)));
     if (this.used.has(id) || this.used.size >= 65536) throw Error('spent');
+    const device = this.devices.get(satellite);
+    if (!device || this.active.has(satellite)) throw Error('unavailable');
     const admission: HouseAdmission = {
       version: 'house-v1', interactionId: id, room: `house-v1-${id}`,
       participant: `adapter-${id}`, sessionId: `voice-house-v1-${id}`,
@@ -46,11 +64,16 @@ export class Admissions {
     };
     bootstrap(frame, { version: 1, generation, admission });
     this.used.add(id);
+    this.active.set(satellite, admission);
     return admission;
+  }
+
+  release(admission: HouseAdmission) {
+    if (this.active.get(admission.satellite) === admission) this.active.delete(admission.satellite);
   }
 }
 
-export async function consume(socket: Socket, admissions: Admissions, device: Device,
+export async function consume(socket: Socket, admissions: Admissions,
                               backend: Backend, tracker: Tracker) {
   let size = 4;
   let header: Buffer | undefined;
@@ -70,9 +93,15 @@ export async function consume(socket: Socket, admissions: Admissions, device: De
         socket.once('readable', ready).once('close', closed).once('end', closed);
       });
     } else if (header) {
-      const trusted = admissions.admit(Buffer.concat([header, bytes]), device);
-      socket.setTimeout(0);
-      return serveHouseChannel(trusted, backend, tracker, socket);
+      const trusted = admissions.admit(Buffer.concat([header, bytes]));
+      try {
+        socket.setTimeout(0);
+        await serveHouseChannel(trusted, backend, tracker, socket);
+        return;
+      } finally {
+        // Hold this device through backend cleanup, including cancelled tools.
+        admissions.release(trusted);
+      }
     } else {
       header = bytes;
       size = bytes.readUInt32BE();
@@ -95,27 +124,36 @@ sys.exit(uid != pwd.getpwnam(sys.argv[1]).pw_uid)
 export function start(backend: Backend, tracker: Tracker) {
   if (!backend || !tracker) throw Error('disabled');
   const path = '/run/living-room-voice/daemon.sock';
-  const admissions = new Admissions();
-  let active: Socket | undefined;
+  const inventory = '/etc/living-room-voice/devices.json';
+  // Invalid household configuration must not prevent phone service startup.
+  let admissions: Admissions;
+  let snapshot: string;
+  try {
+    snapshot = readFileSync(inventory, 'utf8');
+    admissions = new Admissions(JSON.parse(snapshot));
+  } catch {
+    return () => {};
+  }
+  const active = new Set<Socket>();
   const listener = createServer(socket => {
     socket.on('error', () => socket.destroy());
-    if (active) return socket.destroy();
-    active = socket;
+    if (active.size >= admissions.capacity) return socket.destroy();
+    active.add(socket);
     const deadline = setTimeout(() => socket.destroy(), 120000);
     socket.setTimeout(5000, () => socket.destroy());
     void (async () => {
       if (!peer(socket, 'voice-broker')) return;
-      const [device, ...others] = JSON.parse(readFileSync('/etc/living-room-voice/devices.json', 'utf8'));
-      if (!device || others.length) return;
-      await consume(socket, admissions, device, backend, tracker);
+      // A changed or revoked binding needs a fresh service configuration.
+      if (readFileSync(inventory, 'utf8') !== snapshot) return;
+      await consume(socket, admissions, backend, tracker);
     })().catch(() => socket.destroy()).finally(() => {
       clearTimeout(deadline);
       socket.destroy();
-      active = undefined;
+      active.delete(socket);
     });
   });
   const stop = () => {
-    active?.destroy();
+    for (const socket of active) socket.destroy();
     if (listener.listening) listener.close();
   };
   listener.on('error', stop);

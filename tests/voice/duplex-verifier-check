@@ -93,6 +93,55 @@ finally:
 verifier, = started
 assert not verifier._decodes and not verifier._shared and not verifier._pools, "Incomplete shutdown"
 
+# Exercise the installed server and its shared arbiter. Only the acoustic
+# verdict is a double. Neither recording nor real room audio is available.
+import asyncio
+from unittest.mock import AsyncMock, Mock
+from voice.arbitration import Arbiter, ANSWERED_ELSEWHERE, WINDOW
+from voice.protocol import RunStart
+from voice.server import _Run
+from voice.verify import Verdict
+
+async def shared_wake():
+    now = 0.0
+    arbiter = Arbiter(clock=lambda: now)
+    decoding = asyncio.Event()
+
+    async def judge(request, pcm, final):
+        if request.satellite_id == "far" and now == 0:
+            decoding.set()
+            # A clearer detection arrives while the first is still decoding.
+            await asyncio.Event().wait()
+        return Verdict(True, wake_word_audio_ms=1500, hey_google_verified=True)
+
+    decoder = Mock(verify=judge)
+    decoder.knows.return_value = True
+    decoder.wake_word_id.return_value = "hey_google"
+
+    async def hear(name, level):
+        socket = Mock(closed=False, send_json=AsyncMock())
+        run = _Run(decoder, socket, arbiter=arbiter)
+        run.begin(RunStart(satellite_id=name, wake_word_phrase="Hey Google", wake_word_audio_ms=1500))
+        run.audio.feed(bytes([16, 0]) * 16000 + level.to_bytes(2, "little") * 8000)
+        run.audio.close()
+        await run.analyse()
+        socket.send_json.assert_awaited_once()
+        return socket.send_json.await_args.args[0]
+
+    async with asyncio.timeout(3):
+        far = asyncio.create_task(hear("far", 64))
+        await decoding.wait()
+        winner = await hear("near", 6000)
+        loser = await far
+        assert winner["type"] == "wake-word-end" and winner["wake_word_output"]["hey_google_verified"]
+        assert loser["type"] == "wake-word-rejected"
+        assert loser["wake_word_output"]["reason"] == ANSWERED_ELSEWHERE
+        now = WINDOW + 0.1
+        assert (await hear("far", 64))["type"] == "wake-word-end"
+
+asyncio.run(shared_wake())
+print("PASS verifier_shared_wake (clearer speaker wins, next wake independent)")
+
 for name, module in tuple(sys.modules.items()):
     if name == "voice" or name.startswith("voice."):
         path = Path(module.__file__).resolve()
@@ -110,5 +159,5 @@ print("PASS verifier_startup_and_hey_google (started, knows Hey Google, stopped)
 print("PASS verifier_ctc_boundary_and_margin (0.01 accepted, missing margin/loading rejected,"
       " 100 ms tail, 1600 ms scored, 0.70 accepted, 0.71/None/NaN rejected)")
 print("PASS verifier_timeout_and_error_rejection (TimeoutError and RuntimeError rejected)")
-print("3 passed, 0 skipped")
+print("4 passed, 0 skipped")
 PY

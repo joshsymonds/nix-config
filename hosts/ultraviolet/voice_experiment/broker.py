@@ -1,11 +1,11 @@
-"""One pre-authorized generation on a credential-checked Unix stream."""
+"""Independent standby and interaction state for each approved satellite."""
 import asyncio
 from uuid import uuid4
 
 from voice.house_live import open_household_worker
 from voice.house_rooms import HouseRooms
 
-from .contract import (DAEMON, Envelope, Health, Joined, Speaker, Start, Timings, UnixChannel,
+from .contract import (DAEMON, DeviceHello, Envelope, Health, Joined, Speaker, Start, Timings, UnixChannel,
                        check_peer, daemon_bootstrap, negotiate)
 from .room import Loopback, service_token
 from .worker import Relay
@@ -39,6 +39,7 @@ class Broker:
         self.ha_uid, self.daemon_uid = ha_uid, daemon_uid
         self.factory, self.new_id, self.worker_factory = factory, new_id, worker_factory
         self.sleep, self.connector = sleep, connector
+        self.hello = DeviceHello(satellite=binding[0], device=binding[1], area=binding[2])
         self.last = 0
         self.busy = False
 
@@ -49,19 +50,26 @@ class Broker:
         finally:
             await channel.close(self.clock() + 2)
 
-    async def serve(self, channel, generation, deadline, *, negotiated=False):
+    async def serve(self, channel, generation, deadline, *, hello=None):
         if self.busy or type(generation) is not int or generation <= self.last:
             raise PermissionError("stale generation")
-        # Only a credential-checked local peer that completed the handshake
-        # can wait indefinitely for a verified start. No room exists yet.
-        if deadline is None and not negotiated:
-            raise PermissionError("missing admission deadline")
+        # Reserve the slot before acknowledging readiness. A peer cannot
+        # switch devices between standby and the verified Start.
+        if deadline is None:
+            if not hello or hello.generation != generation or hello.message != self.hello:
+                raise PermissionError("missing device handshake")
+        elif hello is not None:
+            raise PermissionError("unexpected device handshake")
         self.busy = True
         self.last = generation
         try:
             async with asyncio.timeout(None if deadline is None else deadline - self.clock()):
-                if not negotiated:
+                if hello is None:
                     await negotiate(channel, generation, deadline)
+                else:
+                    expires = self.clock() + 5
+                    await channel.send(hello, expires)
+                    await channel.send(Envelope(generation, Health(True, True)), expires)
                 start = (await channel.receive(generation, deadline)).message
                 if (type(start) is not Start or (deadline is not None and self.clock() >= deadline) or
                         (start.satellite, start.device, start.area) != self.binding):
@@ -144,12 +152,20 @@ def configured(directory, devices, *, clock, unix_clock, daemon_uid, ha_uid):
     import re
     from .contract import CREDENTIALS
 
-    target, = json.loads(devices.read_bytes())
-    if set(target) != {"satellite", "device", "area"}:
-        raise ValueError("invalid allowlist")
-    binding = tuple(target[k] for k in ("satellite", "device", "area"))
-    if any(type(value) is not str or not value.strip() for value in binding):
-        raise ValueError("invalid binding")
+    targets = json.loads(devices.read_bytes())
+    if type(targets) is not list or not targets:
+        raise ValueError("missing allowlist")
+    bindings = []
+    satellites, ids = set(), set()
+    for target in targets:
+        if type(target) is not dict or set(target) != {"satellite", "device", "area"}:
+            raise ValueError("invalid allowlist")
+        endpoint = DeviceHello(**target)
+        if endpoint.satellite in satellites or endpoint.device in ids:
+            raise ValueError("ambiguous allowlist")
+        satellites.add(endpoint.satellite)
+        ids.add(endpoint.device)
+        bindings.append((endpoint.satellite, endpoint.device, endpoint.area))
     key, secret, speech = [(directory / name).read_text() for name in CREDENTIALS]
     if (not re.fullmatch("house_[a-f0-9]{32}", key)
             or not re.fullmatch("[a-f0-9]{64}", secret)
@@ -157,34 +173,40 @@ def configured(directory, devices, *, clock, unix_clock, daemon_uid, ha_uid):
             or re.search("replace|placeholder|change.?me|example|dummy|your.?key", speech, re.I)):
         raise PermissionError("invalid runtime credentials")
 
-    def eligible(admission):
-        identity = admission.expected
-        return (identity.satellite, identity.device, identity.area) == binding
+    def make_runner(binding):
+        def eligible(admission):
+            identity = admission.expected
+            return (identity.satellite, identity.device, identity.area) == binding
 
-    return start(dict(key=key, secret=secret.encode(), api_key=speech, binding=binding,
-                      clock=clock, unix_clock=unix_clock, daemon_uid=daemon_uid, ha_uid=ha_uid,
-                      eligible=eligible, timing=None))
+        return start(dict(key=key, secret=secret.encode(), api_key=speech, binding=binding,
+                          clock=clock, unix_clock=unix_clock, daemon_uid=daemon_uid, ha_uid=ha_uid,
+                          eligible=eligible, timing=None))
+
+    return {runner.hello: runner for runner in map(make_runner, bindings)}
 
 
-async def listen(runner, path):
+async def listen(runners, path):
     import json
-    from .contract import Hello, decode, frame_size
+    from .contract import decode, frame_size
+
+    # The expected peer is identical for every device. Authenticate it
+    # before reading even the device selector.
+    ha_uid, = {runner.ha_uid for runner in runners.values()}
+    clock = next(iter(runners.values())).clock
 
     async def client(reader, writer):
         try:
-            channel = UnixChannel(reader, writer, runner.ha_uid, runner.clock)
-            deadline = runner.clock() + 5
+            channel = UnixChannel(reader, writer, ha_uid, clock)
             async with asyncio.timeout(5):
                 prefix = await reader.readexactly(4)
                 body = await reader.readexactly(frame_size(prefix))
                 generation = json.loads(body)[1]
                 hello = decode(prefix + body, generation)
-                if (hello.message != Hello() or runner.busy or generation <= runner.last
-                        or not DAEMON.is_socket() or DAEMON.stat().st_uid != runner.daemon_uid):
+                runner = runners.get(hello.message)
+                if (runner is None or not DAEMON.is_socket()
+                        or DAEMON.stat().st_uid != runner.daemon_uid):
                     raise PermissionError("unavailable")
-                await channel.send(hello, deadline)
-                await channel.send(Envelope(generation, Health(True, True)), deadline)
-            await runner.serve(channel, generation, None, negotiated=True)
+            await runner.serve(channel, generation, None, hello=hello)
         except Exception:
             # Reject only this stream. Never log a private wire payload.
             return
@@ -204,11 +226,11 @@ async def main():
     import time
     from .contract import BROKER
 
-    runner = configured(Path(os.environ["CREDENTIALS_DIRECTORY"]),
+    runners = configured(Path(os.environ["CREDENTIALS_DIRECTORY"]),
                         Path("/etc/living-room-voice/devices.json"),
                         clock=asyncio.get_running_loop().time, unix_clock=lambda: int(time.time()),
                         daemon_uid=pwd.getpwnam("mentat").pw_uid, ha_uid=pwd.getpwnam("hass").pw_uid)
-    async with await listen(runner, BROKER) as server:
+    async with await listen(runners, BROKER) as server:
         await server.serve_forever()
 
 

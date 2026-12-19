@@ -77,6 +77,9 @@ assert.throws(() => bootstrap(frame, {...binding, generation: 2}), /bootstrap/);
 """, json.dumps(dict(version=1, generation=1, admission=trusted.projection()))],
                        cwd=CONNECTOR, input=c.daemon_bootstrap(1, trusted), check=True)
 
+    def test_two_satellite_standby_and_isolation(self):
+        isolated(BROKER, Path(__file__).with_name("satellite_broker.py").read_text())
+
     def test_private_envelopes_and_unknown_progress(self):
         i, response = UUID(int=1), UUID(int=2)
         identity = house_contract.Interaction(i, "sat", "device", "area")

@@ -13,12 +13,14 @@ CONNECTOR = Path(os.environ["CONNECTOR"])
 CASES = {
     "contract": (
         "test_released_pair_and_isolated_imports",
+        "test_two_satellite_standby_and_isolation",
         "test_private_envelopes_and_unknown_progress",
         "test_report_schema_rejects_private_fields",
         "test_disabled_design_and_strict_selection",
     ),
     "ha": (
         "test_popup_switch_and_feedback",
+        "test_two_speakers_share_ha_and_teardown_independently",
         "test_single_owner_off_and_other_room",
         "test_rehearsal_before_verified_audio",
         "test_button_mute_alarm_and_local_media",
@@ -42,6 +44,8 @@ CASES = {
         "test_permanent_control_and_generation_check",
         "test_runtime_credentials_and_closed_defaults",
         "test_preflight_rejects_mismatch_and_second_device",
+        "test_two_room_preflight_binds_each_registry_entry",
+        "test_phone_and_multiple_speakers_require_full_headroom",
         "test_provider_subscription_without_headers",
         "test_provider_header_headroom",
         "test_provider_rejects_unusable_subscription",
@@ -50,6 +54,7 @@ CASES = {
     ),
     "reports": (
         "test_ha_trial_classification_reaches_both_scorers",
+        "test_recovery_and_expiry_are_per_speaker",
         "test_ha_trial_classification_is_atomic_and_once",
         "test_private_retention_and_feedback",
         "test_verified_handback_recovery_preserves_failed_evidence",

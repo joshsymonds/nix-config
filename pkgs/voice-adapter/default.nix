@@ -17,6 +17,7 @@ in
     site=$out/${python.sitePackages}
     mkdir -p "$site"/{voice,voice_adapter}
     cp ${../../hosts/ultraviolet/voice_adapter}/*.py "$site/voice_adapter/"
+    cp ${../../lib/voice-satellites.json} "$site/voice_adapter/speakers.json"
     touch "$site/voice/__init__.py"
     cp ${mentat}/voice/house_{contract,rooms,responses,channel,ports}.py "$site/voice/"
     cp ${mentat}/ha/custom_components/mentat/followup.py "$site/voice_adapter/followup.py"

@@ -2,6 +2,7 @@
 import hashlib
 import http.client
 import json
+from itertools import count
 import os
 from pathlib import Path
 import re
@@ -26,8 +27,34 @@ def read(path):
     return json.loads(path.read_bytes())
 
 
+# Public inventory is packaged from the same file as the HA adapter. Private
+# HA identifiers are independently matched through the live registry.
+SPEAKERS = {name: row for name, row in read(Path(__file__).with_name("speakers.json")).items()
+            if "interruptibleArea" in row}
+
+
+def inventory(allowed):
+    if (not SPEAKERS or type(allowed) is not list or len(allowed) != len(SPEAKERS)
+            or any(not re.fullmatch("[a-z0-9]+(?:-[a-z0-9]+)*", name) for name in SPEAKERS)
+            or any(type(value) is not str or not value or value.strip() != value
+                   for row in SPEAKERS.values() for value in (row.get("ip"), row["interruptibleArea"]))
+            or any(len({row[field] for row in SPEAKERS.values()}) != len(SPEAKERS)
+                   for field in ("ip", "interruptibleArea"))):
+        raise ValueError("invalid speaker inventory")
+    for row in allowed:
+        if (type(row) is not dict or set(row) != {"device", "satellite", "area"}
+                or any(type(v) is not str or not v or v.strip() != v or not v.isprintable()
+                       for v in row.values())):
+            raise ValueError("invalid device binding")
+    targets = {row["satellite"]: row for row in allowed}
+    if len(targets) != len(allowed) or len({r["device"] for r in allowed}) != len(allowed):
+        raise ValueError("ambiguous device binding")
+    return targets
+
+
 def observe_ha(call, entries, allowed, enabled, observations=None):
-    target = one(allowed)
+    targets = inventory(allowed)
+    areas = {a["area_id"]: a["name"] for a in call("config/area_registry/list")}
     devices = call("config/device_registry/list")
     registry = call("config/entity_registry/list")
     states = {s["entity_id"]: s for s in call("get_states")}
@@ -38,68 +65,84 @@ def observe_ha(call, entries, allowed, enabled, observations=None):
         return one(e for e in entries.values() if e["domain"] == domain and
                    all(e["data"].get(k) == v for k, v in fields.items()))
 
-    esp = entry("esphome", host="172.31.0.83")
-    device = one(d for d in devices if esp["entry_id"] in d["config_entries"])
-    entities = [e for e in registry if e.get("device_id") == device["id"]]
-    sat = one(e for e in entities if e["entity_id"].startswith("assist_satellite."))
-    name = sat["entity_id"]
-    support = entry("voice_support")
-    wake = call("assist_satellite/get_configuration", entity_id=name)
     listing = call("assist_pipeline/pipeline/list")
     version = call("get_config")["version"]
-    checks = {
-        "allowlist": (target == dict(device=device["id"], area=device["area_id"], satellite=name)
-                      and bool(device["area_id"]) and sat.get("area_id") in (None, device["area_id"])
-                      and esp["entry_id"] == sat["config_entry_id"] in live
-                      and esp["data"]["port"] == 6053 and bool(esp["data"]["noise_psk"])),
-        "firmware": device["sw_version"] == "26.11.0-2 (ESPHome 2026.11.2)",
-        "ha": version == "2026.12.0",
-        "verifier": (support["entry_id"] in live and support["data"]["host"] == "127.0.0.1"
-                     and support["data"]["port"] == 10900 and "hey_google" in wake["active_wake_words"]),
-        "idle": states[name]["state"] == "idle",
-    }
-    controls = [s for s in states.values() if s["entity_id"].startswith("switch.")
-                and s["attributes"].get("friendly_name") == "Living Room Interruptible Voice"]
-    attrs = controls[0]["attributes"] if len(controls) == 1 else {}
-    standby = (len(controls) == 1 and controls[0]["state"] == "on"
-               and attrs.get("standby_verified") is True and attrs.get("capturing") is False)
-    checks["control"] = (len(controls) == 1 and (controls[0]["state"] == "off" or standby)
-                         if enabled else not controls)
-    checks["no_capture"] = not controls and checks["idle"]
-    if enabled:
-        checks["no_capture"] = attrs["capturing"] is False if "capturing" in attrs else None
-    checks["handback"] = (standby or attrs.get("recovery_verified")) if enabled else checks["idle"]
 
-    if enabled and observations is not None:
-        api = attrs.get("api_version")
-        checks["api"] = api == "1.19" if api else None
-        project, firmware = re.fullmatch(r"([^ ]+) \(ESPHome ([^)]+)\)", device["sw_version"]).groups()
-        observations.update(api=api, firmware=firmware, project=project, ha=version,
-                            device=dict(device=device["id"], area=device["area_id"], satellite=name))
+    def observe_speaker(speaker, observations):
+        esp = entry("esphome", host=speaker["ip"])
+        device = one(d for d in devices if esp["entry_id"] in d["config_entries"])
+        entities = [e for e in registry if e.get("device_id") == device["id"]]
+        sat = one(e for e in entities if e["entity_id"].startswith("assist_satellite."))
+        name = sat["entity_id"]
+        support = entry("voice_support")
+        wake = call("assist_satellite/get_configuration", entity_id=name)
+        checks = {
+            "allowlist": (areas.get(device["area_id"]) == speaker["interruptibleArea"]
+                          and targets.get(name) == dict(device=device["id"], area=device["area_id"], satellite=name)
+                          and bool(device["area_id"]) and sat.get("area_id") in (None, device["area_id"])
+                          and esp["entry_id"] == sat["config_entry_id"] in live
+                          and esp["data"]["port"] == 6053 and bool(esp["data"]["noise_psk"])),
+            "firmware": device["sw_version"] == "26.11.0-2 (ESPHome 2026.11.2)",
+            "ha": version == "2026.12.0",
+            "verifier": (support["entry_id"] in live and support["data"]["host"] == "127.0.0.1"
+                         and support["data"]["port"] == 10900 and "hey_google" in wake["active_wake_words"]),
+            "idle": states[name]["state"] == "idle",
+        }
+        controls = [s for s in states.values() if s["entity_id"].startswith("switch.")
+                    and s["attributes"].get("friendly_name") == speaker["interruptibleArea"] + " Interruptible Voice"]
+        attrs = controls[0]["attributes"] if len(controls) == 1 else {}
+        standby = (len(controls) == 1 and controls[0]["state"] == "on"
+                   and attrs.get("standby_verified") is True and attrs.get("capturing") is False)
+        checks["control"] = (len(controls) == 1 and (controls[0]["state"] == "off" or standby)
+                             if enabled else not controls)
+        checks["no_capture"] = not controls and checks["idle"]
+        if enabled:
+            checks["no_capture"] = attrs["capturing"] is False if "capturing" in attrs else None
+        checks["handback"] = (standby or attrs.get("recovery_verified")) if enabled else checks["idle"]
 
-    def engine(pipeline, key, domain):
-        entity = one(e for e in registry if e["entity_id"] == pipeline[key])
-        service = entries[entity["config_entry_id"]]
-        if service["entry_id"] not in live or service["domain"] != domain:
-            raise ValueError("unavailable engine")
-        return service
+        if enabled and observations is not None:
+            api = attrs.get("api_version")
+            checks["api"] = api == "1.19" if api else None
+            project, firmware = re.fullmatch(r"([^ ]+) \(ESPHome ([^)]+)\)", device["sw_version"]).groups()
+            observations.update(api=api, firmware=firmware, project=project, ha=version,
+                                device=dict(device=device["id"], area=device["area_id"], satellite=name))
 
-    for index, suffix in enumerate(("-pipeline", "-pipeline_2")):
-        selector = one(e for e in entities if e["unique_id"].endswith(suffix)
-                       and e["entity_id"].startswith("select."))
-        selected = states[selector["entity_id"]]["state"]
-        key, value = ("id", listing["preferred_pipeline"]) if selected == "preferred" else ("name", selected)
-        pipeline = one(p for p in listing["pipelines"] if p[key] == value)
-        agent = engine(pipeline, "conversation_engine", "mentat")
-        tts = engine(pipeline, "tts_engine", "elevenlabs")
-        engine(pipeline, "stt_engine", "elevenlabs")
-        voice = pipeline.get("tts_voice") or tts["options"]["voice"]
-        if observations is not None:
-            observations["voice"] = voice
-        checks[f"english_{index+1}"] = (
-            all(pipeline[k].split("-")[0] == "en" for k in ("language", "tts_language", "stt_language"))
-            and pipeline["prefer_local_intents"] is True and voice == VOICE
-            and agent["data"]["base_url"].rstrip("/") == "http://127.0.0.1:8484")
+        def engine(pipeline, key, domain):
+            entity = one(e for e in registry if e["entity_id"] == pipeline[key])
+            service = entries[entity["config_entry_id"]]
+            if service["entry_id"] not in live or service["domain"] != domain:
+                raise ValueError("unavailable engine")
+            return service
+
+        for index, suffix in enumerate(("-pipeline", "-pipeline_2")):
+            selector = one(e for e in entities if e["unique_id"].endswith(suffix)
+                           and e["entity_id"].startswith("select."))
+            selected = states[selector["entity_id"]]["state"]
+            key, value = ("id", listing["preferred_pipeline"]) if selected == "preferred" else ("name", selected)
+            pipeline = one(p for p in listing["pipelines"] if p[key] == value)
+            agent = engine(pipeline, "conversation_engine", "mentat")
+            tts = engine(pipeline, "tts_engine", "elevenlabs")
+            engine(pipeline, "stt_engine", "elevenlabs")
+            voice = pipeline.get("tts_voice") or tts["options"]["voice"]
+            if observations is not None:
+                observations["voice"] = voice
+            checks[f"english_{index+1}"] = (
+                selector["config_entry_id"] == esp["entry_id"]
+                and all(pipeline[k].split("-")[0] == "en" for k in ("language", "tts_language", "stt_language"))
+                and pipeline["prefer_local_intents"] is True and voice == VOICE
+                and agent["data"]["base_url"].rstrip("/") == "http://127.0.0.1:8484")
+        return checks
+
+    checks = {}
+    if observations is not None:
+        observations.clear()
+    for index, (key, speaker) in enumerate(SPEAKERS.items(), 1):
+        values = {} if observations is not None else None
+        result = observe_speaker(speaker, values)
+        prefix = f"speaker_{index}_" if len(SPEAKERS) > 1 else ""
+        checks.update({prefix + name: ok for name, ok in result.items()})
+        if enabled and observations is not None:
+            observations[key] = values
     return checks
 
 
@@ -114,7 +157,7 @@ def authenticated(token, allowed, enabled, observations=None):
         ws.send(json.dumps(dict(type="auth", access_token=token)))
         if receive()["type"] != "auth_ok":
             raise ValueError("authentication failed")
-        ids = iter(range(1, 32))
+        ids = count(1)
 
         def call(kind, **params):
             number = next(ids)
@@ -154,7 +197,7 @@ def invalid_constant(_):
     raise ValueError("invalid metadata number")
 
 
-def metadata(key, path):
+def metadata(key, path, required):
     # HTTPSConnection does not follow redirects. Keep both reads bounded.
     conn = http.client.HTTPSConnection("api.elevenlabs.io", timeout=5)
     try:
@@ -174,12 +217,12 @@ def metadata(key, path):
         if current is None and maximum is None:
             return data, None
         valid = all(re.fullmatch("[0-9]+", value or "") for value in (current, maximum))
-        return data, valid and int(maximum) - int(current) >= 2
+        return data, valid and int(maximum) - int(current) >= required
     finally:
         conn.close()
 
 
-def entitled(account):
+def entitled(account, required):
     # Pinned phone and household profiles share standard API TTS
     # (eleven_v4_turbo) and realtime STT (scribe_v3_live). See deployment.md.
     limits = {"creator": (5, 15)}
@@ -193,26 +236,28 @@ def entitled(account):
             if field not in ("concurrency_limit", "max_concurrent_requests",
                              "tts_concurrency_limit", "realtime_stt_concurrency_limit"):
                 return False
-            if type(value) is not int or value < 2:
+            if type(value) is not int or value < required:
                 return False
-    return min(limits[tier]) >= 2
+    return min(limits[tier]) >= required
 
 
 def provider(key):
+    # Even an idle speaker may wake during a phone call.
+    required = len(SPEAKERS) + 1
     if len(key) < 16 or re.search(rb"replace|placeholder|dummy|change.?me|example|your.?key", key, re.I):
         return {"provider": False, "concurrency": None}
     checks = {"provider": None, "concurrency": None}
     try:
-        voice, spare = metadata(key, "/v1/voices/" + VOICE)
+        voice, spare = metadata(key, "/v1/voices/" + VOICE, required)
         checks["provider"] = voice.get("voice_id") == VOICE
         if not checks["provider"]:
             return checks
         if spare is None:
-            # Creator permits both interactions (see deployment.md). The
-            # subscription itself says nothing about instantaneous usage.
+            # Plan limits establish entitlement only. Instantaneous usage
+            # remains unknown when the provider omits both headers.
             checks["entitlement"] = None
-            account, spare = metadata(key, "/v1/user/subscription")
-            checks["entitlement"] = entitled(account)
+            account, spare = metadata(key, "/v1/user/subscription", required)
+            checks["entitlement"] = entitled(account, required)
         checks["concurrency"] = spare
     except (OSError, http.client.HTTPException, ValueError, RecursionError):
         # Leave the failed observation unknown without exposing response data.
@@ -255,10 +300,14 @@ def restorable(root):
 
 def report_permissions():
     root = Path("/var/lib/living-room-voice")
-    report = root / "report.json"
-    return (root.owner() == "hass" and root.stat().st_mode & 0o777 == 0o700
-            and not report.is_symlink() and (not report.exists() or
-            (report.is_file() and report.owner() == "hass" and report.stat().st_mode & 0o077 == 0)))
+    if root.owner() != "hass" or root.stat().st_mode & 0o777 != 0o700:
+        return False
+    for report in (root / "report.json", *root.glob("report-*.json")):
+        if report.is_symlink() or (report.exists() and (
+                not report.is_file() or report.owner() != "hass"
+                or report.stat().st_mode & 0o077 or report.stat().st_nlink != 1)):
+            return False
+    return True
 
 
 def ha_token():
@@ -378,13 +427,19 @@ def publisher():
 
 def publish(release, observations):
     diagnostics = publisher()
-    expected = projection(
-        diagnostics, release, Path(release["phone"]).parent / "spoken-style.txt",
-        device=one(read(ETC / "devices.json")), firmware="2026.11.2", project="26.11.0-2",
-        ha="2026.12.0", api="1.19", voice=VOICE)
+    targets = inventory(read(ETC / "devices.json"))
+    if observations.keys() != SPEAKERS.keys():
+        raise ValueError("incomplete observations")
     active = read(ACTIVE)
-    observed = projection(diagnostics, active, Path(active["packages"][2]) / "voice/spoken-style.txt",
-                          **observations)
+    expected, observed = {}, {}
+    for key, values in observations.items():
+        target = targets.pop(values["device"]["satellite"])
+        expected[key] = projection(
+            diagnostics, release, Path(release["phone"]).parent / "spoken-style.txt",
+            device=target, firmware="2026.11.2", project="26.11.0-2",
+            ha="2026.12.0", api="1.19", voice=VOICE)
+        observed[key] = projection(
+            diagnostics, active, Path(active["packages"][2]) / "voice/spoken-style.txt", **values)
     diagnostics.publish(expected, observed)
 
 
@@ -399,6 +454,7 @@ def main():
         value = release[key]
         print(key, value if re.fullmatch("[a-f0-9]{40}", value) else "unknown")
     print("experiment", "installed" if release["enable"] else "disabled")
+    print("speech slots required", len(SPEAKERS) + 1)
     observations = {}
     verify = sys.argv[1] == "verify"
     checks = status(release, probe or verify, observations)

@@ -44,6 +44,20 @@ class Hello:
             raise ValueError("incompatible release")
 
 
+@dataclass(frozen=True, kw_only=True)
+class DeviceHello(Hello):
+    """Select a configured standby slot, without granting permission to start."""
+    satellite: str
+    device: str
+    area: str
+
+    def __post_init__(self):
+        super().__post_init__()
+        if any(type(v) is not str or not v or v.strip() != v or not v.isprintable()
+               for v in (self.satellite, self.device, self.area)):
+            raise ValueError("invalid satellite binding")
+
+
 @dataclass(frozen=True)
 class Health:
     ready: bool = False
@@ -104,7 +118,7 @@ class Complete(Response):
     """Production ended. Does not imply playback."""
 
 
-Message = (Hello | Health | Start | Joined | Mic | Final | Decision | Allocated |
+Message = (Hello | DeviceHello | Health | Start | Joined | Mic | Final | Decision | Allocated |
            Ack | Speaker | Cancel | SpeechCancel | Progress | Complete | Teardown)
 KINDS = {cls.__name__: cls for cls in get_args(Message)}
 
@@ -212,11 +226,12 @@ class Lifecycle(Protocol):
     async def handback(self, generation: int, deadline: float) -> None: ...
 
 
-async def negotiate(channel: Channel, generation: int, deadline: float) -> None:
+async def negotiate(channel: Channel, generation: int, deadline: float, *,
+                    hello: Hello = Hello()) -> None:
     """Both peers send first. The caller closes the channel on any failure."""
-    hello = Envelope(generation, Hello())
-    await channel.send(hello, deadline)
-    if await channel.receive(generation, deadline) != hello:
+    frame = Envelope(generation, hello)
+    await channel.send(frame, deadline)
+    if await channel.receive(generation, deadline) != frame:
         raise PermissionError("missing peer hello")
 
 

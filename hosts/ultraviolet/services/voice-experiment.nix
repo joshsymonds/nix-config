@@ -27,7 +27,7 @@
     '';
   };
 in {
-  options.services.living-room-voice.enable = lib.mkEnableOption "interruptible voice on the living room speaker";
+  options.services.living-room-voice.enable = lib.mkEnableOption "interruptible voice on configured Voice PE speakers";
   config = lib.mkMerge [
     {
       environment.systemPackages = [status reader];
@@ -102,7 +102,7 @@ in {
       # HA checks the exact running generation before it arms the living room route.
       # Repeat the silent verification on boot and switch. Never restore a session.
       systemd.services.living-room-voice-preflight = {
-        description = "Verify the idle living room voice control for this generation";
+        description = "Verify all configured voice controls for this generation";
         wantedBy = ["multi-user.target"];
         wants = ["network-online.target"];
         after = ["voice-broker.service" "mentat-voice.service" "network-online.target"] ++ dependencies;

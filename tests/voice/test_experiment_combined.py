@@ -122,14 +122,15 @@ async def serve(root):
             report("blocked", bad)
         else:
             raise AssertionError(bad)
-    runner = broker.configured(root, root / "devices.json", **args)
+    runners = broker.configured(root, root / "devices.json", **args)
+    runner, = runners.values()
     runner.factory = room
     runner.token = lambda identity: "synthetic"
     stdin = asyncio.StreamReader()
     loop = asyncio.get_running_loop()
     await loop.connect_read_pipe(lambda: asyncio.StreamReaderProtocol(stdin), sys.stdin)
     with patch.object(house_room, "HouseSpeech", Speech), patch.object(loop, "call_at"):
-        async with await broker.listen(runner, root / "broker.sock"):
+        async with await broker.listen(runners, root / "broker.sock"):
             report("listening")
             while line := await stdin.readline():
                 kind, value = json.loads(line)
@@ -174,7 +175,7 @@ import { SessionTracker, createHandler } from './mentat/src/server.ts';
 
 const root = process.argv[1];
 const [device] = JSON.parse(readFileSync(root + '/devices.json'));
-const admissions = new Admissions();
+const admissions = new Admissions([device]);
 const tracker = new SessionTracker(() => 1);
 const report = (...args) => console.log(JSON.stringify(args));
 const phone = {room:'android-phone', token:'test', url:'wss://phone.invalid', expires_at:'synthetic'};
@@ -225,7 +226,7 @@ process.stdin.on('data', data => {
     destroy:assert.fail
   });
 });
-const server = createServer(socket => consume(socket, admissions, device, backend, tracker));
+const server = createServer(socket => consume(socket, admissions, backend, tracker));
 server.listen(root + '/daemon.sock', () => {
   chmodSync(root + '/daemon.sock', 0o660);
   report('ready');
@@ -238,6 +239,9 @@ class Combined(ha.LivingRoom):
 
     async def asyncSetUp(self):
         await super().asyncSetUp()
+        self.enterContext(patch.dict(deployment.preflight.SPEAKERS, {
+            d.PRIMARY: dict(ip=self.cli.connected_address, interruptibleArea="Living Room")
+        }, clear=True))
         self.root = root = Path(self.enterContext(TemporaryDirectory()))
         self.target = dict(satellite=self.binding.satellite, device=self.binding.device, area=self.binding.area)
         (root / "devices.json").write_text(json.dumps([self.target]))
@@ -260,7 +264,7 @@ class Combined(ha.LivingRoom):
             self.assertTrue(self.composition["enabled"])
             await component.async_setup(self.hass, {component.DOMAIN: {}})
             await asyncio.sleep(0)
-        self.control = self.hass.data[component.DOMAIN]
+        self.control = self.hass.data[component.DOMAIN][self.cli.connected_address]
         self.control.clock = self.clock
         self.opt, self.active, *self.buttons = entities
         self.release["config"] = "a"*40  # Synthetic generation, including on dirty worktrees.
@@ -272,7 +276,7 @@ class Combined(ha.LivingRoom):
             d, self.release, BROKER / "voice/spoken-style.txt", device=self.target,
             firmware="2026.11.2", project="26.11.0-2", ha="2026.12.0", api="1.19",
             voice=deployment.preflight.VOICE)
-        d.publish(self.observed, self.observed)
+        d.publish({d.PRIMARY: self.observed}, {d.PRIMARY: self.observed})
         self.enterContext(patch.object(d, "read_private", side_effect=self.private))
         with patch("grp.getgrnam", return_value=NS(gr_gid=os.getgid())), patch.object(d.os, "chown") as group:
             d.authorize()
@@ -417,7 +421,8 @@ class Combined(ha.LivingRoom):
         rival = lifecycle.Channel(self.clock)
         await rival.open()
         with self.assertRaises((asyncio.IncompleteReadError, ConnectionError)):
-            await c.negotiate(rival, self.run_live.generation + 1, self.clock() + 1)
+            await c.negotiate(rival, self.run_live.generation + 1, self.clock() + 1,
+                              hello=c.DeviceHello(**self.target))
         await rival.close(self.clock() + 1)
         self.send("onset")
         await self.expect(self.node, "cancel")
@@ -619,6 +624,7 @@ class Combined(ha.LivingRoom):
         device = dict(id=self.binding.device, area_id=self.binding.area, config_entries=["esphome"],
                       sw_version="26.11.0-2 (ESPHome 2026.11.2)")
         api = {
+            "config/area_registry/list": [dict(area_id=self.binding.area, name="Living Room")],
             "config/device_registry/list": [device], "config/entity_registry/list": registry,
             "get_states": states, "config_entries/get": [dict(e, state="loaded") for e in entries],
             "get_config": dict(version="2026.12.0"),
@@ -629,10 +635,10 @@ class Combined(ha.LivingRoom):
         check = p.observe_ha(lambda kind, **kw: api[kind], entries, [self.target], True, observations)
         self.ha_checks = check
         self.assertTrue(all(check.values()), check)
-        self.assertEqual(observations["voice"], "sEvGe9OwdHzYMnAxOHZM")
-        self.assertEqual(observations["device"], self.target)
+        self.assertEqual(observations[d.PRIMARY]["voice"], "sEvGe9OwdHzYMnAxOHZM")
+        self.assertEqual(observations[d.PRIMARY]["device"], self.target)
         print("Synthetic packaged preflight", check, "English Assist selectors",
-              [self.hass.states.get(k).state for k in controls[1:]], "local-first Mike Mills", observations["voice"])
+              [self.hass.states.get(k).state for k in controls[1:]], "local-first Mike Mills", observations[d.PRIMARY]["voice"])
         return observations
 
     async def test_running_default_allowlist_and_secrets(self):
@@ -698,7 +704,7 @@ class Combined(ha.LivingRoom):
         # A valid peer with a foreign binding gets no Joined and no provider.
         other = lifecycle.Channel(self.clock)
         await other.open()
-        await c.negotiate(other, 1, 5)
+        await c.negotiate(other, 1, 5, hello=c.DeviceHello(**self.target))
         self.assertEqual((await other.receive(1, 5)).message, c.Health(True, True))
         await other.send(c.Envelope(1, c.Start(c.ApprovedStart.WAKE, **dict(self.target, device="other"))), 5)
         with self.assertRaises(asyncio.IncompleteReadError):

@@ -5,7 +5,7 @@ import sys
 import time
 
 from .acoustics import interval
-from .diagnostics import HAZARDS, REPORT, running, snapshot, unsafe
+from .diagnostics import HAZARDS, PRIMARY, REPORT, report_path, running, snapshot, unsafe
 from .report_contract import Check, Outcome, Report, dump_report
 
 LIMIT = 1_500_000
@@ -232,8 +232,13 @@ def read(check, now, path=REPORT, owner=None, current=running):
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] not in (["R8"], ["experimental-R10"]):
+    if len(sys.argv) not in (2, 3) or sys.argv[1] not in ("R8", "experimental-R10"):
         raise SystemExit(2)
-    result, lines = read(sys.argv[1], int(time.time()))
+    speaker = sys.argv[2] if len(sys.argv) == 3 else PRIMARY
+    try:
+        path = report_path(speaker)
+    except ValueError:
+        raise SystemExit(2)
+    result, lines = read(sys.argv[1], int(time.time()), path, current=lambda now: running(now, speaker))
     print(sys.argv[1], result, *lines, sep="\n")
     raise SystemExit({"pass": 0, "fail": 1, "pending": 2}[result])

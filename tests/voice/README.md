@@ -12,6 +12,35 @@ or a missing verdict it stays silent. The firmware waits for STT start
 before showing the listening animation. It also clears the wake phrase
 after acceptance so a follow-up stays a follow-up.
 
+## Multi-satellite coverage
+
+The R7 run includes these offline checks for Phase 1.
+
+- Two simulated Voice PEs share an HA registry. Each gets its own switch,
+  area, conversation and subscription. Disconnecting one leaves the other ready.
+- Two broker clients can wait and start at the same generation. A duplicate
+  owner, stale generation, missing selector or change of device is rejected.
+- The installed daemon connector dispatches two household turns concurrently.
+  Ending one cancels only its own turn. The personal handler and issuer
+  also process simulated phone and desktop requests in memory with a
+  dummy signer. The desktop gets a fresh session without the phone's
+  driving context. Ending that session leaves the phone active.
+- Preflight matches reversed private bindings to two public entries and
+  rejects an incorrect area, firmware, selector, wake word or handback.
+  Two speakers plus the phone require three slots. The provider fixtures
+  distinguish plan entitlement from free capacity.
+- Each room starts at sequence one. A failed handback and a missed mute
+  stay with the affected speaker through expiry while the other can resume.
+- The installed Voice Support arbiter receives synthetic audio and controlled
+  decoder verdicts. The clearer detection arrives second, wins, and the other
+  speaker can answer a later wake. The arbiter groups same-word detections
+  within one second. Two people waking separate rooms inside that window
+  may therefore get only one response.
+
+These are separate tests. The combined playback and recovery exercise still
+uses one speaker. Real speech accuracy, simultaneous provider use and one
+physical action per shared wake need a separate room trial.
+
 ## R7 packaged one-person acceptance
 
 Run `bash tests/voice/duplex-check R7` from the repository root. It builds

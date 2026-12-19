@@ -1,4 +1,4 @@
-"""Single private snapshot. Serialize read/modify/replace across HA and expiry."""
+"""One private snapshot per speaker. Serialize read/modify/replace across HA and expiry."""
 from contextlib import contextmanager
 from dataclasses import asdict, replace
 import fcntl
@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import stat
 import time
 
@@ -17,6 +18,16 @@ REPORT = Path("/var/lib/living-room-voice/report.json")
 CURRENT = Path("/run/living-room-voice-deployment.json")
 SYSTEM = Path("/run/current-system")
 REVISIONS = Path("/etc/living-room-voice-revisions")
+
+
+PRIMARY = "living-room"
+
+
+def report_path(speaker):
+    # Keep the original history, including its handback failure latch.
+    if type(speaker) is not str or not re.fullmatch("[a-z0-9]+(?:-[a-z0-9]+)*", speaker):
+        raise ValueError("invalid speaker name")
+    return REPORT if speaker == PRIMARY else REPORT.with_name(f"report-{speaker}.json")
 
 
 CONDITIONS = {"background", "trial", "pair", "position", "tv_level"}
@@ -78,25 +89,42 @@ def revisions(deployment):
         raise PermissionError("running revisions changed")
 
 
-def publish(expected: Deployment, observed: Deployment):
-    """Root preflight hook. Invalidate the previous observation on mismatch."""
+def deployments(values):
+    if type(values) is not dict or not values:
+        raise ValueError("missing speaker observations")
+    result = {}
+    seen = set()
+    for name, fields in values.items():
+        report_path(name)
+        observed = _parse(Deployment, fields)
+        revisions(observed)
+        if not observed.verified or observed.device_digest in seen:
+            raise PermissionError("ambiguous deployment")
+        seen.add(observed.device_digest)
+        result[name] = observed
+    return result
+
+
+def publish(expected: dict[str, Deployment], observed: dict[str, Deployment]):
+    """Replace the entire generation at once. Never mix new and old rooms."""
     CURRENT.unlink(missing_ok=True)
-    if not observed.verified or expected != observed:
+    if expected != observed:
         raise PermissionError("deployment mismatch")
-    _parse(Deployment, asdict(observed))
-    revisions(observed)
-    _write(CURRENT, json.dumps([int(time.time()), str(SYSTEM.resolve(strict=True)),
-                               asdict(observed)]).encode())
+    values = {name: asdict(row) for name, row in observed.items()}
+    deployments(values)
+    _write(CURRENT, json.dumps([int(time.time()), str(SYSTEM.resolve(strict=True)), values]).encode())
 
 
-def running(now):
-    stamp, system, value = json.loads(read_private(CURRENT, 0), object_pairs_hook=_unique)
+def running_all(now):
+    stamp, system, values = json.loads(read_private(CURRENT, 0), object_pairs_hook=_unique)
     if (type(stamp) is not int or not 0 <= now - stamp <= 300
             or system != str(SYSTEM.resolve(strict=True))):
         raise ValueError("refresh preflight")
-    deployment = _parse(Deployment, value)
-    revisions(deployment)
-    return deployment
+    return deployments(values)
+
+
+def running(now, speaker=PRIMARY):
+    return running_all(now)[speaker]
 
 
 @contextmanager
@@ -337,10 +365,10 @@ class Events:
         return Measurement(self.clock() - self.epoch, "host", 1, None)
 
 
-def collector(*, opted_in=False):
+def collector(*, opted_in=False, speaker=PRIMARY):
     if opted_in is not True:
         raise PermissionError("collection disabled")
-    return Store(REPORT, lambda: int(time.time()))
+    return Store(report_path(speaker), lambda: int(time.time()))
 
 
 # Only the non-secret projection goes to HA. The reader always requires
@@ -350,46 +378,66 @@ READY = Path("/run/living-room-voice-ready.json")
 
 def authorize():
     import grp
-    observed = running(int(time.time()))
-    _write(READY, json.dumps([str(SYSTEM.resolve(strict=True)), asdict(observed)]).encode())
+    observed = running_all(int(time.time()))
+    values = {name: asdict(row) for name, row in observed.items()}
+    _write(READY, json.dumps([str(SYSTEM.resolve(strict=True)), values]).encode())
     os.chown(READY, -1, grp.getgrnam("voice-ha").gr_gid)
     READY.chmod(0o640)
 
 
-def check_ready(binding, *, persistent=False):
+def ready_record(binding, *, persistent):
     system, values = json.loads(READY.read_bytes(), object_pairs_hook=_unique)
-    observed = _parse(Deployment, values)
-    revisions(observed)
     device = dict(satellite=binding.satellite, device=binding.device, area=binding.area)
     digest = hashlib.sha256(json.dumps(device, sort_keys=True, separators=(",", ":")).encode())
-    if (system != str(SYSTEM.resolve(strict=True)) or not observed.verified
-            or digest.hexdigest() != observed.device_digest):
+    records = deployments(values)
+    matches = [name for name, row in records.items() if row.device_digest == digest.hexdigest()]
+    if system != str(SYSTEM.resolve(strict=True)) or len(matches) != 1:
         raise PermissionError("unverified generation")
+    speaker, = matches
+    observed = records[speaker]
     try:
-        report = snapshot(REPORT, os.geteuid())
+        report = snapshot(report_path(speaker), os.geteuid())
     except FileNotFoundError:
         pass
     else:
         if not permitted(report, observed, persistent):
             raise PermissionError("unsafe trial stopped")
-    return observed
+    return speaker, observed
+
+
+def check_ready(binding, *, persistent=False):
+    return ready_record(binding, persistent=persistent)[1]
 
 
 def begin_trial(binding, *, rehearsed=False):
-    observed = check_ready(binding, persistent=rehearsed)
-    store = collector(opted_in=True)
+    speaker, observed = ready_record(binding, persistent=rehearsed)
+    store = collector(opted_in=True, speaker=speaker)
     if rehearsed:
         return store, store.after_rehearsal(observed)
     return store, store.begin(observed, "real", "house", "unknown", "unclassified")
 
 
+def expire_reports(*, cleanup=False):
+    # Include retired speakers. No inventory or fresh preflight is required
+    # to remove expired observations, even after rollback.
+    failed = False
+    for path in (REPORT, *REPORT.parent.glob("report-*.json")):
+        if not path.exists() and not path.is_symlink():
+            continue
+        try:
+            store = Store(path, lambda: int(time.time()))
+            if cleanup:
+                store.cleanup()
+            else:
+                store.expire(store.clock() + 62)
+        except (OSError, ValueError, TypeError):
+            failed = True
+    if failed:
+        raise ValueError("one or more reports could not be expired")
+
+
 if __name__ == "__main__":
     import sys
-    store = Store(REPORT, lambda: int(time.time()))
-    if sys.argv[1:] == ["expire"]:
-        if REPORT.parent.exists():
-            store.expire(store.clock() + 62)
-    elif sys.argv[1:] == ["cleanup"]:
-        store.cleanup()
-    else:
+    if sys.argv[1:] not in (["expire"], ["cleanup"]):
         raise SystemExit(2)
+    expire_reports(cleanup=sys.argv[1] == "cleanup")

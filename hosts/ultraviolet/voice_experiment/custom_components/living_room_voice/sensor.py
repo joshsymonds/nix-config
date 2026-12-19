@@ -10,4 +10,4 @@ class Active(Control, SensorEntity):
 
 
 async def async_setup_platform(hass, config, async_add_entities, discovery_info=None):
-    async_add_entities([Active(hass.data[DOMAIN], "Active")])
+    async_add_entities([Active(controller, "Active") for controller in hass.data[DOMAIN].values()])

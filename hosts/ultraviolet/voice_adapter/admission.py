@@ -2,7 +2,9 @@
 
 import asyncio
 from collections.abc import Awaitable, Callable
+import json
 import logging
+from pathlib import Path
 from uuid import uuid4
 from weakref import WeakValueDictionary, ref
 
@@ -25,20 +27,29 @@ from homeassistant.helpers.event import async_track_state_change_event
 from voice.house_rooms import ApprovedStart
 from .ports import Binding, Clock, Command, Disabled, Limits, Owner, PhysicalApproval, Verifier
 
-_ADDRESS = "172.31.0.83"
+# Explicit opt-in only. The broker and root preflight independently pin
+# satellite entity, device ID and area ID before a speaker can be armed.
+SPEAKERS = {
+    row["ip"]: row["interruptibleArea"]
+    for row in json.loads(Path(__file__).with_name("speakers.json").read_bytes()).values()
+    if "interruptibleArea" in row
+}
 _FEATURES = Feature.API_AUDIO | Feature.WAKE_WORD_AUDIO | Feature.VOICE_ASSISTANT | Feature.ANNOUNCE
 # 1500 ms detection window plus 300 ms for the local confirmation pass.
 _DETECTION = 48000
 _WINDOW = 57600
 # Identity, not equality. Independent runs can legitimately agree on a timestamp.
 _seen = WeakValueDictionary()
-_ROUTE = "voice_adapter.living_room"
 _LOG = logging.getLogger(__name__)
 
 
 def _require(condition):
     if not condition:
         raise Disabled
+
+
+def route_key(address):
+    return f"voice_adapter.route.{address}"
 
 
 def _check(b, idle):
@@ -48,15 +59,19 @@ def _check(b, idle):
     entry = sat.config_entry
     data = entry.runtime_data
     info = data.device_info
+    address = b.client.connected_address
+    route = hass.data.get(route_key(address))
+    _require(address in SPEAKERS and route is not None and route.sat is sat
+             and route.owner is b.owner and route._owned())
     peers = hass.config_entries.async_entries("esphome")
-    matches = [e for e in peers if e.data.get("host") == _ADDRESS or e.unique_id == b.mac
-               or (hasattr(e, "runtime_data") and e.runtime_data.client.connected_address == _ADDRESS)]
+    matches = [e for e in peers if e.data.get("host") == address or e.unique_id == b.mac
+               or (hasattr(e, "runtime_data") and e.runtime_data.client.connected_address == address)]
     _require(len(matches) == 1 and matches[0] is entry and entry.entry_id == b.entry_id
              and entry.state is ConfigEntryState.LOADED and data is sat._entry_data
              and data.available and not data.stale_state and sat._is_running
              and sat.hass is hass and sat.entity_id == b.satellite
              and sat.cli is data.client is b.client and b.client.is_connected
-             and b.client.connected_address == entry.data["host"] == _ADDRESS
+             and b.client.connected_address == entry.data["host"] == address
              and entry.data["port"] == 6053 and b.client.noise_psk
              and b.client.noise_psk == entry.data["noise_psk"]
              and callable(b.owner) and sat._unsubscribe_voice_assistant is b.owner
@@ -247,7 +262,8 @@ class Lifecycle:
 
 def install(sat: EsphomeAssistSatellite, ready: Callable[["Subscription"], None], *, enabled=False):
     """Opt one entity into binding at HA's next subscription, including renegotiation."""
-    if enabled is not True or sat.cli.connected_address != _ADDRESS:
+    address = sat.cli.connected_address
+    if enabled is not True or address not in SPEAKERS:
         return
     _require("_async_subscribe_voice_assistant" not in vars(sat))
     subscribe = sat._async_subscribe_voice_assistant
@@ -255,13 +271,14 @@ def install(sat: EsphomeAssistSatellite, ready: Callable[["Subscription"], None]
     @callback
     def bind():
         _require(sat._unsubscribe_voice_assistant is None)
-        if (sat.cli.connected_address != _ADDRESS or not sat._device_can_send_wake_word_audio
+        if (sat.cli.connected_address != address or not sat._device_can_send_wake_word_audio
                 or not sat._wake_word_audio_wanted):
             return subscribe()
-        _require(_ROUTE not in sat.hass.data)
-        route = Subscription(sat)
+        key = route_key(address)
+        _require(key not in sat.hass.data)
+        route = Subscription(sat, address)
         _subscribe(sat, route, subscribe)
-        sat.hass.data[_ROUTE] = route
+        sat.hass.data[key] = route
         ready(route)
 
     sat._async_subscribe_voice_assistant = bind
@@ -283,7 +300,8 @@ def _subscribe(sat, route, subscribe):
                 if route.active:
                     route._finish(route.lifecycle.disconnect)
             finally:
-                sat.hass.data.pop(_ROUTE, None)
+                if sat.hass.data.get(route.key) is route:
+                    del sat.hass.data[route.key]
                 unsubscribe()
 
         route.owner = sat._unsubscribe_voice_assistant = release
@@ -295,8 +313,9 @@ def _subscribe(sat, route, subscribe):
 class Subscription:
     """HA keeps the unsubscribe handle. Each arm consumes one generation."""
 
-    def __init__(self, sat):
+    def __init__(self, sat, address):
         self.sat = sat
+        self.address, self.key = address, route_key(address)
         self.connection = sat.cli._connection
         self.cleanup = None
         self.failed = False
@@ -351,7 +370,8 @@ class Subscription:
     def _owned(self):
         return (self.sat._unsubscribe_voice_assistant is self.owner
                 and self.sat.cli._connection is self.connection
-                and self.sat.hass.data.get(_ROUTE) is self)
+                and self.sat.cli.connected_address == self.address
+                and self.sat.hass.data.get(self.key) is self)
 
     def _finish(self, close):
         if not self.active:

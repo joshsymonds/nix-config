@@ -16,4 +16,5 @@ class Outcome(Control, ButtonEntity):
 
 
 async def async_setup_platform(hass, config, async_add_entities, discovery_info=None):
-    async_add_entities([Outcome(hass.data[DOMAIN], event) for event in get_args(Feedback)])
+    async_add_entities([Outcome(controller, event) for controller in hass.data[DOMAIN].values()
+                        for event in get_args(Feedback)])

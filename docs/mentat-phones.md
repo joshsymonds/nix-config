@@ -28,17 +28,27 @@ and worker registration together. An assertion rejects the old pin.
    Never transfer the full registry. On each phone use **Settings → This
    phone and Hey Google** and confirm the endpoint before saving. An initial
    unregistered call can receive HTTP 403. Reopen to make a manual call.
-6. Turn off Google's own Hey Google listener on both phones. Start Mentat
-   listening explicitly on each and wait for the cue after a wake. The
-   ongoing notification can stop it. Listening must be restarted after
-   reboot. Existing satellite firmware needs no change if it already uses
-   the verified Hey Google pipeline.
+6. Turn off Google's own Hey Google listener. For Android builds starting
+   with [Mentat 92a4e79](https://github.com/joshsymonds/mentat/commit/92a4e792b4888ad1396e6ae33072dffe7fbd5fa9),
+   choose **Set Mentat as assistant** on each enrolled phone. If Android
+   retained the older activity, select **None** and then **Mentat** again
+   in the digital assistant picker. The app confirms the service selection.
+7. Choose **Start listening** once on each phone and wait for the cue
+   after a wake. The older app did not save this preference. The selected
+   assistant can resume after updates, process loss and reboot. If Android
+   blocks recovery, tap the paused notification or return to the phone
+   settings. **Stop listening** disables automatic recovery. Changing the
+   endpoint or replacing the device key also clears the preference.
+
+The Android app can be updated independently of the server pin. Preserve
+the package name, signer and application data during upgrades. Existing
+satellite firmware needs no change for the verified Hey Google pipeline.
 
 The phone identifies its enrolled owner. Treat wake calls as shared. All
 wake calls and Justin's manual calls omit Josh's private context and
 account tools. Android requires an unlocked phone for device actions.
-Quality, phone activity and headset status help choose one device within
-the common window. Two independent requests in different rooms can
+The highest measured wake quality wins the 600 ms election. Headset and
+phone activity break ties. Two independent requests in different rooms can
 suppress each other. A delayed device outside the cooldown can wake again.
 The selection does not establish who spoke.
 

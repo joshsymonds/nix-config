@@ -19,7 +19,7 @@ and worker registration together. An assertion rejects the old pin.
    systemd supplies the registry to the daemon, a shared worker credential
    to the daemon and worker, and the satellite credential to HA.
 4. Inspect the Serve mapping before granting phone access. HTTPS 8485 must
-   point at loopback 8487. Only the four authenticated phone operations
+   point at loopback 8487. Only the five authenticated phone operations
    are available there. Trusted local clients continue to use 8484.
    Move any non-phone clients off tailnet 8485 before enabling this option.
    Retain the tailnet restriction for LiveKit signaling on 7443.
@@ -86,9 +86,35 @@ Shared speakers can capture anyone nearby during an interaction. Local HA
 actions that bypass Mentat have no model history. The worker records partial
 and final recognition, accepted questions and the text consumed for synthesis.
 An interrupted synthesis may contain words nobody heard. Voice history excludes
-audio, hidden reasoning, contextual prompts, credentials and tool bodies.
+conversation recordings, hidden reasoning, contextual prompts, credentials and tool bodies.
 Spoken words and visible replies can themselves contain private information.
 The diagnostic store is independent of memory and prompt construction.
+
+### Wake clips
+
+The phone listener keeps a rolling three seconds in RAM. Home Assistant
+uses up to three seconds of pre-roll already sent by a satellite. It cannot
+recover earlier sound. After a verified Hey Google decision the daemon can
+request one clip from that listener, even if another device won. Devices
+upload separately from the claim, using the enrolled device connection.
+Justin's phone gets no upload offer. No clip is requested for a manual
+activation. These clips may include nearby conversations or TV audio.
+
+The private archive includes a wake.clip event with a matching claim UUID,
+device, outcome, duration and base64 pcm16le (16 kHz mono). Normal history
+output omits the audio field. Find an ID and extract a WAV privately with
+
+```sh
+sudo mentat-history --minutes 60 --session wake- | jq 'select(.event == "wake.clip")'
+umask 077
+sudo mentat-history --clip "$claim" > wake.wav
+```
+
+Use the complete claim UUID. For older clips pipe the decrypted JSONL from
+the archive command below to `mentat-history --clip "$claim" --from-stdin`.
+Missing or late uploads leave the decision intact. The archive shares the
+same retention and access controls as other diagnostics. Delete extracted
+WAV files after review.
 
 Use turn.result for reported USD cost and aggregate token totals. A local
 answer has zero model usage. Model invocation details overlap those totals.

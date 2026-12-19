@@ -1,5 +1,8 @@
 """Synthetic collector and subscription tests. No microphone, NAS or provider."""
 import asyncio
+import base64
+import io
+import wave
 from contextlib import closing
 import json
 from pathlib import Path
@@ -109,3 +112,37 @@ class HistoryTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(summary["totals"], {**metrics, "tts_characters": 30, "stt_audio_seconds": 12.4})
         self.assertEqual(summary["models"], {"opus": 1})
         self.assertNotIn("secret", str(summary))
+
+    def test_clip_round_trip_and_safe_display(self):
+        claim = "d59654af-0268-4b64-90bb-fe42598ef40d"
+        for pcm in (bytes(range(256)) * 375, b"\xff\x80"):
+            clip = dict(BASE, event="wake.clip", device="assist_satellite.den",
+                        session="wake-" + claim, claim=claim, outcome="lost",
+                        pcm16le=base64.b64encode(pcm).decode(),
+                        metrics=dict(samples=len(pcm)//2, duration_ms=len(pcm)/32, sample_rate_hz=16000))
+            self.assertTrue(history.valid(clip))
+            payload = json.dumps(clip)
+            self.assertLess(len(payload.encode()), history.MAX_LINE)
+            self.assertNotIn("pcm16le", history.display(payload))
+            self.assertEqual(json.loads(history.display(payload))["claim"], claim)
+            self.assertNotIn("pcm16le", json.dumps(history.stats([clip])))
+            output = io.BytesIO()
+            history.write_clip([BASE, clip], claim, output)
+            output.seek(0)
+            with wave.open(output, "rb") as reader:
+                self.assertEqual((reader.getnchannels(), reader.getsampwidth(), reader.getframerate()), (1, 2, 16000))
+                self.assertEqual(reader.readframes(48001), pcm)
+            with self.assertRaisesRegex(SystemExit, "No clip"):
+                history.write_clip([clip], "0" * 36, io.BytesIO())
+
+    def test_clip_rejects_wrong_events_lengths_and_metadata(self):
+        claim = "d59654af-0268-4b64-90bb-fe42598ef40d"
+        clip = dict(BASE, event="wake.clip", device="one", claim=claim, session="wake-" + claim,
+                    outcome="won", metrics=dict(samples=1, sample_rate_hz=16000, duration_ms=0.0625))
+        self.assertFalse(history.valid(clip))
+        clip["pcm16le"] = "AAA="
+        self.assertTrue(history.valid(clip))
+        for override in (dict(event="stt.commit"), dict(session=BASE["session"]), dict(outcome="manual"),
+                         dict(text="hello"), dict(metrics={}), dict(pcm16le="ABCD"),
+                         dict(pcm16le="!!!="), dict(pcm16le="A"*128004), dict(pcm16le="")):
+            self.assertFalse(history.valid({**clip, **override}))

@@ -27,7 +27,7 @@ class Interfaces(unittest.TestCase):
             if module.__package__ == "voice":
                 self.assertEqual(path.read_bytes(), (PACKAGE / "released" / path.name).read_bytes())
         rev = json.loads(Path("flake.lock").read_text())["nodes"]["mentat"]["locked"]["rev"]
-        self.assertEqual(rev, "ffe3e3bbdce31fd0862f6e73932e61ee19c2e5ea")
+        self.assertEqual(rev, "4e470d5ff5d9eab3d274db99da65c7be2a77de68")
         self.assertEqual((PACKAGE / "mentat-rev").read_text().strip(), rev)
         self.assertTrue(Path(homeassistant.__file__).resolve().is_relative_to((PACKAGE / "ha").resolve()))
         relative = "lib/python3.14/site-packages/aioesphomeapi/__init__.py"

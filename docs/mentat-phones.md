@@ -70,3 +70,47 @@ Offline checks include `python3 scripts/tests/test_mentat_phones.py`,
 `bash tests/voice/duplex-ha-check` and `bash tests/voice/duplex-adapter-check R5`.
 The Mentat checkout has the Android build instructions and synthetic
 two-phone, voice worker and election tests.
+
+## Private voice history on Ultraviolet
+
+Use `sudo mentat-history --minutes 60 --stats` for counts, usage and average
+timings. Omit `--stats` for exact recent JSONL, optionally filtering with
+`--session voice-android-...` (a session ID prefix). Keep this output private.
+Use the claim UUID to join a winning phone wake to session.bound. The turn
+UUID links the request to the route, model calls, reply and speech segments.
+Raw recognition can precede turn assignment. Use session and timestamp for it.
+
+This covers Josh's registered phone, satellite wake results, the living-room
+duplex broker and HA requests that reach Mentat. Justin's phone is excluded.
+Shared speakers can capture anyone nearby during an interaction. Local HA
+actions that bypass Mentat have no model history. The worker records partial
+and final recognition, accepted questions and the text consumed for synthesis.
+An interrupted synthesis may contain words nobody heard. Voice history excludes
+audio, hidden reasoning, contextual prompts, credentials and tool bodies.
+Spoken words and visible replies can themselves contain private information.
+The diagnostic store is independent of memory and prompt construction.
+
+Use turn.result for reported USD cost and aggregate token totals. A local
+answer has zero model usage. Model invocation details overlap those totals.
+Reported costs may differ from the subscription bill. Missing measurements
+stay unknown. Speech metrics include audio durations and character counts.
+With the living-room provider credential provisioned, a separate service
+samples [ElevenLabs subscription usage](https://elevenlabs.io/docs/api-reference/user/subscription/get)
+before a nonempty batch. Account snapshots cover other clients too.
+
+Only the history service account and root can read the local SQLite log under
+`/var/lib/mentat-history`. Voice services submit bounded events to a write-only
+protocol and never wait for storage. A failed collector, overload or oversized
+records can cause gaps. The collector limits the main database to 1 GiB and
+prunes only successfully archived events after seven days. Investigate export
+failures before the queue fills. Check `systemctl status mentat-history-export.timer`
+and `journalctl -u mentat-history -u mentat-history-export`.
+
+The persistent timer runs at 00:15, 06:15, 12:15 and 18:15 local time.
+An empty run skips the NAS. Each gzip JSONL batch is encrypted to the
+Ultraviolet host age identity before publication under
+`/mnt/backups/mentat/voice/YYYY-MM-DD/` (UTC). Files are retained until
+explicitly removed. Preserve the host age identity with system backups.
+To inspect a specific file privately, pipe
+`sudo -u mentat-history cat "$archive" | sudo age -d -i /etc/age/ultraviolet.agekey | gzip -dc`
+with age available. A failed upload remains queued for the next run.

@@ -15,7 +15,7 @@
     then "8487"
     else "8484";
 in {
-  imports = [./mentat-phones.nix];
+  imports = [./mentat-phones.nix ./mentat-history.nix];
 
   # The HA conversation agent bridging Assist to the daemon. Ships in the
   # mentat repo (ha/custom_components/mentat); merges with the components

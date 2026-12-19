@@ -10,7 +10,7 @@ arming. No room, speech provider session or timing record starts in standby.
 ## Deployment checks
 
 The normal nix-config lock pins Mentat
-`879ac722958b03be04787bf4960c2fee6cad370e` independently of Claude Code
+`ffe3e3bbdce31fd0862f6e73932e61ee19c2e5ea` independently of Claude Code
 CLI 2.1.321. Keep both pins through staging and rollback. Do not use a
 local Mentat checkout or override inputs. Run
 `bash tests/voice/duplex-check R7` on the reviewed revision first.
@@ -152,8 +152,15 @@ history. Keep inventory keys stable across upgrades.
 
 R7 exercises two synthetic speakers. A second physical installation
 still needs an in-room check that a shared wake produces one action and
-that separate conversations can overlap a live phone call. The wake
-arbiter can combine two detections of the same word within one second.
+that separate conversations can overlap a live phone call. Voice Support
+first arbitrates overlapping room detections. Verified Hey Google wakes
+then compete with enrolled phones in a 600 ms window. Both measure
+20 ms frames from the same length of pre-roll (up to 1.5 seconds).
+The score favors voice above background, rewards level and penalizes
+clipping. Highest score wins, with device activity breaking ties.
+Only the score is added to the existing claim. After one winner, the
+daemon suppresses other claims for two seconds. Upgrade the daemon
+and HA together before updating the Android listener.
 
 ## Personal desktop calls
 

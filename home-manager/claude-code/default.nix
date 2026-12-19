@@ -1020,13 +1020,11 @@ in {
       fi
     '';
 
-    # Mentat's own MCP server (the phone bridge: send_sms, open_on_phone) beside
-    # shimmer, same merge discipline: .claude.json is runtime-mutable, so MERGE and
-    # only rewrite when the entry differs. mentatd is unauthenticated behind
-    # tailscale serve on 8485, so this only works from tailnet machines.
+    # Port 8485 only accepts enrolled phone requests. Use the existing
+    # authenticated MCP front off-host and the local daemon on Ultraviolet.
     activation.claudeMentatMcp = lib.hm.dag.entryAfter ["claudeShimmerMcp"] ''
       set -euo pipefail
-      MENTAT_MCP='{"type":"http","url":"https://ultraviolet.tail82223.ts.net:8485/mcp"}'
+      MENTAT_MCP='{"type":"http","url":"${if hostname == "ultraviolet" then "http://127.0.0.1:8484/mcp" else "https://mentat.husbuddies.gay/mcp"}"}'
       prefs="$HOME/.claude.json"
       [ -f "$prefs" ] || echo '{}' > "$prefs"
       if ! ${pkgs.jq}/bin/jq -e --argjson s "$MENTAT_MCP" \

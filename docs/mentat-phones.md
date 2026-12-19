@@ -1,6 +1,6 @@
 # Enrolling the two Mentat phones on Ultraviolet
 
-The option `services.mentat-phones.enable` defaults to false. Leave it off
+Ultraviolet enables `services.mentat-phones.enable`. On a new host leave it off
 until the Mentat flake input includes the phone hub, Android enrollment
 and worker registration together. An assertion rejects the old pin.
 

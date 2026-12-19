@@ -144,8 +144,7 @@ async def exercise(session, key_file):
         assert uid.version == 4 and str(uid) == body["id"] and uid not in ids
         ids.add(uid)
         expected = dict(id=str(uid), confidence=1.0, active=False, headset=False)
-        if satellite is not None:
-            expected["satellite"] = satellite
+        expected["satellite"] = satellite
         session.post.assert_called_once_with(
             "http://127.0.0.1:8484/v1/wake/claim", headers={"Authorization": f"Bearer {key}"},
             json=expected, allow_redirects=False,
@@ -170,7 +169,7 @@ async def exercise(session, key_file):
     assert_claim(KEY)
     for phrase, token, suffix, satellite in (
         ("hey_google", "1" * 64, "", "assist_satellite.other"),
-        ("HEY-GOOGLE", "2" * 64, "\r\n", None),
+        ("HEY-GOOGLE", "2" * 64, "\r\n", SATELLITE),
     ):
         key_file.write_bytes((token + suffix).encode())
         await check(session, phrase, satellite=satellite, allowed=True)
@@ -188,8 +187,9 @@ async def exercise(session, key_file):
         await check(session)
         session.post.assert_not_called()
     key_file.write_text(KEY)
-    await check(session, satellite="switch.invalid")
-    session.post.assert_not_called()
+    for invalid in (None, "switch.invalid", "assist_satellite." + "a" * 256):
+        await check(session, satellite=invalid)
+        session.post.assert_not_called()
 
     for status in (201, 307, 401, 500):
         response.status = status

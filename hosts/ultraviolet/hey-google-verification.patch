@@ -69,12 +69,12 @@
 +                "active": False,
 +                "headset": False,
 +            }
-+            if satellite is not None:
-+                if not (
-+                    satellite.startswith("assist_satellite.") and valid_entity_id(satellite)
-+                ):
-+                    return False
-+                claim["satellite"] = satellite
++            if not (
++                satellite and satellite.startswith("assist_satellite.")
++                and valid_entity_id(satellite) and len(satellite) <= 255
++            ):
++                return False
++            claim["satellite"] = satellite
 +            key = await hass.async_add_executor_job(_read_wake_key, path)
 +            async with async_get_clientsession(hass).post(
 +                "http://127.0.0.1:8484/v1/wake/claim",

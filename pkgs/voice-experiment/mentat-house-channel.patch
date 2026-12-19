@@ -4,10 +4,10 @@
  import { SessionTracker, createHandler } from './server.ts';
 +import { start } from '../../daemon.ts';
  import { createTokenIssuer } from './voicetoken.ts';
-@@ -58,2 +59,3 @@
-   const server = createServer(createHandler(backend, tracker, logger, issuer, mcp));
-+  const stopHouse = start(backend, tracker);
+@@ -59,2 +60,3 @@
    const stopJanitor = startJanitor(tracker, backend, config.sessionTtlMs, logger);
++  const stopHouse = start(backend, tracker);
+
 @@ -68,2 +70,3 @@
      logger.info('shutting down');
 +    stopHouse();

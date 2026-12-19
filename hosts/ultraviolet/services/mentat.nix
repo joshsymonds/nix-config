@@ -8,7 +8,15 @@
   inputs,
   haPkgs,
   ...
-}: {
+}: let
+  # With enrollment, never proxy trusted chat or MCP on the phones' port.
+  ingressPort =
+    if config.services.mentat-phones.enable
+    then "8487"
+    else "8484";
+in {
+  imports = [./mentat-phones.nix];
+
   # The HA conversation agent bridging Assist to the daemon. Ships in the
   # mentat repo (ha/custom_components/mentat); merges with the components
   # declared in home-assistant.nix.
@@ -205,7 +213,7 @@
 
     script = ''
       for i in $(seq 1 30); do
-        if ${pkgs.iproute2}/bin/ss -ltn 2>/dev/null | grep -q '127.0.0.1:8484'; then
+        if ${pkgs.iproute2}/bin/ss -ltn 2>/dev/null | grep -q '127.0.0.1:${ingressPort}'; then
           break
         fi
         sleep 1
@@ -215,7 +223,7 @@
       # write whose etag another writer just invalidated. Retry instead of
       # leaving the 8485 mapping missing until the next restart.
       for i in $(seq 1 10); do
-        if ${pkgs.tailscale}/bin/tailscale serve --bg --https=8485 8484; then
+        if ${pkgs.tailscale}/bin/tailscale serve --bg --https=8485 ${ingressPort}; then
           exit 0
         fi
         sleep 2

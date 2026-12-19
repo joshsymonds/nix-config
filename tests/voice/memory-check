@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+[[ $# == 0 || ( $# == 1 && $1 == --strict ) ]] || exit 2
+
+connector=$(nix build --offline --no-link --print-out-paths .#voice-daemon-connector)
+echo "Synthetic memory checks on Mentat $(cat "$connector/mentat-rev")"
+# The real store uses Git. Isolate its entire environment, including hooks,
+# caller GIT_DIR overrides, and signing settings. No service or model required.
+work=$(mktemp -d)
+trap 'rm -r -- "$work"' EXIT
+env -i HOME="$work" TMPDIR="$work" PATH="$PATH" TZ=UTC GIT_CONFIG_NOSYSTEM=1 \
+    GIT_CEILING_DIRECTORIES="$work" CONNECTOR="$connector" \
+    "$connector/node" tests/voice/test_memory.ts "$@"

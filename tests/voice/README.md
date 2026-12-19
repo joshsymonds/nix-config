@@ -73,6 +73,33 @@ that multiple lights, a conflicting alias, a moved or replaced lamp,
 lost exposure and an unavailable lamp cause a clarification. A timeout
 after the service call closes the interaction without a retry.
 
+## Offline memory baseline
+
+Run `bash tests/voice/memory-check` to replay synthetic proposals through
+the packaged Mentat policy and a disposable Git-backed memory store.
+The test uses no live conversations, model calls or household data. It
+checks the format and authority of memory operations independently of
+how well a model can extract facts.
+
+The baseline exits nonzero on regressions in existing protections. It
+also lists missing protections as `GAP`. Use
+`bash tests/voice/memory-check --strict` to fail on any remaining gap.
+This is a separate check from R7.
+
+At the current pin, a correction rejects stale revisions, but the
+write-up policy can accept old content paired with a fresh revision.
+Forgetting a fact removes its line and blocks exact replay. The summary
+can still contain it, and the policy can accept a summary-only or
+paraphrased restoration. Forgetting a whole record removes it from the
+everyday index. These checks concern recall and write-up behavior.
+The underlying Git history and forgotten-fact log retain data.
+
+For a future Gnomon comparison, start with synthetic proposals only.
+Keep the observed revision with each proposal and discard it if the
+source changed. Recheck forgotten facts on Ultraviolet before any
+write. A shared speaker identifies a room and cannot establish who
+made a statement. Keep personal facts out of household write-ups.
+
 ## R7 packaged one-person acceptance
 
 Run `bash tests/voice/duplex-check R7` from the repository root. It builds

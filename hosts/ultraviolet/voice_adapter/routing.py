@@ -7,6 +7,7 @@ from homeassistant.components import conversation
 from homeassistant.helpers import chat_session, device_registry as dr, entity_registry as er
 
 from .followup import WINDOW_SECONDS, is_dismissal, media_player_active
+from .light_reference import LightReference
 from .ports import Binding, Clock, Decision, Final, Limits, Local, Owner, Services, Turn
 
 
@@ -28,6 +29,7 @@ class HomeAssistantServices:
         self.clock = clock
         self._restored = False
         self._released = False
+        self._light: LightReference | None = None
 
     def owner(self, binding: Binding) -> Owner:
         return self.lifecycle.owner(binding)
@@ -44,6 +46,7 @@ class HomeAssistantServices:
         if self._released:
             return
         self._released = True
+        self._light = None
         try:
             await self.restore(binding, deadline)
         finally:
@@ -80,7 +83,14 @@ class HomeAssistantServices:
             ) as session,
             conversation.async_get_chat_log(hass, session, request) as log,
         ):
+            light, self._light = self._light, None
             speech = await conversation.async_handle_sentence_triggers(hass, request, log)
+            if speech is not None:
+                agent = "sentence_trigger"
+            elif light:
+                if not self._current(binding) or self.clock() >= deadline:
+                    return Decision(Local.UNCERTAIN)
+                speech = await light.followup(hass, request, final)
             if speech is None:
                 if not self._current(binding) or self.clock() >= deadline:
                     return Decision(Local.UNCERTAIN)
@@ -89,9 +99,8 @@ class HomeAssistantServices:
                     if not self._current(binding):
                         return Decision(Local.UNCERTAIN)
                     return Decision(Local.UNHANDLED)
+                self._light = LightReference.remember(hass, turn, final, response)
                 speech = response.speech.get("plain", {}).get("speech", "")
-            else:
-                agent = "sentence_trigger"
             if not self._current(binding):
                 return Decision(Local.UNCERTAIN)
             log.async_add_assistant_content_without_tools(

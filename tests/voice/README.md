@@ -41,6 +41,38 @@ These are separate tests. The combined playback and recovery exercise still
 uses one speaker. Real speech accuracy, simultaneous provider use and one
 physical action per shared wake need a separate room trial.
 
+## Room-aware media commands
+
+Run `bash tests/voice/duplex-adapter-check R6` for local routing. It uses
+the pinned Home Assistant sentence matcher, registry and script engine.
+Service calls end at synthetic handlers. R7 includes these cases.
+
+| Request | Origin | Expected result |
+| --- | --- | --- |
+| Turn off the TV | Living Room | Call the TV script once |
+| Turn off the TV | Kitchen or unknown | Ask for the room locally, without an action or Mentat dispatch |
+| Turn off the living room TV | Kitchen, after clarification | Call the TV script once, even if the final transcript repeats |
+| Turn down the music | Living Room | Keep existing group-first selection |
+| Turn down the living room music | Kitchen | Target only a playing living-room player |
+| Turn off the kitchen TV | Any | No match in the living-room automation |
+
+Repeat the whole command with the room name after clarification. The
+automation does not hold a pending action for a bare room name. The
+rainforest playlist keeps its existing Whole House destination.
+
+## Single-light follow-ups
+
+The adapter can resolve “turn it off” or “actually, set it to 30 percent”
+after one successful local light command. This works in English within
+the existing interaction and follow-up window. The next request consumes
+the reference, even when it changes the subject. An explicit name goes
+through the normal sentence and intent handlers.
+
+R6 checks for one service call with the original context. It also checks
+that multiple lights, a conflicting alias, a moved or replaced lamp,
+lost exposure and an unavailable lamp cause a clarification. A timeout
+after the service call closes the interaction without a retry.
+
 ## R7 packaged one-person acceptance
 
 Run `bash tests/voice/duplex-check R7` from the repository root. It builds

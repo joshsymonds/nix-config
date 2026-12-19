@@ -1,6 +1,7 @@
 """Offline HA local routing and continued listening."""
 
 import asyncio
+from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -14,11 +15,12 @@ from homeassistant.components.conversation import trigger
 from homeassistant.components.conversation.agent_manager import get_agent_manager
 from homeassistant.components.conversation.default_agent import DefaultAgent
 from homeassistant.components.homeassistant import exposed_entities
-from homeassistant.components.intent import timers
+from homeassistant.components.intent import OnOffIntentHandler, timers
+from homeassistant.components.light import intent as light_intent
 from homeassistant.components.script.config import SCRIPT_ENTITY_SCHEMA
 from homeassistant.core import Context, HomeAssistant, callback
 from homeassistant.helpers import (
-    area_registry as ar, device_registry as dr, entity_registry as er,
+    area_registry as ar, chat_session, device_registry as dr, entity_registry as er,
     floor_registry as fr, intent, translation,
 )
 from homeassistant.helpers.script import Script
@@ -106,20 +108,7 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
             await self.io.decide(final, result, deadline)
         return result
 
-    async def test_timer_and_room_music_use_real_local_handoff(self):
-        manager = await self.setup_agent()
-        started = []
-        manager.register_handler(self.binding.device, lambda event, info: started.append((event, info)))
-        answer = await self.submit("set a timer for five minutes")
-        self.assertIs(answer.status, Local.HANDLED)
-        self.assertTrue(answer.reply)
-        ((event, timer),) = started
-        self.assertIs(event, timers.TimerEventType.STARTED)
-        self.assertEqual((timer.device_id, timer.area_id, timer.seconds, timer.language),
-                         (self.binding.device, self.binding.area, 300, self.turn.language))
-        self.assertIs(timer.context, self.turn.context)
-        manager.timer_tasks[timer.id].cancel()
-
+    async def install_room_sentences(self):
         def load(directory):
             return yaml.safe_load(Path(f"home-assistant/{directory}/living-room-media.yaml").read_text())
 
@@ -150,8 +139,168 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
         def record(call):
             calls.append((call.service, call.data["entity_id"]))
 
+        @callback
+        def tv(call):
+            calls.append((call.service, call.data["source"]))
+
+        self.hass.services.async_register("script", "living_room_tv", tv)
         self.hass.services.async_register("script", "living_room_volume", run_script)
         self.hass.services.async_register("media_player", "volume_down", record)
+        return observed, calls
+
+    async def setup_lights(self):
+        await self.setup_agent()
+        await light_intent.async_setup_intents(self.hass)
+        calls = []
+
+        @callback
+        def record(call):
+            calls.append((call.domain, call.service, dict(call.data)))
+            self.assertIs(call.context, self.turn.context)
+
+        for operation, service in ((intent.INTENT_TURN_ON, "turn_on"), (intent.INTENT_TURN_OFF, "turn_off")):
+            intent.async_register(self.hass, OnOffIntentHandler(operation, "homeassistant", service))
+            for domain in ("homeassistant", "light"):
+                self.hass.services.async_register(domain, service, record)
+        for name in ("Reading Lamp", "Desk Lamp"):
+            lamp = self.entities.async_get_or_create(
+                "light", "test", name, original_name=name, suggested_object_id=name)
+            self.entities.async_update_entity(lamp.entity_id, area_id=self.binding.area)
+            exposed_entities.async_expose_entity(self.hass, "conversation", lamp.entity_id, True)
+            self.hass.states.async_set(lamp.entity_id, "on", {"friendly_name": name})
+        return calls
+
+    async def test_light_followup_uses_one_successful_target(self):
+        calls = await self.setup_lights()
+        first = await self.submit("turn on the reading lamp")
+        self.assertIs(first.status, Local.HANDLED)
+        self.assertEqual(calls, [("homeassistant", "turn_on", {"entity_id": "light.reading_lamp"})])
+        self.assertIsNotNone(self.router.followup(1, first.reply, 100))
+        answer = await self.submit("Actually, set it to 30 percent.", 1)
+        self.assertIs(answer.status, Local.HANDLED)
+        self.assertEqual(calls[1:], [("light", "turn_on", {"entity_id": "light.reading_lamp", "brightness_pct": 30})])
+        self.assertIs((await self.submit("set it to 30 percent", 1)).status, Local.UNCERTAIN)
+        self.assertIsNone(self.router.followup(1, answer.reply, 100))
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(self.io.effects["dispatch"], 0)
+
+    async def test_light_followup_rechecks_exposure_and_identity(self):
+        calls = await self.setup_lights()
+        lamp = "light.reading_lamp"
+        kitchen = ar.async_get(self.hass).async_create("Kitchen")
+        for change in ("moved", "unavailable", "unexposed", "alias", "replaced"):
+            with self.subTest(change=change):
+                self.router = self.new_router()
+                self.entities.async_update_entity("light.desk_lamp", aliases=set())
+                self.entities.async_update_entity(lamp, area_id=self.binding.area)
+                exposed_entities.async_expose_entity(self.hass, "conversation", lamp, True)
+                self.hass.states.async_set(lamp, "on", {"friendly_name": "Reading Lamp"})
+                calls.clear()
+                first = await self.submit("turn on the reading lamp")
+                self.assertIsNotNone(self.router.followup(1, first.reply, 100))
+                self.assertEqual(len(calls), 1)
+                if change == "moved":
+                    self.entities.async_update_entity(lamp, area_id=kitchen.id)
+                elif change == "unavailable":
+                    self.hass.states.async_set(lamp, "unavailable")
+                elif change == "unexposed":
+                    exposed_entities.async_expose_entity(self.hass, "conversation", lamp, False)
+                elif change == "alias":
+                    self.entities.async_update_entity("light.desk_lamp", aliases={lamp})
+                else:
+                    self.entities.async_remove(lamp)
+                    self.hass.states.async_remove(lamp)
+                    other = self.entities.async_get_or_create(
+                        "light", "test", "replacement", original_name="Reading Lamp",
+                        suggested_object_id="Reading Lamp")
+                    self.assertEqual(other.entity_id, lamp)
+                    self.entities.async_update_entity(lamp, area_id=self.binding.area)
+                    exposed_entities.async_expose_entity(self.hass, "conversation", lamp, True)
+                    self.hass.states.async_set(lamp, "on", {"friendly_name": "Reading Lamp"})
+                answer = await self.submit("turn it off", 1)
+                self.assertIs(answer.status, Local.HANDLED)
+                self.assertIn("Which light", answer.reply)
+                self.assertEqual(len(calls), 1)
+        self.assertEqual(self.io.effects["dispatch"], 0)
+
+    async def test_light_followup_explicit_target_and_expiry(self):
+        calls = await self.setup_lights()
+        for text, target in (("turn it off", "light.reading_lamp"),
+                             ("turn off the desk lamp", "light.desk_lamp"),
+                             ("dim it to 120%", None)):
+            self.router = self.new_router()
+            first = await self.submit("turn on the reading lamp")
+            self.assertIsNotNone(self.router.followup(1, first.reply, 100))
+            calls.clear()
+            result = await self.submit(text, 1)
+            self.assertIs(result.status, Local.HANDLED)
+            expected = [("homeassistant", "turn_off", {"entity_id": target})] if target else []
+            self.assertEqual(calls, expected)
+        self.router = self.new_router()
+        first = await self.submit("turn on the reading lamp")
+        self.clock.advance(self.router.followup(1, first.reply, 100))
+        calls.clear()
+        self.assertIs((await self.submit("turn it off", 1)).status, Local.UNCERTAIN)
+        self.assertEqual(calls, [])
+        self.assertEqual(self.io.effects["dispatch"], 0)
+
+    async def test_light_followup_drops_target_after_intervening_request(self):
+        calls = await self.setup_lights()
+        await self.submit("turn on the reading lamp")
+        self.assertEqual(len(calls), 1)
+        calls.clear()
+        story = await self.submit("tell me a fairy tale", 1)
+        self.assertIs(story.status, Local.UNHANDLED)
+        self.assertIsNotNone(self.router.followup(1, "Once upon a time", 100))
+        await self.submit("turn it off", 2)
+        self.assertEqual(calls, [])
+
+    async def test_light_followup_timeout_after_effect_does_not_replay(self):
+        calls = await self.setup_lights()
+        first = await self.submit("turn on the reading lamp")
+        self.assertIsNotNone(self.router.followup(1, first.reply, 100))
+        calls.clear()
+
+        @callback
+        def late(call):
+            calls.append(call.data["entity_id"])
+            self.clock.advance(10)
+
+        self.hass.services.async_register("homeassistant", "turn_off", late)
+        for number in (1, 1, 2):
+            result = await self.submit("turn it off", number, deadline=5)
+            self.assertIs(result.status, Local.UNCERTAIN)
+        self.assertEqual(calls, ["light.reading_lamp"])
+        self.assertEqual(self.io.effects["dispatch"], 0)
+
+    async def test_light_followup_never_guesses_a_group(self):
+        calls = await self.setup_lights()
+        first = await self.submit("turn on the living room lights")
+        self.assertIs(first.status, Local.HANDLED)
+        self.assertEqual({data["entity_id"] for _, _, data in calls}, {"light.reading_lamp", "light.desk_lamp"})
+        self.assertIsNotNone(self.router.followup(1, first.reply, 100))
+        calls.clear()
+        answer = await self.submit("turn it off", 1)
+        self.assertIs(answer.status, Local.HANDLED)
+        self.assertIn("Which light", answer.reply)
+        self.assertEqual(calls, [])
+        self.assertEqual(self.io.effects["dispatch"], 0)
+
+    async def test_timer_and_room_music_use_real_local_handoff(self):
+        manager = await self.setup_agent()
+        started = []
+        manager.register_handler(self.binding.device, lambda event, info: started.append((event, info)))
+        answer = await self.submit("set a timer for five minutes")
+        self.assertIs(answer.status, Local.HANDLED)
+        self.assertTrue(answer.reply)
+        ((event, timer),) = started
+        self.assertIs(event, timers.TimerEventType.STARTED)
+        self.assertEqual((timer.device_id, timer.area_id, timer.seconds, timer.language),
+                         (self.binding.device, self.binding.area, 300, self.turn.language))
+        self.assertIs(timer.context, self.turn.context)
+        manager.timer_tasks[timer.id].cancel()
+
+        observed, calls = await self.install_room_sentences()
         room = "media_player.living_room_ma"
         self.hass.states.async_set(room, "playing")
         result = await self.submit("Turn down the music", 1)
@@ -166,6 +315,56 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
                           self.turn.conversation_id, self.turn.context.as_dict()))
         self.assertEqual(self.io.effects["dispatch"], 0)
         print(f"timer={len(started)} room_music={len(calls)} dispatch={self.io.effects['dispatch']}")
+
+    async def test_media_clarification_uses_origin_and_explicit_target(self):
+        await self.setup_agent()
+        observed, calls = await self.install_room_sentences()
+        kitchen = ar.async_get(self.hass).async_create("Kitchen")
+        dr.async_get(self.hass).async_update_device(self.binding.device, area_id=kitchen.id)
+        self.binding = replace(self.binding, area=kitchen.id)
+        self.router = self.new_router()
+        self.hass.states.async_set("media_player.living_room_ma", "playing")
+
+        answer = await self.submit("turn off the TV")
+        self.assertIs(answer.status, Local.HANDLED)
+        self.assertEqual(calls, [])
+        self.assertIn("living room", answer.reply.lower())
+        self.assertIsNotNone(self.router.followup(1, answer.reply, 100))
+        answer = await self.submit("turn off the Living Room TV", 1)
+        self.assertIs(answer.status, Local.HANDLED)
+        self.assertEqual(calls, [("living_room_tv", "Off")])
+        self.assertIs((await self.submit("turn off the living room TV", 1)).status, Local.UNCERTAIN)
+        self.assertEqual(len(observed), 2)
+        for phrase in ("turn down the music", "switch to Apple TV", "turn the TV volume up"):
+            with self.subTest(phrase=phrase):
+                result = await self.submit(phrase, router=self.new_router())
+                self.assertIs(result.status, Local.HANDLED)
+                self.assertIn("living room", result.reply.lower())
+                self.assertEqual(calls, [("living_room_tv", "Off")])
+        self.hass.states.async_set("media_player.whole_house", "playing")
+        result = await self.submit("turn down the living  room music", router=self.new_router())
+        self.assertIs(result.status, Local.HANDLED)
+        self.assertEqual(calls, [("living_room_tv", "Off"), ("volume_down", ["media_player.living_room_ma"])])
+        self.assertEqual(self.io.effects["dispatch"], 0)
+
+    async def test_media_requires_room_when_origin_is_unknown(self):
+        await self.setup_agent()
+        _, calls = await self.install_room_sentences()
+
+        answer = await self.submit("turn off the TV")
+        self.assertIs(answer.status, Local.HANDLED)
+        self.assertEqual(calls, [("living_room_tv", "Off")])
+        calls.clear()
+        for satellite in (None, "assist_satellite.missing"):
+            request = conversation.ConversationInput(
+                text="turn off the TV", context=self.turn.context, conversation_id=None,
+                device_id=None, satellite_id=satellite, language="en",
+                agent_id=conversation.HOME_ASSISTANT_AGENT)
+            with (chat_session.async_get_chat_session(self.hass, None, context=request.context) as session,
+                  conversation.async_get_chat_log(self.hass, session, request) as log):
+                reply = await conversation.async_handle_sentence_triggers(self.hass, request, log)
+            self.assertIn("living room", reply.lower())
+            self.assertEqual(calls, [])
 
     async def test_explicit_miss_delegates_once(self):
         await self.setup_agent()

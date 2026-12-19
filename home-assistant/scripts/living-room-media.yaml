@@ -149,7 +149,7 @@ living_room_volume:
   alias: Adjust TV or music volume
   description: >-
     Raise or lower the TV volume on the Denon, or adjust the music currently
-    playing. The music group takes precedence over its individual speakers.
+    playing. The music group takes precedence unless the living room is named.
   mode: queued
   fields:
     audio:
@@ -164,13 +164,19 @@ living_room_volume:
       selector:
         select:
           options: [up, down]
+    room_only:
+      name: Limit music to the living room
+      default: false
+      selector:
+        boolean:
   sequence:
     - variables:
         avr: media_player.denon_avr_x1700h
         music: >-
-          {{ ['media_player.whole_house', 'media_player.living_room_ma',
-              'media_player.living_room', 'media_player.gnomon']
-             | select('is_state', 'playing') | first | default('') }}
+          {% set room = ['media_player.living_room_ma', 'media_player.living_room'] %}
+          {% set players = room if room_only | default(false)
+             else ['media_player.whole_house'] + room + ['media_player.gnomon'] %}
+          {{ players | select('is_state', 'playing') | first | default('') }}
     - choose:
         - conditions: >-
             {{ audio == 'TV' and is_state(avr, 'on')

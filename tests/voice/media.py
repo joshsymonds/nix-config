@@ -37,10 +37,13 @@ async def check(hass):
         ("Lower the volume on the TV", "TV_down"),
         ("Raise the music volume", "music_up"),
         ("Turn down the music", "music_down"),
+        ("Switch the living room TV to Apple TV", "Apple TV"),
+        ("Turn down the living room music", "music_down"),
     ]:
         result = recognize(phrase, intents)
         assert result and result.intent.name == expected, phrase
     assert recognize("Switch to Steam Deck", intents) is None
+    assert recognize("Turn off the kitchen TV", intents) is None
 
     calls = []
 
@@ -76,6 +79,12 @@ async def check(hass):
     assert await run("living_room_volume", audio="music", direction="up") == [
         ("volume_up", {"entity_id": [group]})
     ]
+    assert await run("living_room_volume", audio="music", direction="up", room_only=True) == [
+        ("volume_up", {"entity_id": [room]})
+    ]
+    hass.states.async_set(room, "paused")
+    hass.states.async_set("media_player.gnomon", "playing")
+    assert not await run("living_room_volume", audio="music", direction="down", room_only=True)
     hass.states.async_set(denon, "on", {"source": "Apple TV", "volume_level": 0.60})
     assert await run("living_room_volume", audio="TV", direction="down") == [
         ("volume_set", {"entity_id": [denon], "volume_level": 0.58})

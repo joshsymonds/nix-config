@@ -1,15 +1,150 @@
 --- a/homeassistant/components/voice_support/client.py
 +++ b/homeassistant/components/voice_support/client.py
-@@ -128,6 +128,8 @@
+@@ -5,13 +5,16 @@
+ from dataclasses import dataclass, field
+ from json import JSONDecodeError
+ import logging
++import os
++import re
+ from typing import Any
++from uuid import uuid4
 
+ import aiohttp
+ import probatio
+ from yarl import URL
+
+-from homeassistant.core import HomeAssistant, callback
++from homeassistant.core import HomeAssistant, callback, valid_entity_id
+ from homeassistant.helpers.aiohttp_client import async_get_clientsession
+
+ API_VERSION = 1
+@@ -20,6 +23,7 @@
+ SEND_TIMEOUT = 1
+ FINAL_EVENT_TIMEOUT = 1
+ WAKE_WORD_VERDICT_SECONDS = 2.0
++MENTAT_CLAIM_SECONDS = 1.5
+ BYTES_PER_MS = 32  # 16 kHz mono audio with 16-bit samples.
+
+ INFO_SCHEMA = probatio.Schema(
+@@ -129,6 +133,8 @@
      wake_word_audio_ms: int
      """The verified boundary replaces the satellite detection time."""
-+
-+    hey_google_verified: bool = False
 
++    hey_google_verified: bool = False
++
 
  @dataclass(frozen=True)
-@@ -262,7 +264,9 @@
+ class WakeWordRejected:
+@@ -138,6 +144,63 @@
+     """In the app's own words, for logs only."""
+
+
++def is_hey_google(phrase: str | None) -> bool:
++    """Match the same satellite phrases for verification and arbitration."""
++    normalized = (phrase or "").casefold().replace("-", " ").replace("_", " ")
++    return normalized.split() == ["hey", "google"]
++
++
++def _read_wake_key(path: str) -> str:
++    """Read a single token off the event loop, including after key rotation."""
++    with open(path, "rb") as key_file:
++        raw = key_file.read(67)
++    if not re.fullmatch(rb"[0-9a-f]{64}(?:\r?\n)?", raw):
++        raise ValueError("Invalid wake key")
++    return raw[:64].decode("ascii")
++
++
++async def _async_claim_wake(
++    hass: HomeAssistant, path: str, satellite: str | None
++) -> bool:
++    """Only an explicit win for this detection can release the audio."""
++    try:
++        async with asyncio.timeout(MENTAT_CLAIM_SECONDS):
++            claim_id = str(uuid4())
++            # Voice Support gives a binary verdict. A room speaker has no
++            # foreground phone session or headset.
++            claim: dict[str, Any] = {
++                "id": claim_id,
++                "confidence": 1.0,
++                "active": False,
++                "headset": False,
++            }
++            if satellite is not None:
++                if not (
++                    satellite.startswith("assist_satellite.") and valid_entity_id(satellite)
++                ):
++                    return False
++                claim["satellite"] = satellite
++            key = await hass.async_add_executor_job(_read_wake_key, path)
++            async with async_get_clientsession(hass).post(
++                "http://127.0.0.1:8484/v1/wake/claim",
++                headers={"Authorization": f"Bearer {key}"},
++                json=claim,
++                allow_redirects=False,
++            ) as response:
++                if response.status != 200:
++                    return False
++                result = await response.json()
++                return (
++                    isinstance(result, dict)
++                    and result.get("id") == claim_id
++                    and result.get("won") is True
++                )
++    except Exception:  # noqa: BLE001
++        # Never log credentials, response bodies or client exceptions.
++        # Caller cancellation is a BaseException and still propagates.
++        return False
++
++
+ class AudioRun:
+     """Relay audio and read app events over a dedicated websocket."""
+
+@@ -147,6 +210,7 @@
+         websocket: aiohttp.ClientWebSocketResponse,
+         audio: AsyncIterable[bytes],
+         verifies_wake_word: bool,
++        request: AudioRunRequest | None = None,
+     ) -> None:
+         """Start relaying the audio and reading the app's answers."""
+         self.wake_word: WakeWordAccepted | WakeWordRejected | None = None
+@@ -160,6 +224,8 @@
+
+         self._websocket = websocket
+         self._source = audio
++        self._hass = hass
++        self._request = request
+         self._verifies_wake_word = verifies_wake_word
+         self._chunks: asyncio.Queue[bytes | None] = asyncio.Queue()
+         self._error: Exception | None = None
+@@ -182,7 +248,26 @@
+         except TimeoutError:
+             self.wake_word_timed_out = True
+             _LOGGER.debug("No wake word verdict within %ss", WAKE_WORD_VERDICT_SECONDS)
+-        return self.wake_word
++        # Both default Assist and the armed room adapter await this verdict
++        # before acknowledging a wake. Keep the local verdict stable across I/O.
++        verdict = self.wake_word
++        if (
++            isinstance(verdict, WakeWordAccepted)
++            and verdict.hey_google_verified is True
++            and (path := os.environ.get("MENTAT_WAKE_KEY_FILE")) is not None
++        ):
++            request = self._request
++            if request is None:
++                return WakeWordRejected("unverified")
++            if is_hey_google(request.wake_word_phrase) and (
++                self.wake_word_timed_out
++                or request.wake_word_audio_ms is None
++                or request.wake_word_audio_ms <= 0
++                or verdict.wake_word_audio_ms <= 0
++                or not await _async_claim_wake(self._hass, path, request.satellite_id)
++            ):
++                return WakeWordRejected("wake_not_granted")
++        return verdict
+
+     async def async_stream(self) -> AsyncGenerator[bytes]:
+         """Stream audio through the command boundary, preserving source errors."""
+@@ -262,7 +347,9 @@
 
          if event_type == "wake-word-end":
              output = event["wake_word_output"]
@@ -20,17 +155,30 @@
              self._wake_word_known.set()
          elif event_type == "wake-word-rejected":
              output = event["wake_word_output"]
+@@ -397,4 +484,4 @@
+             await websocket.close()
+             raise
+
+-        return AudioRun(self.hass, websocket, audio, verifies_wake_word)
++        return AudioRun(self.hass, websocket, audio, verifies_wake_word, request)
 --- a/homeassistant/components/assist_pipeline/default_pipeline.py
 +++ b/homeassistant/components/assist_pipeline/default_pipeline.py
-@@ -1335,6 +1335,20 @@
+@@ -20,6 +20,7 @@
+     wake_word,
+ )
+ from homeassistant.components.tts import TextToSpeechCommonOption
++from homeassistant.components.voice_support.client import is_hey_google
+ from homeassistant.const import MATCH_ALL, EntityStateAttribute
+ from homeassistant.core import Context, HomeAssistant, callback
+ from homeassistant.exceptions import HomeAssistantError, Unauthorized
+@@ -1335,6 +1336,19 @@
              if (self.host.start_stage == PipelineStage.STT) and (
                  request.wake_word_phrase is not None
              ):
 +                # Only the patched Voice Support service confirms Hey Google.
 +                # A timeout, missing pre-roll or legacy fail-open answer must
 +                # end the run before the STT provider sees any audio.
-+                phrase = request.wake_word_phrase.casefold().replace("-", " ").replace("_", " ")
-+                if phrase.split() == ["hey", "google"] and not (
++                if is_hey_google(request.wake_word_phrase) and not (
 +                    request.wake_word_audio_ms is not None
 +                    and request.wake_word_audio_ms > 0
 +                    and isinstance(wake_word_verdict, voice_support.WakeWordAccepted)

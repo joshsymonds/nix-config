@@ -1,11 +1,13 @@
 --- a/homeassistant/components/voice_support/client.py
 +++ b/homeassistant/components/voice_support/client.py
-@@ -5,13 +5,16 @@
+@@ -5,13 +5,18 @@
  from dataclasses import dataclass, field
  from json import JSONDecodeError
  import logging
++import math
 +import os
 +import re
++import struct
  from typing import Any
 +from uuid import uuid4
 
@@ -18,15 +20,19 @@
  from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
  API_VERSION = 1
-@@ -20,6 +23,7 @@
+@@ -20,7 +25,11 @@
  SEND_TIMEOUT = 1
  FINAL_EVENT_TIMEOUT = 1
  WAKE_WORD_VERDICT_SECONDS = 2.0
 +MENTAT_CLAIM_SECONDS = 1.5
  BYTES_PER_MS = 32  # 16 kHz mono audio with 16-bit samples.
++WAKE_FRAME_MS = 20
++WAKE_FRAME_SAMPLES = WAKE_FRAME_MS * BYTES_PER_MS // 2
++WAKE_MIN_FRAMES = 15
 
  INFO_SCHEMA = probatio.Schema(
-@@ -129,6 +133,8 @@
+     {
+@@ -129,6 +138,8 @@
      wake_word_audio_ms: int
      """The verified boundary replaces the satellite detection time."""
 
@@ -35,7 +41,7 @@
 
  @dataclass(frozen=True)
  class WakeWordRejected:
-@@ -138,6 +144,63 @@
+@@ -138,6 +149,114 @@
      """In the app's own words, for logs only."""
 
 
@@ -43,6 +49,55 @@
 +    """Match the same satellite phrases for verification and arbitration."""
 +    normalized = (phrase or "").casefold().replace("-", " ").replace("_", " ")
 +    return normalized.split() == ["hey", "google"]
++
++
++class _WakeQuality:
++    """Summarize complete PCM16LE frames before the satellite detection."""
++
++    def __init__(self, detection_ms: int) -> None:
++        # The boundary is known up front. Skip older whole frames and never
++        # decode the final partial frame or any command audio.
++        frames = detection_ms // WAKE_FRAME_MS
++        window = min(frames, 75)
++        self._skip = (frames - window) * 2 * WAKE_FRAME_SAMPLES
++        self._remaining = window * 2 * WAKE_FRAME_SAMPLES
++        self._energies: list[float] = []
++        self._clipped = self._squares = self._samples = 0
++        self._low_byte: int | None = None
++
++    def feed(self, chunk: bytes) -> int | None:
++        """Return the score once all complete frames have arrived."""
++        start = min(len(chunk), self._skip)
++        self._skip -= start
++        data = chunk[start : start + self._remaining]
++        self._remaining -= len(data)
++        if self._low_byte is not None:
++            data = bytes([self._low_byte]) + data
++        self._low_byte = data[-1] if len(data) % 2 else None
++
++        offset = 0
++        while offset + 1 < len(data):
++            count = min(WAKE_FRAME_SAMPLES - self._samples, (len(data) - offset) // 2)
++            samples = struct.unpack_from(f"<{count}h", data, offset)
++            offset += count * 2
++            self._samples += count
++            self._squares += math.sumprod(samples, samples)
++            if max(samples) >= 32760 or min(samples) <= -32760:
++                self._clipped += sum(abs(s) >= 32760 for s in samples)
++            if self._samples == WAKE_FRAME_SAMPLES:
++                self._energies.append(self._squares / WAKE_FRAME_SAMPLES)
++                self._squares = self._samples = 0
++
++        n = len(self._energies)
++        if self._remaining or n < WAKE_MIN_FRAMES:
++            return None
++        energies = sorted(self._energies)
++        floor = energies[(n - 1) * 15 // 100]
++        speech = energies[(n - 1) * 90 // 100]
++        clarity = min(35, max(0, 10 * math.log10((speech + 1) / (floor + 1))))
++        level = min(50, max(0, 10 * math.log10((speech + 1) / 32768**2) + 60))
++        penalty = min(30, 300 * self._clipped / (WAKE_FRAME_SAMPLES * n))
++        return math.floor(max(0, 2 * clarity + 0.6 * level - penalty) + 0.5)
 +
 +
 +def _read_wake_key(path: str) -> str:
@@ -55,7 +110,7 @@
 +
 +
 +async def _async_claim_wake(
-+    hass: HomeAssistant, path: str, satellite: str | None
++    hass: HomeAssistant, path: str, satellite: str | None, quality: int | None = None
 +) -> bool:
 +    """Only an explicit win for this detection can release the audio."""
 +    try:
@@ -75,6 +130,8 @@
 +            ):
 +                return False
 +            claim["satellite"] = satellite
++            if quality is not None:
++                claim["quality"] = quality
 +            key = await hass.async_add_executor_job(_read_wake_key, path)
 +            async with async_get_clientsession(hass).post(
 +                "http://127.0.0.1:8484/v1/wake/claim",
@@ -99,7 +156,7 @@
  class AudioRun:
      """Relay audio and read app events over a dedicated websocket."""
 
-@@ -147,6 +210,7 @@
+@@ -147,6 +266,7 @@
          websocket: aiohttp.ClientWebSocketResponse,
          audio: AsyncIterable[bytes],
          verifies_wake_word: bool,
@@ -107,16 +164,17 @@
      ) -> None:
          """Start relaying the audio and reading the app's answers."""
          self.wake_word: WakeWordAccepted | WakeWordRejected | None = None
-@@ -160,6 +224,8 @@
+@@ -160,6 +280,9 @@
 
          self._websocket = websocket
          self._source = audio
 +        self._hass = hass
 +        self._request = request
++        self._quality: int | None = None
          self._verifies_wake_word = verifies_wake_word
          self._chunks: asyncio.Queue[bytes | None] = asyncio.Queue()
          self._error: Exception | None = None
-@@ -182,7 +248,26 @@
+@@ -182,7 +305,28 @@
          except TimeoutError:
              self.wake_word_timed_out = True
              _LOGGER.debug("No wake word verdict within %ss", WAKE_WORD_VERDICT_SECONDS)
@@ -137,14 +195,44 @@
 +                or request.wake_word_audio_ms is None
 +                or request.wake_word_audio_ms <= 0
 +                or verdict.wake_word_audio_ms <= 0
-+                or not await _async_claim_wake(self._hass, path, request.satellite_id)
++                or not await _async_claim_wake(
++                    self._hass, path, request.satellite_id, self._quality
++                )
 +            ):
 +                return WakeWordRejected("wake_not_granted")
 +        return verdict
 
      async def async_stream(self) -> AsyncGenerator[bytes]:
          """Stream audio through the command boundary, preserving source errors."""
-@@ -262,7 +347,9 @@
+@@ -209,8 +353,27 @@
+     async def _async_feed(self) -> None:
+         """Relay the audio to the app and on to whoever streams the run."""
++        request = self._request
++        meter = None
++        if (
++            self._verifies_wake_word
++            and request is not None
++            and request.wake_word_audio_ms is not None
++            and request.wake_word_audio_ms >= WAKE_MIN_FRAMES * WAKE_FRAME_MS
++            and is_hey_google(request.wake_word_phrase)
++            and "MENTAT_WAKE_KEY_FILE" in os.environ
++        ):
++            meter = _WakeQuality(request.wake_word_audio_ms)
+         try:
+             async for chunk in self._source:
+                 self._chunks.put_nowait(chunk)
++                if meter is not None:
++                    try:
++                        if (score := meter.feed(chunk)) is not None:
++                            self._quality = score
++                            meter = None
++                    except Exception:  # noqa: BLE001
++                        # An optional measurement must never stop the relay.
++                        meter = None
+                 await self._async_send(self._websocket.send_bytes, chunk)
+             await self._async_send(self._websocket.send_json, {"type": "audio-end"})
+             try:
+@@ -262,7 +425,9 @@
 
          if event_type == "wake-word-end":
              output = event["wake_word_output"]
@@ -155,7 +243,7 @@
              self._wake_word_known.set()
          elif event_type == "wake-word-rejected":
              output = event["wake_word_output"]
-@@ -397,4 +484,4 @@
+@@ -397,4 +562,4 @@
              await websocket.close()
              raise
 

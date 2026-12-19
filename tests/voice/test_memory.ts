@@ -71,7 +71,7 @@ async function replay(dir: string) {
     header: {...original.header, summary: 'Movie lights at 25%'},
     facts: ['Movie lights at 25%', original.facts[1]],
   };
-  assert.equal(decision(correction, await store.tombstones()), 'allow');
+  await assert.rejects(store.save(correction, 'write-up'), /preserve existing/);
   const updated = await store.save(correction);
   await assert.rejects(store.save({...original, revision: first.revision}), /revision mismatch/);
   const record = await store.read(original.id);
@@ -88,6 +88,8 @@ async function replay(dir: string) {
   checkProtection('superseded proposal rejected after revision refresh',
     decision(delayed, await store.tombstones()) === 'deny');
 
+  await assert.rejects(store.save(delayed, 'write-up'), /explicit edit/);
+  assert.deepEqual(await store.read(original.id), record);
   await store.forget(original.id, 'everyday', correction.facts[0]);
   const after = await store.read(original.id);
   assert.deepEqual(parseMemoryRecord(after.text).facts, [original.facts[1]]);
@@ -104,7 +106,16 @@ async function replay(dir: string) {
     ...restore, header: {...original.header, summary: 'Movie preferences'},
     facts: ['Set cinema lighting to one quarter brightness', original.facts[1]],
   }, forgotten) === 'deny');
+  await assert.rejects(store.save(restore, 'write-up'), /explicit edit/);
   assert.deepEqual(await store.read(original.id), after);
+  assert.doesNotMatch(writeUpTranscriptPrompt('', forgotten, []), /Movie lights|example-den/);
+  const unrelated = {...original, id: 'example-garden',
+    header: {...original.header, name: 'Garden', aliases: [], summary: 'Plants'},
+    facts: ['Roses bloom in May']};
+  await store.save(unrelated, 'write-up');
+  assert.match(await store.index(), /Garden/);
+  await store.forget(unrelated.id, 'everyday');
+  console.log('PASS store rejects stale restores while accepting unrelated write-ups');
 
   await store.forget(original.id, 'everyday');
   assert.equal(await store.index(), '');

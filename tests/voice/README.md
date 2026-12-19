@@ -81,18 +81,13 @@ The test uses no live conversations, model calls or household data. It
 checks the format and authority of memory operations independently of
 how well a model can extract facts.
 
-The baseline exits nonzero on regressions in existing protections. It
-also lists missing protections as `GAP`. Use
-`bash tests/voice/memory-check --strict` to fail on any remaining gap.
-This is a separate check from R7.
-
-At the current pin, a correction rejects stale revisions, but the
-write-up policy can accept old content paired with a fresh revision.
-Forgetting a fact removes its line and blocks exact replay. The summary
-can still contain it, and the policy can accept a summary-only or
-paraphrased restoration. Forgetting a whole record removes it from the
-everyday index. These checks concern recall and write-up behavior.
-The underlying Git history and forgotten-fact log retain data.
+R7 runs the strict checks. Run `bash tests/voice/memory-check --strict`
+to check the packaged store on its own. A correction or forget reserves
+the affected identity across both tiers for explicit edits. Forgetting
+one exact fact clears its summary. The write-up checks current restrictions
+at proposal time and again inside the store lock. Names, aliases and
+literal copies are checked. A paraphrase under an unrelated identity
+can escape these checks. Git history and the protection log retain data.
 
 For a future Gnomon comparison, start with synthetic proposals only.
 Keep the observed revision with each proposal and discard it if the

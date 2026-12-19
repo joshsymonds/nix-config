@@ -53,6 +53,7 @@ for name, case in required.items():
     print(f"{name}: {count} passed, zero skips", flush=True)
 PY
         if [[ $1 == R7 ]]; then
+            bash tests/voice/memory-check --strict
             echo "R7 synthetic acceptance passed, zero skips. Live Ultraviolet verification and real-use results pending."
         fi
         ;;

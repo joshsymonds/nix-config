@@ -6,7 +6,7 @@
   pkgs,
   ...
 }: let
-  verifyDir = "/run/mentat-wake";
+  verifyDir = "/run/mentat-verifier";
   voiceSupport = pkgs.callPackage ../../../pkgs/voice-support-image {};
   dir = "/var/lib/mentat-phones";
   worker = "mentat-worker:${dir}/worker.key";

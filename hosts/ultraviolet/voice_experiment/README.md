@@ -10,7 +10,7 @@ arming. No room, speech provider session or timing record starts in standby.
 ## Deployment checks
 
 The normal nix-config lock pins Mentat
-`bf72430e52749b326a9a27b0fdc527b8265cfb8b` independently of Claude Code
+`8c7ad9454e51f31edd7273bb477e520f845f1a1d` independently of Claude Code
 CLI 2.1.321. Keep both pins through staging and rollback. Do not use a
 local Mentat checkout or override inputs. Run
 `bash tests/voice/duplex-check R7` on the reviewed revision first.

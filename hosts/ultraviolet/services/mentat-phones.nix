@@ -3,8 +3,11 @@
   config,
   inputs,
   lib,
+  pkgs,
   ...
 }: let
+  verifyDir = "/run/mentat-wake";
+  voiceSupport = pkgs.callPackage ../../../pkgs/voice-support-image {};
   dir = "/var/lib/mentat-phones";
   worker = "mentat-worker:${dir}/worker.key";
 in {
@@ -17,13 +20,42 @@ in {
         message = "Mentat phone arbitration requires mentatd, the voice worker and Home Assistant.";
       }
       {
-        assertion = builtins.pathExists "${inputs.mentat}/src/phone-hub.ts";
+        assertion = builtins.pathExists "${inputs.mentat}/src/verify-phone.ts";
         message = "Update the Mentat pin to a release with enrolled phones first.";
       }
     ];
 
-    systemd.services.mentatd = {
+    # Use the exact satellite decoder and thresholds, without the satellite
+    # arbiter or debug recorder. Only verified phones enter Mentat's election.
+    systemd.tmpfiles.rules = ["d ${verifyDir} 0750 root mentat -"];
+    virtualisation.oci-containers.containers.mentat-wake = {
+      image = voiceSupport.imageRef;
+      pull = "never";
+      entrypoint = "/usr/src/.venv/bin/python3";
+      cmd = ["-IB" "/verify_phone.py"];
+      volumes = [
+        "${verifyDir}:/socket"
+        "/var/lib/voice-support/models:/models:ro"
+        "${../mentat_history/verify_phone.py}:/verify_phone.py:ro"
+      ];
       environment = {
+        OPENBLAS_NUM_THREADS = "1";
+        OMP_NUM_THREADS = "1";
+      };
+      extraOptions = [
+        "--network=none"
+        "--stop-signal=SIGINT" # asyncio.run cancels the listener and releases the decoder.
+        "--security-opt=no-new-privileges"
+        "--memory=2g"
+        "--cpus=2"
+        "--ulimit=core=0:0"
+      ];
+    };
+    systemd.services.mentatd = {
+      wants = ["podman-mentat-wake.service"];
+      after = ["podman-mentat-wake.service"];
+      environment = {
+        MENTAT_VERIFY_SOCKET = "${verifyDir}/verify.sock";
         MENTAT_DEVICES_FILE = "%d/mentat-devices";
         MENTAT_WORKER_KEY_FILE = "%d/mentat-worker";
       };

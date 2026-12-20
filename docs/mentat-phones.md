@@ -14,12 +14,12 @@ and worker registration together. An assertion rejects the old pin.
    reuse it. It prints no keys. Back up this directory securely. Keep it
    out of Git, Nix inputs, deployment logs, tickets and chat.
 3. Set `services.mentat-phones.enable = true;` on Ultraviolet and deploy
-   the three units together. Stop active calls first. Ensure mentatd,
+   the units together. Wait for calls to finish. Ensure podman-mentat-wake, mentatd,
    mentat-voice, home-assistant and mentat-tailnet-serve have restarted.
    systemd supplies the registry to the daemon, a shared worker credential
    to the daemon and worker, and the satellite credential to HA.
 4. Inspect the Serve mapping before granting phone access. HTTPS 8485 must
-   point at loopback 8487. Only the five authenticated phone operations
+   point at loopback 8487. Only the four authenticated phone operations
    are available there. Trusted local clients continue to use 8484.
    Move any non-phone clients off tailnet 8485 before enabling this option.
    Retain the tailnet restriction for LiveKit signaling on 7443.
@@ -40,7 +40,8 @@ and worker registration together. An assertion rejects the old pin.
    settings. **Stop listening** disables automatic recovery. Changing the
    endpoint or replacing the device key also clears the preference.
 
-The Android app can be updated independently of the server pin. Preserve
+Upgrade the daemon before Android. A mismatched pair leaves automatic
+wakes silent until both sides support /v1/wake/verify. Preserve
 the package name, signer and application data during upgrades. Existing
 satellite firmware needs no change for the verified Hey Google pipeline.
 
@@ -92,13 +93,24 @@ The diagnostic store is independent of memory and prompt construction.
 
 ### Wake clips
 
-The phone listener keeps a rolling three seconds in RAM. Home Assistant
-uses up to three seconds of pre-roll already sent by a satellite. It cannot
-recover earlier sound. After a verified Hey Google decision the daemon can
-request one clip from that listener, even if another device won. Devices
-upload separately from the claim, using the enrolled device connection.
-Justin's phone gets no upload offer. No clip is requested for a manual
-activation. These clips may include nearby conversations or TV audio.
+Each enrolled phone keeps a rolling three seconds in RAM. After a local
+detection it sends that audio and the next 100 ms to /v1/wake/verify
+in one authenticated request. On Ultraviolet, podman-mentat-wake uses
+the satellite Kaldi and Parakeet models without network access. It needs
+the same preloaded Voice Support image and models as the satellites.
+Only a verified detection enters the election. Missing audio, a timeout
+or an unavailable verifier leaves that phone silent. Manual calls still work.
+
+For Josh's phone, wake.verification records accepted, rejected or
+unavailable and the verification time. A rejected detection counts as a
+loss in wake.result. The archive can include the pre-roll even for a
+rejection. The extra 100 ms is used only for verification. Justin's phone
+sends audio for verification but has no history entries or archived clips.
+
+Home Assistant uses up to three seconds already sent by a satellite.
+Only satellites use /v1/wake/claim and the optional /v1/wake/clip upload.
+A verified satellite can upload even if another device won. Manual
+activations submit no wake clips. Clips can include nearby voices or TV.
 
 The private archive includes a wake.clip event with a matching claim UUID,
 device, outcome, duration and base64 pcm16le (16 kHz mono). Normal history

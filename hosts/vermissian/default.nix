@@ -356,6 +356,20 @@ in
               };
             }
         )
+        # The main pin's Muse Code 1.4.14 doesn't expose ACP.
+        (
+          if lib.versionAtLeast muse-code.version "1.4.25"
+          then muse-code
+          else
+            muse-code.overrideAttrs {
+              version = "1.4.25";
+              src = fetchurl {
+                name = "muse-code-1.4.25-x86_64-linux";
+                url = "https://lookaside.facebook.com/lookaside/muse/download/?channel=muse&version=1.4.25-R9361.1&file=muse-x86-linux";
+                hash = "sha256-wbco+5cyUDxeGGnjrS8sm9tbJjj7TPOY1uLEaqbY+Uo=";
+              };
+            }
+        )
         (google-cloud-sdk.withExtraComponents [google-cloud-sdk.components.gke-gcloud-auth-plugin])
       ];
 

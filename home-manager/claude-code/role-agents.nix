@@ -94,8 +94,7 @@
       route = "chatgpt/sol";
       effort = "xhigh";
     };
-    # Steelman profile: Fable 5.2 on Claude Code, Astra on Pi. Fable is
-    # reserved for this role alone (its weekly sub-limit is small).
+    # Available by explicit selection. Reviews use opus-high.
     "fable-high" = {
       claudeModel = "claude-fable-5-2";
       route = "chatgpt/astra";

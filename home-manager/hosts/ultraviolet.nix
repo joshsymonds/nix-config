@@ -62,12 +62,12 @@ in {
       planner = profileRoles.astra-high;
       exceptional = profileRoles.astra-high;
       fleet_warden = profileRoles.astra-low;
-      steelman_closure = profileRoles.fable-high;
+      steelman_closure = profileRoles.opus-high;
       orchestrator = profileRoles.astra-medium;
       integrator = profileRoles.astra-medium;
       triage = profileRoles.astra-medium;
       release = profileRoles.opus-high;
-      steelman = profileRoles.fable-high;
+      steelman = profileRoles.opus-high;
       scout = profileRoles.haiku-high;
       evidence = profileRoles.haiku-high;
       warden = profileRoles.sonnet-high;

@@ -621,6 +621,8 @@ class Combined(ha.LivingRoom):
                          config_entry_id="esphome", device_id=self.binding.device) for k in controls]
         registry.extend(dict(entity_id=k, config_entry_id=v) for k, v in
                         (("stt", "elevenlabs"), ("tts", "elevenlabs"), ("conversation", "mentat")))
+        registry.extend(dict(entity_id=k, options={"conversation": {"should_expose": False}})
+                        for k in ("cover.garage_door", "script.garage_phone_approval"))
         states = [dict(entity_id=k, state=self.hass.states.get(k).state, attributes={}) for k in controls]
         states.append(dict(entity_id="switch.living_room_interruptible_voice", state=self.opt.state,
                            attributes=dict(self.opt.extra_state_attributes, friendly_name=self.opt.name)))

@@ -133,7 +133,9 @@ def observe_ha(call, entries, allowed, enabled, observations=None):
                 and agent["data"]["base_url"].rstrip("/") == "http://127.0.0.1:8484")
         return checks
 
-    checks = {}
+    hidden = {e["entity_id"] for e in registry
+              if e.get("options", {}).get("conversation", {}).get("should_expose") is False}
+    checks = {"garage_hidden": {"cover.garage_door", "script.garage_phone_approval"} <= hidden}
     if observations is not None:
         observations.clear()
     for index, (key, speaker) in enumerate(SPEAKERS.items(), 1):

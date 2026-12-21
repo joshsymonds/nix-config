@@ -105,7 +105,7 @@ in {
 
   services.mentat = {
     enable = true;
-    claudePackage = pkgs.claudeCodeCli;
+    claudePackage = pkgs.callPackage (inputs.mentat-claude + "/pkgs/claude-code-cli") {};
     environmentFile = config.age.secrets."mentat-env".path;
     # Shimmer via its own tailscale-serve front: serve injects the
     # Tailscale-User-Login header (ultraviolet's node identity =

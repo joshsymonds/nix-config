@@ -2137,6 +2137,23 @@
         "type": "github"
       }
     },
+    "mentat-claude": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1797885800,
+        "narHash": "sha256-EiE3XRh/Y8d6FZfjlIsQeN6dyLSah6w0q4hmmuQgJ0Q=",
+        "owner": "joshsymonds",
+        "repo": "nix-config",
+        "rev": "888d6de734e104da2a60b40816260df0df753474",
+        "type": "github"
+      },
+      "original": {
+        "owner": "joshsymonds",
+        "repo": "nix-config",
+        "rev": "888d6de734e104da2a60b40816260df0df753474",
+        "type": "github"
+      }
+    },
     "niri-flake": {
       "inputs": {
         "niri-stable": "niri-stable",
@@ -3536,6 +3553,7 @@
         "impermanence": "impermanence",
         "lanzaboote": "lanzaboote",
         "mentat": "mentat",
+        "mentat-claude": "mentat-claude",
         "niri-flake": "niri-flake_2",
         "niri-float-sticky": "niri-float-sticky",
         "nix-cachyos-kernel": "nix-cachyos-kernel",

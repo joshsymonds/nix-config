@@ -37,4 +37,7 @@
     hash = "sha256-yaAmnMI6iJ4g9xZAWln7rjdaAkjqPS0EPaEDz7C3FxE=";
     dependencies = [py.aiofiles py.numpy py.protobuf py.types-protobuf];
   };
-in pkgs.python3.withPackages (_: [livekit detector py.aiohttp])
+in pkgs.symlinkJoin {
+  name = "mentat-desktop-runtime";
+  paths = [(pkgs.python3.withPackages (_: [livekit detector py.aiohttp])) pkgs.libnotify];
+}

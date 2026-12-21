@@ -1,10 +1,9 @@
-"""Check the local sentences and media scripts without connecting to any devices."""
+"""Check model-directed media scripts without connecting to any devices."""
 
 import asyncio
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from hassil import Intents, recognize
 from homeassistant import loader
 from homeassistant.components.script.config import SCRIPT_ENTITY_SCHEMA
 from homeassistant.core import Context, HomeAssistant, callback
@@ -18,38 +17,9 @@ def load(directory):
 
 
 async def check(hass):
-    automation = next(a for a in load("automations") if a["id"] == "living_room_voice_media")
-    intents = Intents.from_dict({
-        "language": "en",
-        "intents": {
-            t["id"]: {"data": [{"sentences": t["command"]}]} for t in automation["triggers"]
-        },
-    })
-    for phrase, expected in [
-        ("Play Olive's rainforest music", "rainforest"),
-        ("Play Olive’s rain forest music on Whole House", "rainforest"),
-        ("Play Olive's Rainforest Mix from the living room.", "rainforest_room"),
-        ("Play Olive’s jungle sounds through the living room", "rainforest_room"),
-        ("Could you play jungle sounds for Olive on the living room speakers?", "rainforest_room"),
-        ("Play rain forest sounds for Olivia on Whole House", "rainforest"),
-        ("Start the TV on the Steam Machine input", "Steam Machine"),
-        ("Turn on the TV and then switch inputs to Steam Machine", "Steam Machine"),
-        ("Start the TV and switch to the Apple TV", "Apple TV"),
-        ("Switch inputs to the Apple TV", "Apple TV"),
-        ("Turn the TV off", "Off"),
-        ("Turn the TV volume up", "TV_up"),
-        ("Lower the volume on the TV", "TV_down"),
-        ("Raise the music volume", "music_up"),
-        ("Turn down the music", "music_down"),
-        ("Switch the living room TV to Apple TV", "Apple TV"),
-        ("Turn down the living room music", "music_down"),
-    ]:
-        result = recognize(phrase, intents)
-        assert result and result.intent.name == expected, phrase
-    assert recognize("Play Olive's jungle sounds in the den", intents) is None
-    assert recognize("Don't play Olive's jungle sounds in the living room", intents) is None
-    assert recognize("Switch to Steam Deck", intents) is None
-    assert recognize("Turn off the kitchen TV", intents) is None
+    triggers = [trigger for automation in load("automations") for trigger in automation["triggers"]]
+    assert not any(t.get("trigger") == "conversation" for t in triggers)
+    assert any(t.get("trigger") == "webostv.turn_on" for t in triggers)
 
     calls = []
 
@@ -140,7 +110,7 @@ async def check(hass):
 async def main():
     with TemporaryDirectory() as directory:
         await check(HomeAssistant(directory))
-    print("Media sentence and script checks passed")
+    print("Media tool and script checks passed")
 
 
 asyncio.run(main())

@@ -1,6 +1,7 @@
 """Gnomon: local Hey Google detection and a verified Mentat voice session."""
 import asyncio
 import base64
+from datetime import datetime, timezone
 from collections import deque
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
@@ -179,11 +180,15 @@ def quality(pcm):
     return round(float(100 * level * (0.25 + 0.75 * contrast) / (1 + 20 * clipped)))
 
 
-async def post(path, body, wake=None):
+def device_headers():
     key = (Path(os.environ["CREDENTIALS_DIRECTORY"]) / "device").read_text().strip()
     if not re.fullmatch("[a-f0-9]{64}", key):
         raise ValueError("device credential")
-    headers = {"Authorization": "Bearer " + key}
+    return {"Authorization": "Bearer " + key}
+
+
+async def post(path, body, wake=None):
+    headers = device_headers()
     if wake:
         headers["X-Mentat-Wake"] = wake
     async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=4)) as client:
@@ -336,11 +341,66 @@ async def listen(pair):
             return
 
 
+async def timer_stream(timers):
+    timeout = aiohttp.ClientTimeout(total=None, sock_connect=6, sock_read=65)
+    while True:
+        try:
+            async with aiohttp.ClientSession(headers=device_headers(), timeout=timeout) as client:
+                async with client.get(SERVER + "/v1/desktop/timers", allow_redirects=False,
+                                      headers={"X-Mentat-Phone": "desktop-timers"}) as stream:
+                    if stream.status != 200:
+                        raise ConnectionError()
+                    async for raw in stream.content:
+                        cmd = json.loads(raw)
+                        if cmd.get("kind") == "ping":
+                            continue
+                        if cmd.get("kind") != "manage_timer":
+                            raise ValueError("invalid channel")
+                        result = {"id": cmd["id"], "status": "error", "detail": "invalid timer"}
+                        try:
+                            if datetime.fromisoformat(cmd["expires_at"]) <= datetime.now(timezone.utc):
+                                raise ValueError("expired")
+                            result.update(status="ok", detail=json.dumps(timers.apply(cmd)))
+                        except (OSError, ValueError):
+                            pass
+                        async with client.post(SERVER + "/v1/desktop/timer-results", json=result,
+                                               allow_redirects=False, timeout=5) as reply:
+                            if reply.status != 204:
+                                raise ConnectionError()
+        except (OSError, TimeoutError, aiohttp.ClientError, ValueError, KeyError, TypeError):
+            pass
+        await asyncio.sleep(5)
+
+
+async def ring(timers):
+    # Sound locally even if the server goes away. Never open a microphone.
+    while True:
+        await asyncio.sleep(0.25)
+        for label in timers.expire():
+            with suppress(OSError, TimeoutError):
+                proc = await asyncio.create_subprocess_exec(
+                    str(Path.home() / ".local/state/mentat-desktop/python/bin/notify-send"), "-u", "critical", "--", "Timer finished", label or "Mentat")
+                await asyncio.wait_for(proc.wait(), 3)
+            for _ in range(4):
+                with suppress(OSError, TimeoutError, RuntimeError):
+                    pair = await snapshot()
+                    if pair:
+                        await chime(pair)
+                await asyncio.sleep(0.35)
+
+
 async def main():
     if "--check" in sys.argv:
         print(await snapshot())
         return
-    await supervise(routes(), listen)
+    # The systemd service runs isolated (-I), so load only the installed sibling.
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from desktop_timers import Timers
+    timers = Timers(Path.home() / ".local/state/mentat-desktop/timers.json")
+    async with asyncio.TaskGroup() as tasks:
+        tasks.create_task(timer_stream(timers))
+        tasks.create_task(ring(timers))
+        tasks.create_task(supervise(routes(), listen))
 
 
 if __name__ == "__main__":

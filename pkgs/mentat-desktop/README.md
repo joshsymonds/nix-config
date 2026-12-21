@@ -35,3 +35,8 @@ There is no manual-call fallback. The service does not store recordings.
 The Hey Google model is from TaterTotterson/Tater-Wake-Words,
 microWakeWordsV6 revision 9fdc1bf1fb42acb29f133e626a799932f0bafb03.
 See hey-google.txt for its MIT license.
+
+Desktop timers use an authenticated, desktop-only stream. Only typed timer
+operations can reach it. The local queue survives reconnects and restarts.
+Expiry plays four cues on the available route and posts a local desktop alarm.
+If no audio route is available, only the visual alarm can be delivered.

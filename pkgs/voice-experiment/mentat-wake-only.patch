@@ -1,0 +1,57 @@
+diff --git a/src/devices.ts b/src/devices.ts
+index 714ce19..b4527c4 100644
+--- a/src/devices.ts
++++ b/src/devices.ts
+@@ -8,4 +8,5 @@ import { PhoneBridge, type PhoneCommand, type PhoneOutcome } from './phone.ts';
+ export interface Device {
+   readonly id: string;
++  readonly wakeOnly?: boolean;
+   readonly kind: 'phone' | 'satellite';
+   readonly owner: 'josh' | 'justin' | 'household';
+@@ -23,5 +24,5 @@ const fields = {
+ };
+ const entrySchema = z.discriminatedUnion('kind', [
+-  z.strictObject({ ...fields, kind: z.literal('phone'), owner: z.enum(['josh', 'justin']) }),
++  z.strictObject({ ...fields, kind: z.literal('phone'), wakeOnly: z.boolean().optional(), owner: z.enum(['josh', 'justin']) }),
+   z.strictObject({ ...fields, kind: z.literal('satellite'), owner: z.literal('household') }),
+ ]);
+@@ -78,5 +79,6 @@ export class DeviceRegistry {
+       if (ids.has(id) || this.#tokens.has(key)) throw new Error('duplicate device configuration');
+       ids.add(id);
+-      const device = Object.freeze({ id, kind, owner });
++      const wakeOnly = parsed.data.kind === 'phone' && parsed.data.wakeOnly;
++      const device = Object.freeze({ id, kind, owner, ...(wakeOnly && { wakeOnly }) });
+       this.#tokens.set(key, device);
+       if (kind === 'phone') this.#phones.set(id, { device, bridge: new DeviceBridge(logger) });
+@@ -99,5 +101,5 @@ export class DeviceRegistry {
+   bind(sessionId: string, device: Device, wake = false, driving = false, timeZone?: string): string {
+     if (typeof sessionId !== 'string' || !voiceSession.test(sessionId) ||
+-        this.#phones.get(device.id)?.device !== device) {
++        (device.wakeOnly && !wake) || this.#phones.get(device.id)?.device !== device) {
+       throw new Error('invalid phone session');
+     }
+diff --git a/src/phone-hub.ts b/src/phone-hub.ts
+index 3b0e422..f1eafdd 100644
+--- a/src/phone-hub.ts
++++ b/src/phone-hub.ts
+@@ -67,5 +67,6 @@ export function phoneIngress(hub: PhoneHub, handler: RequestListener): RequestLi
+       return;
+     }
+-    if (hub.devices.authenticate(req.headers.authorization)?.kind !== 'phone') {
++    const device = hub.devices.authenticate(req.headers.authorization);
++    if (device?.kind !== 'phone' || (device.wakeOnly && req.url?.startsWith('/v1/phone/'))) {
+       res.writeHead(403).end();
+       return;
+diff --git a/src/server.ts b/src/server.ts
+index 7d86a9a..cc3124a 100644
+--- a/src/server.ts
++++ b/src/server.ts
+@@ -113,4 +113,8 @@ export function createHandler(
+   return (req, res) => {
+     const device = hub?.devices.authenticate(req.headers.authorization);
++    if (device?.wakeOnly && req.url !== '/v1/wake/verify' &&
++        (req.url !== '/v1/voice/token' || !req.headers['x-mentat-wake'])) {
++      fail(res, 403, 'verified wake required'); return;
++    }
+     if (req.method === 'POST' && req.url === '/v1/wake/verify') {
+       if (!hub || device?.kind !== 'phone') { fail(res, 403, 'registered phone required'); return; }

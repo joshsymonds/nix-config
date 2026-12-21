@@ -152,3 +152,13 @@ explicitly removed. Preserve the host age identity with system backups.
 To inspect a specific file privately, pipe
 `sudo -u mentat-history cat "$archive" | sudo age -d -i /etc/age/ultraviolet.agekey | gzip -dc`
 with age available. A failed upload remains queued for the next run.
+
+### Wake-only installations
+
+A desktop can join the same verified wake election using its own registry
+entry of kind phone with wakeOnly set to true. Never copy an existing phone
+credential. This flag disables manual calls and the Android command channel.
+The authenticated owner selects the account. Voice calls remain restricted
+to the same shared capabilities as a verified phone wake. Before restoring
+a daemon predating wakeOnly, remove that entry from the private registry
+and stop its listener. Older builds reject the new configuration field.

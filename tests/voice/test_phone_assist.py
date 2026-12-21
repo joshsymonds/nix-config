@@ -41,10 +41,8 @@ class PhoneAssist(RoutingTests):
         from homeassistant.components.esphome.assist_satellite import EsphomeAssistSatellite
         from homeassistant.components.esphome.timer_list import EsphomeTimerList
         from homeassistant.components.timer_list.const import DATA_COMPONENT as LISTS
-        from homeassistant.config_entries import ConfigEntryState
 
         config, = hass.config_entries.async_entries("esphome")
-        config.state = ConfigEntryState.LOADED
         mac = "00:00:00:00:00:01"
         config.runtime_data = SimpleNamespace(available=True, client=Mock(),
                                               device_info=SimpleNamespace(mac_address=mac))

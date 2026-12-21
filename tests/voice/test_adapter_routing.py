@@ -57,6 +57,7 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
         await hass.config_entries.async_initialize()
         entry = config_entries.ConfigEntry(
             domain="esphome", data={}, title="test", version=1, minor_version=1,
+            state=config_entries.ConfigEntryState.LOADED,
             options={}, source="user", unique_id=None, discovery_keys={}, subentries_data=[],
         )
         hass.config_entries._entries[entry.entry_id] = entry

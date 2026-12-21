@@ -304,9 +304,9 @@
     };
 
     # The voice preflight and its disabled rollback generation require
-    # the exact 2.1.321 package. Pin just its source independently of Orrery.
+    # the exact 2.1.354 package. Pin just its source independently of Orrery.
     mentat-claude = {
-      url = "github:joshsymonds/nix-config/888d6de734e104da2a60b40816260df0df753474";
+      url = "github:joshsymonds/nix-config/9ed2ff738905c09966a90c63dc32baf0f28adde0";
       flake = false;
     };
 

@@ -9,6 +9,7 @@
   haPkgs,
   ...
 }: let
+  mentatModel = "claude-opus-5-6";
   # With enrollment, never proxy trusted chat or MCP on the phones' port.
   ingressPort =
     if config.services.mentat-phones.enable
@@ -122,16 +123,10 @@ in {
     };
     reminder.enable = true; # 09:00 daily
 
-    # Text/delegation sessions (the claude child on the OAuth token). Pinned
-    # id rather than an alias so a CC alias move doesn't change it.
-    model = "claude-opus-5-5";
-
-    # Voice turns ride Opus 5.5 at standard speed through this host's patchbay
-    # (picked over Sol fast and Sonnet 5.5 in the cascade-voice bake-off). The
-    # caller key arrives as a systemd credential below; %d is the unit's
-    # credentials dir.
+    # Share the exact model ID across direct sessions and the voice gateway.
+    model = mentatModel;
     extraEnv = {
-      MENTAT_VOICE_MODEL = "claude-opus-5-5";
+      MENTAT_VOICE_MODEL = mentatModel;
       MENTAT_VOICE_GATEWAY_URL = "http://127.0.0.1:4100";
       MENTAT_VOICE_GATEWAY_KEY_FILE = "%d/patchbay-caller-key";
     };

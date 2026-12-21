@@ -2124,11 +2124,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1797888736,
-        "narHash": "sha256-V7KSVmA95r96TAxUFSo7tDl+Qpp/7HD1NWLmjJffH4c=",
+        "lastModified": 1797889821,
+        "narHash": "sha256-kaVChsFBEDD+nlkKPJFh39iVNGgMinck+RreVGfxA3A=",
         "owner": "joshsymonds",
         "repo": "mentat",
-        "rev": "fa8919f8141fa67622888c386ea3c82c286b2b00",
+        "rev": "d3d0007975ae1f7757445685366f4e548dd67d7c",
         "type": "github"
       },
       "original": {
@@ -2140,17 +2140,17 @@
     "mentat-claude": {
       "flake": false,
       "locked": {
-        "lastModified": 1797885800,
-        "narHash": "sha256-EiE3XRh/Y8d6FZfjlIsQeN6dyLSah6w0q4hmmuQgJ0Q=",
+        "lastModified": 1797886359,
+        "narHash": "sha256-G2fukgVXpO18V+P8Zl4Nzo+oAbPyNpMOQs6Bxkjvy1o=",
         "owner": "joshsymonds",
         "repo": "nix-config",
-        "rev": "888d6de734e104da2a60b40816260df0df753474",
+        "rev": "9ed2ff738905c09966a90c63dc32baf0f28adde0",
         "type": "github"
       },
       "original": {
         "owner": "joshsymonds",
         "repo": "nix-config",
-        "rev": "888d6de734e104da2a60b40816260df0df753474",
+        "rev": "9ed2ff738905c09966a90c63dc32baf0f28adde0",
         "type": "github"
       }
     },

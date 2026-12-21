@@ -665,7 +665,7 @@ class Combined(ha.LivingRoom):
         observations = self.preflight()
         self.assertFalse(self.route.active or self.route.claimed or d.REPORT.exists())
         self.support.async_start_run.assert_not_awaited()
-        self.assertTrue(config["binary"].endswith("-claude-code-cli-2.1.321"))
+        self.assertTrue(config["binary"].endswith("-claude-code-cli-2.1.354"))
         units = deployment.Deployment.units if hasattr(deployment.Deployment, "units") else {
             k: u["text"] for k, u in deployment.units()["units"].items()}
         for output in config["services"]:
@@ -673,6 +673,8 @@ class Combined(ha.LivingRoom):
             self.assertEqual(service.read_text(), units[service.name])
         daemon = Path(re.search(r"^ExecStart=(\S+)", units["mentatd.service"], re.M).group(1))
         self.assertIn("exec " + str(CONNECTOR / "bin/voice-daemon-connector"), daemon.read_text())
+        self.assertIn("MENTAT_MODEL=claude-opus-5-6", units["mentatd.service"])
+        self.assertIn("MENTAT_VOICE_MODEL=claude-opus-5-6", units["mentatd.service"])
         self.assertIn("MENTAT_LISTEN=127.0.0.1:8484", units["mentatd.service"])
         self.assertIn("MENTAT_CLAUDE_BIN=" + config["binary"] + "/bin/claude", units["mentatd.service"])
         self.assertIn(str((BROKER / "env").resolve()) + "/bin/python", units["mentat-voice.service"])
@@ -747,7 +749,8 @@ class Combined(ha.LivingRoom):
         paths = {"/run/living-room-keys": root, "/run/agenix/livekit-keys": root / "phone"}
         processes = {
             "mentatd": (str(CONNECTOR / "mentat/src/main.ts").encode(),
-                        {b"MENTAT_CLAUDE_BIN": self.release["claude"].encode()}),
+                        {b"MENTAT_CLAUDE_BIN": self.release["claude"].encode(),
+                         b"MENTAT_MODEL": b"claude-opus-5-6", b"MENTAT_VOICE_MODEL": b"claude-opus-5-6"}),
             "home-assistant": (b"hass", {b"PYTHONPATH": self.composition["python"].encode()}),
             "livekit": (b"--config=" + bytes(root / "settings"), {}),
             "voice-broker": (b"broker", {b"PYTHONPATH": bytes(BROKER)}),
@@ -779,6 +782,9 @@ class Combined(ha.LivingRoom):
               patch.object(p.http.client, "HTTPSConnection") as provider,
               patch.object(sys, "argv", ["voice-deployment", "verify"])):
             provider.return_value.getresponse.side_effect = reply
+            for key in (b"MENTAT_MODEL", b"MENTAT_VOICE_MODEL"):
+                with patch.dict(processes["mentatd"][1], {key: b"claude-opus-5-5"}):
+                    self.assertFalse(p.status(self.release, False, {})["models"])
             for capacity, code in (("3", 0), (None, 1), ("2", 1)):
                 print("Synthetic read-only preflight, provider maximum", capacity, "in use 1")
                 self.assertEqual(p.command(), code)

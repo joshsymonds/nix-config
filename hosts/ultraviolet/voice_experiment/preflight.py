@@ -11,7 +11,7 @@ import sys
 
 VOICE = "sEvGe9OwdHzYMnAxOHZM"
 ETC = Path("/etc/living-room-voice")
-GOOD = Path("/nix/var/nix/gcroots/living-room-known-good-model-led")
+GOOD = Path("/nix/var/nix/gcroots/living-room-known-good-opus56")
 HA = Path("/var/lib/hass")
 CURRENT = Path("/run/living-room-voice-deployment.json")
 ACTIVE = Path("/run/current-system/etc/living-room-voice/release.json")
@@ -346,7 +346,12 @@ def status(release, probe, observations):
 
     check("backup", backup)
     check("binary", lambda: process("mentatd")[1][b"MENTAT_CLAUDE_BIN"] == release["claude"].encode()
-          and release["claude"].endswith("-claude-code-cli-2.1.321/bin/claude"))
+          and release["claude"].endswith("-claude-code-cli-2.1.354/bin/claude"))
+    def models():
+        env = process("mentatd")[1]
+        return env.get(b"MENTAT_MODEL") == env.get(b"MENTAT_VOICE_MODEL") == b"claude-opus-5-6"
+
+    check("models", models)
     check("daemon", lambda: (release["daemon"] + "/lib/mentat/src/main.ts").encode()
           in process("mentatd")[0] if not enabled else
           release["daemon"] == str(connector) and

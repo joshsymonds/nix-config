@@ -36,6 +36,13 @@ class TestAudio(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(m.route([node(mic, 6), node(phones, 7)]), m.Route(6, 7, True))
         self.assertIsNone(m.route(base + [node(katana + ".monitor", 5)]))
 
+    def test_monitor_ignores_snapshot_client_but_not_device_removal(self):
+        known = set()
+        self.assertTrue(m.nodes_changed([node(cam, 1), node(katana, 5)], known))
+        self.assertFalse(m.nodes_changed([{"id": 93, "info": None}], known))
+        self.assertTrue(m.nodes_changed([{"id": 8, "info": None}], known))
+        self.assertNotIn(8, known)
+
     async def test_unplug_or_switch_stops_old_capture_first(self):
         events = []
         async def listen(pair):

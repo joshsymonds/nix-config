@@ -92,6 +92,21 @@ async def snapshot():
         return route(json.loads(output))
 
 
+def nodes_changed(delta, known):
+    # A disconnect only carries id and info=null. Ignore client removals,
+    # particularly the pw-dump process used for our own fresh snapshot.
+    changed = False
+    for obj in delta:
+        key = obj.get("id")
+        if obj.get("type") == "PipeWire:Interface:Node":
+            known.add(key)
+        if key in known:
+            changed = True
+            if "info" in obj and obj["info"] is None:
+                known.discard(key)
+    return changed
+
+
 async def routes():
     # -m emits one JSON array at a time. Changes are partial, so refresh
     # the graph on node changes and removals. Ignore client-only changes.
@@ -99,6 +114,7 @@ async def routes():
                      limit=1024*1024) as monitor:
         chunk = bytearray()
         first = True
+        known = set()
         async for line in monitor.stdout:
             chunk.extend(line)
             if len(chunk) > 16*1024*1024:
@@ -107,12 +123,11 @@ async def routes():
                 continue
             delta = json.loads(chunk)
             chunk.clear()
+            changed = nodes_changed(delta, known)
             if first:
                 yield route(delta)
                 first = False
-            elif any(obj.get("type") == "PipeWire:Interface:Node" or
-                     ("info" in obj and obj["info"] is None and not obj.get("type"))
-                     for obj in delta):
+            elif changed:
                 yield await snapshot()
         raise RuntimeError("audio monitor stopped")
 
@@ -122,7 +137,7 @@ async def supervise(changes, listen):
     async with asyncio.TaskGroup() as group:
         try:
             async for selected in changes:
-                if selected == current:
+                if selected == current and (task is None or not task.done()):
                     continue
                 if task:
                     task.cancel()
@@ -216,7 +231,7 @@ async def play(track, pair, apm):
                          stdin=asyncio.subprocess.PIPE) as p:
             async for event in stream:
                 frame = event.frame
-                if frame.samples_per_channel == 480:
+                if not pair.headset and frame.samples_per_channel == 480:
                     apm.process_reverse_stream(frame)
                 p.stdin.write(bytes(frame.data))
                 await p.stdin.drain()
@@ -224,11 +239,12 @@ async def play(track, pair, apm):
         await stream.aclose()
 
 
-async def conversation(pair, mic, token):
+async def conversation(pair, mic, token, tail):
     room = rtc.Room()
     source = rtc.AudioSource(16000, 1, queue_size_ms=100)
     apm = rtc.AudioProcessingModule(echo_cancellation=not pair.headset, noise_suppression=True)
-    apm.set_stream_delay_ms(60)
+    if not pair.headset:
+        apm.set_stream_delay_ms(60)
     ended = asyncio.Event()
     connected = False
     tasks = set()
@@ -251,11 +267,11 @@ async def conversation(pair, mic, token):
     def disconnected(*_):
         ended.set()
 
-    buffer = bytearray()
+    buffer = bytearray(tail)
     async def capture():
         while True:
             raw = await asyncio.wait_for(mic.readexactly(FRAME), 2)
-            frame = rtc.AudioFrame(raw, 16000, 1, 160)
+            frame = rtc.AudioFrame(bytearray(raw), 16000, 1, 160)
             apm.process_stream(frame)
             if connected:
                 await source.capture_frame(frame)
@@ -310,7 +326,7 @@ async def listen(pair):
                 if token and await snapshot() == pair:
                     print("Verified wake won", flush=True)
                     await chime(pair)
-                    await conversation(pair, mic, token)
+                    await conversation(pair, mic, token, tail)
         except (OSError, TimeoutError, aiohttp.ClientError, asyncio.IncompleteReadError) as exc:
             print("Audio or service unavailable:", type(exc).__name__, flush=True)
         finally:

@@ -1,0 +1,24 @@
+[Unit]
+Description=Mentat local Hey Google listener
+After=pipewire.service wireplumber.service
+PartOf=graphical-session.target
+
+[Service]
+Type=simple
+Environment=PATH=/run/current-system/sw/bin
+Environment=OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+Environment=SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
+LoadCredential=device:%h/.config/mentat/gnomon.key
+WorkingDirectory=%h/.local/state/mentat-desktop/source/pkgs/mentat-desktop
+ExecStart=%h/.local/state/mentat-desktop/python/bin/python3 -IBu listener.py
+Restart=always
+RestartSec=4
+TimeoutStopSec=6
+UMask=0077
+LimitCORE=0
+NoNewPrivileges=yes
+MemoryMax=512M
+CPUQuota=100%
+
+[Install]
+WantedBy=graphical-session.target

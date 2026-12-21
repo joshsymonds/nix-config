@@ -25,6 +25,9 @@ in {
   "secrets/user/morgen-api-key.age".publicKeys = keys.joshsymonds;
   "secrets/user/morgen-mirror-trigger-url.age".publicKeys = keys.joshsymonds;
   "secrets/user/tavily-key.age".publicKeys = keys.joshsymonds;
+  # Optional standalone Nix expression. Review after decryption and keep it
+  # outside the public flake. Contains no credentials.
+  "secrets/user/workspace-tools.age".publicKeys = keys.joshsymonds;
   # PKCS#12 keystore (store/key password "hexrain-wallpaper"; age is what
   # protects it) signing shrike's hexrain wallpaper APK. Read only by
   # `nix run .#hexrain-wallpaper-release`; never enters the Nix store. Its

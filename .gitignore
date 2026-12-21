@@ -16,6 +16,7 @@ __pycache__/
 .claude/worktrees/
 
 # Secrets
+/.local-profiles/
 modules/services/signal-cli-bot-secrets.nix
 hosts/secrets/
 

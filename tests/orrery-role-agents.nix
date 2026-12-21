@@ -86,13 +86,12 @@
         "astra-high": ["planner", "exceptional"],
         "astra-medium": ["orchestrator", "integrator", "triage"],
         "astra-low": ["fleet_warden"],
-        "opus-high": ["release", "judge", "verifier", "recovery"],
-        "fable-high": ["steelman", "steelman_closure"],
+        "opus-high": ["release", "judge", "verifier", "recovery", "steelman", "steelman_closure"],
         "haiku-high": ["scout", "evidence"],
         "sonnet-high": ["warden", "verify"],
         "haiku-medium": ["test_runner", "implementer"],
     }
-    profiles = set(assignments) | {"sonnet-low", "opus-xhigh"}
+    profiles = set(assignments) | {"sonnet-low", "opus-xhigh", "fable-high"}
     expected = profiles | {"director"} | {name for names in assignments.values() for name in names}
     if roles.keys() != expected:
         die(f"missing roles {expected - roles.keys()}, unexpected roles {roles.keys() - expected}")

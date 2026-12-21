@@ -29,10 +29,6 @@
     "padding": 0,
     "refreshInterval": 5
   },
-  "subagentStatusLine": {
-    "type": "command",
-    "command": "steward subagent-statusline"
-  },
   "hooks": {
     "PreToolUse": [
       {
@@ -85,6 +81,7 @@
     "pyright-lsp@claude-plugins-official": true,
     "gopls-lsp@claude-plugins-official": true,
     "rust-analyzer-lsp@claude-plugins-official": true,
+    "steward-agents@steward-agents": true,
     "nixd-lsp@nixd-lsp": true
   }
 }

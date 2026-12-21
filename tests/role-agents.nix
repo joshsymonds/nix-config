@@ -67,21 +67,21 @@ in
       and .["chatgpt/sol-fast"].model == .["chatgpt/sol"].model
     ' ${routeModelsJson} >/dev/null
 
-    # The tiltyard roster is exactly the twelve judgment selectors. A missing
+    # The tiltyard roster is exactly the fourteen judgment selectors. A missing
     # one silently drops a candidate from a comparison; an extra one adds a
     # model nothing measured.
     jq -e '
       (keys | sort)
-      == ["dsv41flash", "fable51", "fable52", "glm53", "haiku55", "kimik3", "opus5", "opus55", "qwen38", "sol", "sonnet5", "sonnet55"]
+      == ["dsv41flash", "fable51", "fable52", "glm53", "haiku55", "kimik3", "opus5", "opus55", "opus56", "qwen38", "sol", "sonnet5", "sonnet55", "sonnet56"]
     ' ${tiltyardJson} >/dev/null
 
-    # The seven Claude candidates ride the caller's own credential on forward
+    # The nine Claude candidates ride the caller's own credential on forward
     # Seats: no billing class to declare, and the model pin is the only thing
     # that makes each one a distinct candidate, so it must be there. The counts
     # keep these from passing vacuously on a roster that declares no such Seat.
     jq -e '
       [.[] | select(.auth_mode == "forward")] as $forward
-      | ($forward | length) == 7
+      | ($forward | length) == 9
       and all($forward[];
         (.model | type) == "string" and (.model | length) > 0
         and (has("billing") | not))
@@ -103,8 +103,10 @@ in
       and .fable52.model == "claude-fable-5-2"
       and .opus5.model == "claude-opus-5"
       and .opus55.model == "claude-opus-5-5"
+      and .opus56.model == "claude-opus-5-6" and .opus56.max_input_tokens == 1000000
       and .sonnet5.model == "claude-sonnet-5"
       and .sonnet55.model == "claude-sonnet-5-5"
+      and .sonnet56.model == "claude-sonnet-5-6" and .sonnet56.max_input_tokens == 1000000
       and .haiku55.model == "claude-haiku-5-5"
       and .glm53.model == "z-ai/glm-5.3-flash"
       and .kimik3.model == "moonshotai/kimi-k3"
@@ -128,10 +130,10 @@ in
     jq -e '
       .["haiku-medium"] == {"claudeModel":"claude-haiku-5-5","route":"chatgpt/luna","effort":"medium"}
       and .["haiku-high"] == {"claudeModel":"claude-haiku-5-5","route":"chatgpt/luna","effort":"high"}
-      and .["sonnet-high"] == {"claudeModel":"claude-sonnet-5-5","route":"chatgpt/luna","effort":"high"}
-      and .["sonnet-low"] == {"claudeModel":"claude-sonnet-5-5","route":"chatgpt/luna","effort":"low"}
-      and .["opus-high"] == {"claudeModel":"claude-opus-5-5","route":"chatgpt/sol","effort":"high"}
-      and .["opus-xhigh"] == {"claudeModel":"claude-opus-5-5","route":"chatgpt/sol","effort":"xhigh"}
+      and .["sonnet-high"] == {"claudeModel":"claude-sonnet-5-6","route":"chatgpt/luna","effort":"high"}
+      and .["sonnet-low"] == {"claudeModel":"claude-sonnet-5-6","route":"chatgpt/luna","effort":"low"}
+      and .["opus-high"] == {"claudeModel":"claude-opus-5-6","route":"chatgpt/sol","effort":"high"}
+      and .["opus-xhigh"] == {"claudeModel":"claude-opus-5-6","route":"chatgpt/sol","effort":"xhigh"}
       and .["fable-high"] == {"claudeModel":"claude-fable-5-2","route":"chatgpt/astra","effort":"high"}
     ' ${profilesJson} >/dev/null
 

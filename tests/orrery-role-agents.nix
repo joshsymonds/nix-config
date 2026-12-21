@@ -46,6 +46,23 @@
         die("general catalog refresh must use the snapshot embedded in CLIProxyAPI")
     catalog = json.loads(catalog_path.read_text())
     routes = json.loads((home / ".config/patchbay/routes.json").read_text())
+    if settings["autoCompactWindow"] != 400000:
+        die("Claude Code should compact at 400k by default")
+    if not settings["enabledPlugins"]["steward-agents@steward-agents"]:
+        die("Claude Code needs the Steward agent rows")
+    for selector, limit in [("chatgpt/sol", 340000), ("runpod/qwen3.8", 100000), ("qwen38", 100000)]:
+        if settings["modelSettings"][selector]["autoCompactWindow"] != limit:
+            die(f"wrong compact window for {selector}")
+    for family in ("opus", "sonnet"):
+        model_id = f"claude-{family}-5-6"
+        if model_id not in [opt["model"] for opt in settings["modelPicker"]["options"]]:
+            die(f"missing {model_id} from Claude Code picker")
+        seat = routes["contexts"]["tiltyard"]["models"][family + "56"]
+        if routes["seats"][seat]["model"] != model_id:
+            die(f"tiltyard must route {family}56 to {model_id}")
+    for version in ("5-5", "5-6"):
+        if routes["contexts"]["personal"]["subagents"]["models"]["claude-opus-" + version] != "anthropic-opus-1h":
+            die(f"Opus {version} subagents must get the one-hour cache")
     chatgpt = {
         selector: routes["seats"][seat]
         for selector, seat in routes["contexts"]["personal"]["models"].items()

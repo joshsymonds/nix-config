@@ -230,7 +230,7 @@
   # Marked subagent traffic (x-claude-code-agent-id) that no public selector
   # already claims rides the model it asked for on the context's Claude Seat,
   # so an agent naming a model patchbay has never heard of runs that model
-  # rather than a policy default. claude-opus-5-5 rides the long-lived Seat
+  # rather than a policy default. Opus 5.5 and 5.6 ride the long-lived Seat
   # (subagentSeats above), the same model with one-hour cache markers. Two
   # classes ride the small-model Seat instead:
   #
@@ -253,7 +253,7 @@
           "claude-haiku-4-5"
           "claude-haiku-4-5-20251001"
         ] (_: "anthropic-haiku55")
-        // {"claude-opus-5-5" = "anthropic-opus-1h";};
+        // lib.genAttrs ["claude-opus-5-5" "claude-opus-5-6"] (_: "anthropic-opus-1h");
     };
   };
 
@@ -461,6 +461,17 @@
 in {
   options.services.patchbay = {
     enable = lib.mkEnableOption "the patchbay Anthropic Messages API gateway";
+
+    modelWindows = lib.mkOption {
+      type = lib.types.attrsOf lib.types.ints.positive;
+      readOnly = true;
+      description = "Input limits by gateway selector for Claude Code compaction.";
+      default = let
+        bindings = context.models // tiltyardContext.models;
+        seats = lib.mapAttrs (_: id: registry.seats.${id} or {}) bindings;
+      in
+        lib.mapAttrs (_: seat: seat.max_input_tokens) (lib.filterAttrs (_: seat: seat ? max_input_tokens) seats);
+    };
 
     extraSeats = lib.mkOption {
       type = lib.types.attrsOf (pkgs.formats.json {}).type;

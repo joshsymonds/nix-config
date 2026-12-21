@@ -1,0 +1,7 @@
+{
+  "name": "steward-agents",
+  "version": "1.0.0",
+  "license": "MIT",
+  "author": { "name": "Josh Symonds" },
+  "description": "Render agent rows with Steward and show the viewed agent in the status line."
+}

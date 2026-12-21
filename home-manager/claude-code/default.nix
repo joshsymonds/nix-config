@@ -54,6 +54,11 @@
   # this list; enablement stays in settings.json's enabledPlugins.
   localMarketplaces = [
     {
+      name = "steward-agents";
+      src = "${./steward-agents}";
+      rev = null;
+    }
+    {
       name = "nixd-lsp";
       src = nixdLspPlugin;
       rev = null;
@@ -121,6 +126,14 @@
   # here as written: on 2.1.321 a modelSettings."chatgpt/astra".effortLevel
   # reached the request as output_config.effort (probed 2026-12-12).
   modelEffortSettings = let
+    # AOT Claude Code assumes 1M for unknown gateway ids. Use the seat's
+    # own limit for smaller models, reserving the 32k default output where
+    # possible. Claude Code accepts compaction windows starting at 100k.
+    windows = config.services.patchbay.modelWindows or {};
+    gateway = lib.mapAttrs (_: tokens: {
+      autoCompactWindow = lib.max 100000 (tokens - 32000);
+    }) (lib.filterAttrs (_: tokens: tokens < 400000) windows);
+
     perModel = lib.mapAttrs' (_: entry:
       lib.nameValuePair entry.model (
         {effortLevel = entry.defaultEffort;}
@@ -128,7 +141,8 @@
       ))
     modelRegistry;
   in
-    perModel
+    gateway
+    // perModel
     // {
       ${settingsJsonBase.model} =
         (perModel.${settingsJsonBase.model} or {})
@@ -324,22 +338,29 @@
       unpinKey = "unpinFable5LaunchEffort";
       aliases = [];
     };
-    "opus-5-5" = {
-      # `opus` follows Claude Code's own alias: CC 2.1.280 resolves the bare
-      # name to claude-opus-5-5 (native 1M window, 128k output), so cmswitch
-      # opus and a `--model opus` session name the same model.
-      model = "claude-opus-5-5";
+    "opus-5-6" = {
+      model = "claude-opus-5-6";
       defaultEffort = "high";
       unpinKey = null;
       aliases = ["opus"];
     };
-    "sonnet-5-5" = {
-      # `sonnet` follows Claude Code's own alias: CC 2.1.284 resolves the bare
-      # name to claude-sonnet-5-5 (native 1M window, 128k output).
-      model = "claude-sonnet-5-5";
+    "opus-5-5" = {
+      model = "claude-opus-5-5";
+      defaultEffort = "high";
+      unpinKey = null;
+      aliases = [];
+    };
+    "sonnet-5-6" = {
+      model = "claude-sonnet-5-6";
       defaultEffort = "high";
       unpinKey = null;
       aliases = ["sonnet"];
+    };
+    "sonnet-5-5" = {
+      model = "claude-sonnet-5-5";
+      defaultEffort = "high";
+      unpinKey = null;
+      aliases = [];
     };
     "sonnet-5" = {
       model = "claude-sonnet-5";

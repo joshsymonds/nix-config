@@ -16,7 +16,7 @@
 # An entry with `seat` names a Seat the registry already publishes and adds none;
 # the rest become Seats of their own under `tiltyard-<selector>`.
 {
-  # The seven Claude candidates ride the caller's own OAuth credential on
+  # The nine Claude candidates ride the caller's own OAuth credential on
   # forward Seats — the subscription already pays for them, so a judgment run
   # spends nothing extra. `model` is the whole point of the Seat: a forward Seat
   # without it would serve whatever model the request already named.
@@ -50,6 +50,13 @@
     model = "claude-opus-5-5";
     strict_structured_output = true;
   };
+  opus56 = {
+    upstream = "https://api.anthropic.com";
+    auth_mode = "forward";
+    model = "claude-opus-5-6";
+    max_input_tokens = 1000000;
+    strict_structured_output = true;
+  };
   sonnet5 = {
     upstream = "https://api.anthropic.com";
     auth_mode = "forward";
@@ -62,10 +69,14 @@
     model = "claude-sonnet-5-5";
     strict_structured_output = true;
   };
-  # max_input_tokens publishes Haiku 5.5's native 1M window on /v1/models,
-  # which the patched Claude Code reads at startup for a selector it does not
-  # know (pkgs/claude-code-cli); stock Claude Code holds such a selector to
-  # 200k.
+  sonnet56 = {
+    upstream = "https://api.anthropic.com";
+    auth_mode = "forward";
+    model = "claude-sonnet-5-6";
+    max_input_tokens = 1000000;
+    strict_structured_output = true;
+  };
+  # Publish Haiku 5.5's native 1M window to clients of /v1/models.
   haiku55 = {
     upstream = "https://api.anthropic.com";
     auth_mode = "forward";

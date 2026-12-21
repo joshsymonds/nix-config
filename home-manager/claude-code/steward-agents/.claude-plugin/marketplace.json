@@ -1,0 +1,6 @@
+{
+  "name": "steward-agents",
+  "owner": { "name": "Josh Symonds" },
+  "description": "Local agent status line integration for Steward.",
+  "plugins": [{ "name": "steward-agents", "source": "./" }]
+}

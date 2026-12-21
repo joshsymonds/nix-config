@@ -6,25 +6,25 @@
   perl,
   darwin,
 }: let
-  version = "2.1.321";
+  version = "2.1.354";
   gcsBase = "https://storage.googleapis.com/claude-code-dist-86c565f3-f756-42ad-8dfa-d59b1c096819/claude-code-releases/${version}";
 
   sources = {
     "aarch64-darwin" = fetchurl {
       url = "${gcsBase}/darwin-arm64/claude";
-      hash = "sha256-q8n+7sqAkdUbYjKR4ETPBSjC9rdODB1u9nHVLHP3zTw=";
+      hash = "sha256-JJIwxSP8IChPCeX5RFEXacxGYqDleZs32+VFvY2Idhg=";
     };
     "x86_64-darwin" = fetchurl {
       url = "${gcsBase}/darwin-x64/claude";
-      hash = "sha256-9OBNhybuE0OZlnmtdF7KL20mPClB8TKx/cpCg+5tXwI=";
+      hash = "sha256-ZxkgsnYeO7lcLCOS11AOFFLUlmIQK3bJ4RJdvQCt9Hk=";
     };
     "x86_64-linux" = fetchurl {
       url = "${gcsBase}/linux-x64/claude";
-      hash = "sha256-QmwzgVymZFp3L3Ivv/ENvyy9sSSorqtzPBNl2/i79h8=";
+      hash = "sha256-kN5PMn45t1DZWS9cUlSzmPQ7XbxvqpHcaItwBpZu1+U=";
     };
     "aarch64-linux" = fetchurl {
       url = "${gcsBase}/linux-arm64/claude";
-      hash = "sha256-a+oGMwdGJ7p5Mo4AEV7QWIw6z5BqhGNhKyXbaW2/0/A=";
+      hash = "sha256-VRk8OexR3RxGKbaXF3YfHOT/L6HxGfjZ2Z5aI8J1Ru8=";
     };
   };
 in
@@ -53,62 +53,24 @@ in
         patchelf --set-interpreter "$(cat ${stdenv.cc}/nix-support/dynamic-linker)" "$out/bin/claude"
       ''
       + ''
-        # Keep the runnable, unpatched binary: drop-bytecode.pl below diffs the
-        # patched modules against it, and the sanity gate falls back to it.
+        # 2.1.354 ships a Bun AOT image. There are no JS module bodies
+        # to edit or per-module bytecode caches to drop. The feature keys
+        # are still in the string table, packed without word boundaries.
+        # Hide past sessions in the agent view and leave the server-supplied
+        # heron_brook prompt section unset. Keep the *_applied event intact.
+        # Home Manager sets gateway compaction and installs the Steward
+        # agent-row mod. Dangerous removal prompts use upstream behavior.
         cp "$out/bin/claude" "$TMPDIR/claude.stock"
-
-        # Neuter the tengu_fleet_past_sessions feature gate so the agents view
-        # stops listing every past transcript as an "earlier" row (server-side
-        # rollout, no user-facing off switch). The replacement MUST be the same
-        # length: the string lives inside the bun-compiled binary and offsets
-        # can't move. A renamed gate misses the flag payload and falls back to
-        # its default (off); CLAUDE_CODE_FLEET_PAST_SESSIONS=true still force-
-        # enables the feature if ever wanted. If a version bump makes the gate
-        # count go to 0, upstream renamed it and the patch needs updating.
-        gateCount=$(grep -ac 'tengu_fleet_past_sessions' "$out/bin/claude" || true)
-        if [ "$gateCount" -eq 0 ]; then
-          echo "warning: tengu_fleet_past_sessions gate not found; upstream may have renamed it" >&2
+        if ! perl -0777 -pe '
+          my $size = length;
+          my $past = s/tengu_fleet_past_sessions/tengu_fleet_past_sessionz/g;
+          my $heron = s/tengu_heron_brook(?!_applied)/tengu_heron_brooz/g;
+          die "Claude Code feature key layout changed\n"
+            unless $past == 1 && $heron == 1 && length == $size;
+        ' "$TMPDIR/claude.stock" > "$out/bin/claude"; then
+          echo "warning: Claude Code feature keys changed; restoring stock binary" >&2
+          cp "$TMPDIR/claude.stock" "$out/bin/claude"
         fi
-        perl -pi -e 's/tengu_fleet_past_sessions/tengu_fleet_past_sessionz/g' "$out/bin/claude"
-
-        # Zero out tengu_heron_brook: a server-served string that the
-        # system-prompt builder appends as its "heron_brook" section. It is read
-        # from bootstrap client_data first (cached in ~/.claude.json, so
-        # CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC only freezes it), then from
-        # the GrowthBook flag of the same name. Renaming the key, same length,
-        # makes both lookups miss, so the section falls back to its built-in
-        # behaviour. \b keeps the tengu_heron_brook_applied telemetry event intact.
-        heronCount=$(grep -aPc 'tengu_heron_brook\b' "$out/bin/claude" || true)
-        if [ "$heronCount" -eq 0 ]; then
-          echo "warning: tengu_heron_brook key not found; upstream may have renamed it" >&2
-        fi
-        perl -pi -e 's/tengu_heron_brook\b/tengu_heron_brooz/g' "$out/bin/claude"
-
-        # Teach Claude Code the true per-model context window for non-Claude
-        # ("foreign") models via three length-preserving substitutions in the
-        # embedded JS. The script verifies every anchor BEFORE editing and, on
-        # any drift (a version bump renamed the minified symbols), applies none
-        # and ships the binary unpatched with a loud warning — the build does
-        # not fail, and stock still honours CLAUDE_CODE_MAX_CONTEXT_TOKENS.
-        perl ${./patch-context-window.pl} "$out/bin/claude"
-
-        # Report which agent's transcript view is focused in the
-        # subagentStatusLine payload (per-task `focused` boolean), so Steward
-        # can swap the main statusline's model chip to the viewed agent's
-        # model. Same warn-and-ship-stock drift model; a stock binary just
-        # never sets `focused` and Steward falls back to the aggregate view.
-        perl ${./patch-agent-focus.pl} "$out/bin/claude"
-
-        # Let bypassPermissions mode skip the dangerous-removal prompts
-        # ("rm -rf $VAR/..."), which stock marks bypass-immune with no off
-        # switch. Same warn-and-ship-stock drift model.
-        perl ${./patch-dangerous-rm.pl} "$out/bin/claude"
-
-        # The patches above edit embedded JS source, but Bun runs a module's
-        # precompiled bytecode whenever it has some, so the edits only take
-        # effect once the patched modules lose their bytecode and compile from
-        # source. Every patch since at least 2.1.257 was inert without this.
-        perl ${./drop-bytecode.pl} "$TMPDIR/claude.stock" "$out/bin/claude"
       ''
       + lib.optionalString stdenv.hostPlatform.isDarwin ''
 
@@ -125,7 +87,7 @@ in
         # restore the unpatched binary (do not fail the build).
         export HOME="$TMPDIR"
         if ! timeout 120 "$out/bin/claude" --version >/dev/null 2>&1; then
-          echo "warning: [cc-window] patched claude --version failed sanity; restoring stock binary" >&2
+          echo "warning: patched claude --version failed sanity; restoring stock binary" >&2
           cp "$TMPDIR/claude.stock" "$out/bin/claude"
         fi
         rm -f "$TMPDIR/claude.stock"

@@ -54,7 +54,7 @@
       route = "chatgpt/luna";
       effort = "high";
     };
-    # Sonnet 5.5 at high effort on Claude Code, Luna at high effort on Pi.
+    # Sonnet 5.6 at high effort on Claude Code, Luna at high effort on Pi.
     # Tiltyard's Sonnet screen (2026-10-05,
     # ops/sonnet55-screen, the 56 audited scenarios x 2 of the GPT-6 screen)
     # measured Sonnet 5.5 high at 66% green on the first attempt, against
@@ -65,32 +65,32 @@
     # implementer and scout entry until Haiku 5.5; finding-verifier and the
     # reviewers still enter here.
     "sonnet-high" = {
-      claudeModel = "claude-sonnet-5-5";
+      claudeModel = "claude-sonnet-5-6";
       route = "chatgpt/luna";
       effort = "high";
     };
-    # Test-runner profile: Sonnet 5.5 at low effort on Claude Code, Luna at
+    # Test-runner profile: Sonnet 5.6 at low effort on Claude Code, Luna at
     # low effort on Pi.
     "sonnet-low" = {
-      claudeModel = "claude-sonnet-5-5";
+      claudeModel = "claude-sonnet-5-6";
       route = "chatgpt/luna";
       effort = "low";
     };
-    # Orchestrator profile: Opus 5.5 at high effort on Claude Code, Sol at high
+    # Orchestrator profile: Opus 5.6 at high effort on Claude Code, Sol at high
     # effort on Pi. Tiltyard's 2.7 comparison (47 items, 3 replicates)
     # scored Opus 5.5 0.907-0.909 against Sol's 0.927-0.935, a difference not
     # significant at n=47.
     "opus-high" = {
-      claudeModel = "claude-opus-5-5";
+      claudeModel = "claude-opus-5-6";
       route = "chatgpt/sol";
       effort = "high";
     };
-    # Asset implementer profile: Opus 5.5 at xhigh effort on Claude Code, Sol
+    # Asset implementer profile: Opus 5.6 at xhigh effort on Claude Code, Sol
     # at xhigh effort on Pi. Common Frame's bpy modelling is visual work where
     # builders report Opus well ahead of Sonnet, and opus-high's writing agent
     # is the Orchestrator variant, so a modelling leaf needs its own profile.
     "opus-xhigh" = {
-      claudeModel = "claude-opus-5-5";
+      claudeModel = "claude-opus-5-6";
       route = "chatgpt/sol";
       effort = "xhigh";
     };
@@ -161,8 +161,8 @@
     spec = roleProfiles.${profile};
   in {
     inherit (spec) effort;
-    # Behind patchbay Claude Code takes a bare Claude 5 id for 200k. [1m]
-    # opts into the full context; gateway selectors must stay literal.
+    # Keep [1m] for older fleet clients during rollout. 2.1.354 also accepts
+    # it on native 1M models. The compaction setting is independent.
     model =
       if spec ? claudeModel
       then "${spec.claudeModel}[1m]"

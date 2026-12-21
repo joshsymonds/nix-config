@@ -422,3 +422,20 @@ revision and attempt**, records its proof run ID for **each** endpoint,
 then lifts only the Director's own pauses. Preserve owner pauses. Verifying
 or shipped phase alone, missing or stale proof, unavailable unit, failure
 or any uncertain result keeps both held.
+
+### Spotify playlists
+
+Say “Play Josh's Air Disco playlist through the living room” or “Play
+Justin's workout playlist on Whole House”. On an enrolled phone, “my”
+uses the device owner. On a shared speaker, repeat the full request with a
+name when prompted. A request without an owner needs one unique title.
+The default destination is Whole House. A named living room always uses
+the Music Assistant player there.
+
+The phone and the Assist trigger use the same lookup in the installed
+Mentat component. It checks visible Spotify library mappings and matches
+the entire normalized title. Each connected Spotify source needs its
+default “Spotify [First Last]” name or a label starting with the person's
+first name. Keep those names distinct. A playlist must have synced first.
+The R7 phone and satellite fixtures replace the playback service with a
+recorder and use a simulated library.

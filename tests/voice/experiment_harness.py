@@ -110,8 +110,8 @@ def run(mode):
             check(unittest.defaultTestLoader.loadTestsFromModule(module), CASES[name])
         if mode == "combined":
             # The real Mentat custom component is on the installed HA path.
-            name = "test_registered_phone_uses_exposed_english_assist"
-            check(unittest.defaultTestLoader.loadTestsFromName("test_phone_assist.PhoneAssist." + name), (name,))
+            for name in ("test_registered_phone_uses_exposed_english_assist", "test_playlist_speaker_and_phone"):
+                check(unittest.defaultTestLoader.loadTestsFromName("test_phone_assist.PhoneAssist." + name), (name,))
         if mode == "contract":
             names = ("test_adapter_interfaces.Interfaces.test_packaged_contract_and_pins",
                      "test_adapter_r5.AssembledR5.test_assembled_verified_start_and_first_sample")

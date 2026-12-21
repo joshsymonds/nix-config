@@ -738,6 +738,19 @@ in {
       default_config = {};
       wake_on_lan = {};
 
+      # Read-only garage position for Assist. Keep the cover private.
+      template = [
+        {
+          sensor = [
+            {
+              name = "Garage Door Status";
+              unique_id = "garage_door_status";
+              state = "{{ states('cover.garage_door') }}";
+            }
+          ];
+        }
+      ];
+
       homeassistant = {
         name = "Home";
         # Location is loaded from secrets.yaml to keep it out of git

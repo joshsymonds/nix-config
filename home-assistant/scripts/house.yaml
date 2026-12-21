@@ -1,0 +1,61 @@
+house_openings:
+  alias: Check doors and windows
+  description: >-
+    Report twelve monitored contacts and the garage. Include unconfirmed readings,
+    garage faults and low or unknown batteries. Closed does not mean locked.
+  sequence:
+    - variables:
+        contacts:
+          - front_door
+          - kitchen_door
+          - gallery_door
+          - office_door
+          - back_deck_door
+          - back_deck_side_door
+          - front_deck_sliding_door
+          - shed_door
+          - front_deck_left_window
+          - front_deck_right_window
+          - office_deck_window
+          - main_bedroom_side_window
+        report: >-
+          {% set ns = namespace(open=[], unknown=[], closed=[], low=[], missing=[], batteries={}) %}
+          {% for id in contacts + ['garage_door'] %}
+            {% set garage = id == 'garage_door' %}
+            {% set entity = 'cover.garage_door' if garage else 'binary_sensor.' ~ id %}
+            {% set value = states(entity) %}
+            {% set name = id | replace('_', ' ') %}
+            {% if value == ('closed' if garage else 'off') %}
+              {% set ns.closed = ns.closed + [name] %}
+            {% elif value == ('open' if garage else 'on') %}
+              {% set ns.open = ns.open + [name] %}
+            {% else %}
+              {% set ns.unknown = ns.unknown + [name ~ ' (' ~ value ~ ')'] %}
+            {% endif %}
+            {% if not garage %}
+              {% set device = device_id(entity) %}
+              {% set sensors = device_entities(device) | select('match', '^sensor[.]')
+                  | select('is_state_attr', 'device_class', 'battery') | list if device else [] %}
+              {% set level = none %}
+              {% if sensors | count == 1 and is_state_attr(sensors[0], 'unit_of_measurement', '%') %}
+                {% set level = states(sensors[0]) | float(none) %}
+              {% elif not sensors %}
+                {% set level = state_attr(entity, 'battery_level') | float(none) %}
+              {% endif %}
+              {% if level is none or not (0 <= level <= 100) %}
+                {% set level = none %}
+                {% set ns.missing = ns.missing + [name] %}
+              {% elif level <= 20 %}
+                {% set ns.low = ns.low + [name] %}
+              {% endif %}
+              {% set ns.batteries = dict(ns.batteries, **{name: level}) %}
+            {% endif %}
+          {% endfor %}
+          {% set fault = states('binary_sensor.garage_door_operational_problem') %}
+          {{ dict(open=ns.open, closed=ns.closed, unconfirmed=ns.unknown,
+                  lock_status='not_checked', garage_operational_problem=fault,
+                  battery_percent=ns.batteries, low_battery=ns.low, unknown_battery=ns.missing,
+                  all_monitored_closed=not ns.open and not ns.unknown and not ns.low
+                      and not ns.missing and fault == 'off') }}
+    - stop: Monitored openings
+      response_variable: report

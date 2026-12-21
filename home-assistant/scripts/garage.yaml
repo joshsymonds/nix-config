@@ -1,0 +1,138 @@
+# Assist may request approval. Keep the worker and physical cover hidden.
+request_garage_door:
+  alias: Request garage door movement
+  description: >-
+    Request phone approval to open or close the garage. Approval expires in
+    60 seconds. Never infer movement from this response. For position only,
+    check Garage Door Status.
+  mode: single
+  fields:
+    direction:
+      name: Requested movement
+      required: true
+      selector:
+        select:
+          options: [open, close]
+  sequence:
+    - variables:
+        current: "{{ states('cover.garage_door') }}"
+        fault: "{{ states('binary_sensor.garage_door_operational_problem') }}"
+        owner: "{{ state_attr('person.josh_symonds', 'user_id') }}"
+    - if: >-
+        {{ owner and fault == 'off' and is_state('script.garage_phone_approval', 'off')
+           and ((direction | default('') == 'open' and current == 'closed') or
+                (direction | default('') == 'close' and current == 'open')) }}
+      then:
+        - action: script.turn_on
+          target:
+            entity_id: script.garage_phone_approval
+          data:
+            variables:
+              direction: "{{ direction }}"
+              owner: "{{ owner }}"
+              door_changed: "{{ states.cover.garage_door.last_changed.isoformat() }}"
+              fault_changed: "{{ states.binary_sensor.garage_door_operational_problem.last_changed.isoformat() }}"
+              expires: "{{ as_timestamp(now()) + 60 }}"
+        - variables:
+            result:
+              status: approval_requested
+              approval_seconds: 60
+      else:
+        - variables:
+            result:
+              status: not_requested
+              garage: "{{ current }}"
+              operational_problem: "{{ fault }}"
+    - stop: Garage request status
+      response_variable: result
+
+# One pending approval or position check at a time. Never restart or queue a movement.
+garage_phone_approval:
+  alias: Wait for garage phone approval
+  mode: single
+  sequence:
+    - condition: template
+      value_template: &still_valid >-
+        {{ owner | default(none) and owner == state_attr('person.josh_symonds', 'user_id')
+           and ((direction == 'open' and is_state('cover.garage_door', 'closed')) or
+                (direction == 'close' and is_state('cover.garage_door', 'open')))
+           and is_state('binary_sensor.garage_door_operational_problem', 'off')
+           and states.cover.garage_door.last_changed.isoformat() == door_changed
+           and states.binary_sensor.garage_door_operational_problem.last_changed.isoformat() == fault_changed
+           and 0 < expires - as_timestamp(now()) <= 60 }}
+    - variables:
+        approve: "{{ 'GARAGE_' ~ direction ~ '_' ~ context.id ~ '_' ~ expires }}"
+        final: "{{ 'open' if direction == 'open' else 'closed' }}"
+    - action: notify.mobile_app_pixel_11_pro_xl
+      data:
+        title: "Approve garage {{ direction }}?"
+        message: "Check the doorway before approving this voice request. Expires in 60 seconds."
+        data:
+          tag: garage-approval
+          timeout: 60
+          priority: high
+          ttl: 60
+          actions:
+            - action: "{{ approve }}"
+              title: "{{ direction | title }} garage"
+              authenticationRequired: true
+            - action: "{{ 'CANCEL_' ~ approve }}"
+              title: Cancel
+    - wait_for_trigger:
+        - trigger: event
+          id: approve
+          event_type: mobile_app_notification_action
+          event_data:
+            action: "{{ approve }}"
+        - trigger: event
+          id: cancel
+          event_type: mobile_app_notification_action
+          event_data:
+            action: "{{ 'CANCEL_' ~ approve }}"
+        - trigger: state
+          id: changed
+          entity_id:
+            - cover.garage_door
+            - binary_sensor.garage_door_operational_problem
+          from: null
+      timeout:
+        seconds: "{{ [0, expires - as_timestamp(now())] | max }}"
+    - if:
+        - condition: template
+          value_template: >-
+            {{ wait.completed and wait.trigger.id == 'approve'
+               and wait.trigger.event.origin.value == 'REMOTE'
+               and wait.trigger.event.context.user_id == owner }}
+        - condition: template
+          value_template: *still_valid
+      then:
+        # A service error can follow physical movement. Observe once, never retry.
+        - action: "cover.{{ direction }}_cover"
+          continue_on_error: true
+          target:
+            entity_id: cover.garage_door
+        - wait_template: >-
+            {{ is_state('cover.garage_door', final) or not has_value('cover.garage_door')
+               or not is_state('binary_sensor.garage_door_operational_problem', 'off')
+               or states.binary_sensor.garage_door_operational_problem.last_changed.isoformat() != fault_changed }}
+          timeout: "00:00:45"
+        - variables:
+            outcome: >-
+              {% if wait.completed and is_state('cover.garage_door', final)
+                    and is_state('binary_sensor.garage_door_operational_problem', 'off')
+                    and states.binary_sensor.garage_door_operational_problem.last_changed.isoformat() == fault_changed %}
+                Garage door confirmed {{ final }}.
+              {% else %}
+                I could not verify the garage door was {{ final }}. Check it in person.
+              {% endif %}
+      else:
+        - variables:
+            outcome: >-
+              No command sent. Garage request
+              {{ 'expired' if not wait.completed else 'cancelled' if wait.trigger.id == 'cancel' else 'invalidated' }}.
+    - action: notify.mobile_app_pixel_11_pro_xl
+      data:
+        title: "Garage {{ direction }} request"
+        message: "{{ outcome }}"
+        data:
+          tag: garage-approval

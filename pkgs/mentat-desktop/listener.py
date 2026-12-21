@@ -1,0 +1,331 @@
+"""Gnomon: local Hey Google detection and a verified Mentat voice session."""
+import asyncio
+import base64
+from collections import deque
+from contextlib import asynccontextmanager, suppress
+from dataclasses import dataclass
+import json
+import math
+import os
+from pathlib import Path
+import re
+import sys
+import uuid
+
+import aiohttp
+from livekit import rtc
+import numpy as np
+from pymicro_wakeword import MicroWakeWord, MicroWakeWordFeatures
+
+HOST = "ultraviolet.tail82223.ts.net"
+SERVER = f"https://{HOST}:8485"
+SIGNAL = f"wss://{HOST}:7443"
+FRAME = 320  # 10 ms, signed little-endian 16 kHz mono
+C920 = r"alsa_input\.usb-046d_HD_Pro_Webcam_C920_[\w-]+\.analog-stereo"
+KATANA = r"alsa_output\.usb-Creative_Technology_Ltd_SB_Katana_V2X_[\w-]+\.analog-stereo"
+HS80 = r"usb-Corsair_Corsair_HS80_RGB_USB_Gaming_Headset-\d+\."
+HEADPHONES = r"alsa_output\." + HS80 + "analog-stereo"
+HEADSET_MIC = r"alsa_input\." + HS80 + "(mono-fallback|analog-stereo)"
+POLICY = json.dumps({"node.dont-fallback": True, "node.dont-reconnect": True,
+                     "node.dont-move": True, "media.name": "Mentat"})
+
+
+@dataclass(frozen=True)
+class Route:
+    source: int
+    sink: int
+    headset: bool
+
+
+def route(nodes):
+    devices = {}
+    for node in nodes:
+        if node.get("type") != "PipeWire:Interface:Node":
+            continue
+        info = node.get("info") or {}
+        props = info.get("props", {})
+        name = props.get("node.name", "")
+        for pattern in (HEADPHONES, HEADSET_MIC, KATANA, C920):
+            if not re.fullmatch(pattern, name):
+                continue
+            kind = "Audio/Source" if name.startswith("alsa_input.") else "Audio/Sink"
+            serial = props.get("object.serial")
+            devices[pattern] = None
+            if (props.get("media.class") != kind or type(serial) is not int or
+                    info.get("state") not in ("running", "idle", "suspended")):
+                continue
+            for audio in info.get("params", {}).get("Props", []):
+                if audio.get("mute") is False and not audio.get("softMute") and any(
+                    v > 0 for v in audio.get("channelVolumes", [])
+                ):
+                    devices[pattern] = serial
+    # Do not switch to a room microphone behind a muted headset.
+    headset = HEADPHONES in devices or HEADSET_MIC in devices
+    src, dst = (HEADSET_MIC, HEADPHONES) if headset else (C920, KATANA)
+    if devices.get(src) and devices.get(dst):
+        return Route(devices[src], devices[dst], headset)
+    return None
+
+
+@asynccontextmanager
+async def child(*argv, **kwargs):
+    proc = await asyncio.create_subprocess_exec(*argv, **kwargs)
+    try:
+        yield proc
+    finally:
+        if proc.returncode is None:
+            with suppress(ProcessLookupError):
+                proc.terminate()
+            try:
+                await asyncio.wait_for(proc.wait(), 1)
+            except TimeoutError:
+                with suppress(ProcessLookupError):
+                    proc.kill()
+                await proc.wait()
+
+
+async def snapshot():
+    async with child("pw-dump", "-N", stdout=asyncio.subprocess.PIPE) as proc:
+        output, _ = await asyncio.wait_for(proc.communicate(), 2)
+        if proc.returncode:
+            raise RuntimeError("PipeWire snapshot failed")
+        return route(json.loads(output))
+
+
+async def routes():
+    # -m emits one JSON array at a time. Changes are partial, so refresh
+    # the graph on node changes and removals. Ignore client-only changes.
+    async with child("pw-dump", "-m", "-N", stdout=asyncio.subprocess.PIPE,
+                     limit=1024*1024) as monitor:
+        chunk = bytearray()
+        first = True
+        async for line in monitor.stdout:
+            chunk.extend(line)
+            if len(chunk) > 16*1024*1024:
+                raise ValueError("oversized graph")
+            if not line.startswith(b"]"):
+                continue
+            delta = json.loads(chunk)
+            chunk.clear()
+            if first:
+                yield route(delta)
+                first = False
+            elif any(obj.get("type") == "PipeWire:Interface:Node" or
+                     ("info" in obj and obj["info"] is None and not obj.get("type"))
+                     for obj in delta):
+                yield await snapshot()
+        raise RuntimeError("audio monitor stopped")
+
+
+async def supervise(changes, listen):
+    current = task = None
+    async with asyncio.TaskGroup() as group:
+        try:
+            async for selected in changes:
+                if selected == current:
+                    continue
+                if task:
+                    task.cancel()
+                    with suppress(asyncio.CancelledError):
+                        await task
+                    task = None
+                current = selected
+                if selected:
+                    task = group.create_task(listen(selected))
+                else:
+                    print("Disarmed: no usable microphone and playback pair", flush=True)
+        finally:
+            if task:
+                task.cancel()
+
+
+class Detector:
+    def __init__(self):
+        self.model = MicroWakeWord.from_config(Path(__file__).with_name("hey_google.json"))
+        self.features = MicroWakeWordFeatures()
+
+    def hit(self, pcm):
+        return any(self.model.process_streaming(x) for x in self.features.process_streaming(pcm))
+
+    def close(self):
+        self.model.close()
+
+
+def quality(pcm):
+    """Same 10 ms voice/noise percentiles and clipping penalty as Android."""
+    frames = np.frombuffer(pcm, dtype="<i2").reshape(-1, 160).astype(float)
+    levels = 10 * np.log10(np.maximum(frames.var(axis=1), 1) / 32768**2)
+    recent = np.sort(levels[-80:])
+    voice = recent[len(recent)*4//5]
+    noise = np.sort(levels)[len(levels)//5]
+    level = np.clip((voice + 60) / 48, 0, 1)
+    contrast = np.clip((voice - noise) / 30, 0, 1)
+    clipped = np.mean(np.abs(frames[-80:]) >= 32000)
+    return round(float(100 * level * (0.25 + 0.75 * contrast) / (1 + 20 * clipped)))
+
+
+async def post(path, body, wake=None):
+    key = (Path(os.environ["CREDENTIALS_DIRECTORY"]) / "device").read_text().strip()
+    if not re.fullmatch("[a-f0-9]{64}", key):
+        raise ValueError("device credential")
+    headers = {"Authorization": "Bearer " + key}
+    if wake:
+        headers["X-Mentat-Wake"] = wake
+    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=4)) as client:
+        async with client.post(SERVER + path, headers=headers, json=body,
+                               allow_redirects=False) as response:
+            if response.status != 200:
+                raise ConnectionError("Mentat unavailable")
+            return await response.json()
+
+
+async def grant(pair, pcm, score):
+    claim = str(uuid.uuid4())
+    result = await post("/v1/wake/verify", {
+        "id": claim, "quality": score, "confidence": 1, "active": False,
+        "headset": pair.headset, "pcm16le": base64.b64encode(pcm).decode("ascii"),
+    })
+    if result.get("won") is not True or result.get("id") != claim:
+        return None
+    result = await post("/v1/voice/token", {"context": {"time_zone": "America/Los_Angeles"}}, claim)
+    if result.get("url") != SIGNAL or not result.get("token"):
+        return None
+    return result["token"]
+
+
+def audio_command(record, serial, rate=16000):
+    return ("pw-record" if record else "pw-play", "--raw", "--rate", str(rate),
+            "--channels", "1", "--format", "s16", "--latency", "20ms",
+            "--target", str(serial), "--properties", POLICY, "-")
+
+
+async def chime(pair):
+    t = np.arange(2240) / 16000
+    wave = (1800 * np.sin(2 * math.pi * 740 * t) * np.sin(math.pi * t / t[-1])**2)
+    async with child(*audio_command(False, pair.sink), stdin=asyncio.subprocess.PIPE) as p:
+        await asyncio.wait_for(p.communicate(wave.astype("<i2").tobytes()), 1)
+        if p.returncode:
+            raise RuntimeError("no listening cue")
+
+
+async def play(track, pair, apm):
+    stream = rtc.AudioStream(track, sample_rate=48000, num_channels=1,
+                             frame_size_ms=10, capacity=30)
+    try:
+        async with child(*audio_command(False, pair.sink, 48000),
+                         stdin=asyncio.subprocess.PIPE) as p:
+            async for event in stream:
+                frame = event.frame
+                if frame.samples_per_channel == 480:
+                    apm.process_reverse_stream(frame)
+                p.stdin.write(bytes(frame.data))
+                await p.stdin.drain()
+    finally:
+        await stream.aclose()
+
+
+async def conversation(pair, mic, token):
+    room = rtc.Room()
+    source = rtc.AudioSource(16000, 1, queue_size_ms=100)
+    apm = rtc.AudioProcessingModule(echo_cancellation=not pair.headset, noise_suppression=True)
+    apm.set_stream_delay_ms(60)
+    ended = asyncio.Event()
+    connected = False
+    tasks = set()
+
+    def start(coro):
+        task = asyncio.create_task(coro)
+        tasks.add(task)
+        def completed(done):
+            if not done.cancelled() and done.exception():
+                ended.set()
+        task.add_done_callback(completed)
+        return task
+
+    @room.on("track_subscribed")
+    def subscribed(track, publication, participant):
+        if track.kind == rtc.TrackKind.KIND_AUDIO:
+            start(play(track, pair, apm))
+
+    @room.on("disconnected")
+    def disconnected(*_):
+        ended.set()
+
+    buffer = bytearray()
+    async def capture():
+        while True:
+            raw = await asyncio.wait_for(mic.readexactly(FRAME), 2)
+            frame = rtc.AudioFrame(raw, 16000, 1, 160)
+            apm.process_stream(frame)
+            if connected:
+                await source.capture_frame(frame)
+            elif len(buffer) < 320000:
+                buffer.extend(frame.data.cast("B"))
+
+    try:
+        async with asyncio.timeout(10):
+            start(capture())
+            await room.connect(SIGNAL, token)
+            track = rtc.LocalAudioTrack.create_audio_track("microphone", source)
+            options = rtc.TrackPublishOptions(source=rtc.TrackSource.SOURCE_MICROPHONE,
+                                              preconnect_buffer=True)
+            pub = await room.local_participant.publish_track(track, options)
+            await pub.wait_for_subscription()
+            if ended.is_set():
+                return
+            connected = True
+            await room.local_participant.send_bytes(
+                bytes(buffer), topic="lk.agent.pre-connect-audio-buffer", compress=False,
+                attributes={"trackId": pub.sid, "sampleRate": "16000", "channels": "1"})
+            buffer.clear()
+        await asyncio.wait_for(ended.wait(), 180)
+    finally:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        with suppress(Exception):
+            await asyncio.wait_for(room.disconnect(), 3)
+        await source.aclose()
+
+
+async def listen(pair):
+    while True:
+        detector = Detector()
+        history = deque(maxlen=300)
+        try:
+            async with child(*audio_command(True, pair.source), stdout=asyncio.subprocess.PIPE,
+                             limit=160000) as record:
+                mic = record.stdout
+                print("Listening: " + ("Corsair HS80" if pair.headset else "C920 and Katana"), flush=True)
+                while True:
+                    frame = await asyncio.wait_for(mic.readexactly(FRAME), 2)
+                    history.append(frame)
+                    if detector.hit(frame):
+                        break
+                before = b"".join(history)
+                tail = await asyncio.wait_for(mic.readexactly(10*FRAME), 1)
+                if await snapshot() != pair:
+                    return
+                token = await grant(pair, before + tail, quality(before))
+                if token and await snapshot() == pair:
+                    print("Verified wake won", flush=True)
+                    await chime(pair)
+                    await conversation(pair, mic, token)
+        except (OSError, TimeoutError, aiohttp.ClientError, asyncio.IncompleteReadError) as exc:
+            print("Audio or service unavailable:", type(exc).__name__, flush=True)
+        finally:
+            detector.close()
+        await asyncio.sleep(1)
+        if await snapshot() != pair:
+            return
+
+
+async def main():
+    if "--check" in sys.argv:
+        print(await snapshot())
+        return
+    await supervise(routes(), listen)
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

@@ -31,27 +31,15 @@ index 714ce19..b4527c4 100644
        throw new Error('invalid phone session');
      }
 diff --git a/src/phone-hub.ts b/src/phone-hub.ts
-index 3b0e422..f1eafdd 100644
+index 3b0e422..24fdc55 100644
 --- a/src/phone-hub.ts
 +++ b/src/phone-hub.ts
-@@ -67,5 +67,6 @@ export function phoneIngress(hub: PhoneHub, handler: RequestListener): RequestLi
+@@ -67,5 +67,7 @@ export function phoneIngress(hub: PhoneHub, handler: RequestListener): RequestLi
        return;
      }
 -    if (hub.devices.authenticate(req.headers.authorization)?.kind !== 'phone') {
 +    const device = hub.devices.authenticate(req.headers.authorization);
-+    if (device?.kind !== 'phone' || (device.wakeOnly && req.url?.startsWith('/v1/phone/'))) {
++    if (device?.kind !== 'phone' || (device.wakeOnly && req.url !== '/v1/wake/verify' &&
++        (req.url !== '/v1/voice/token' || !req.headers['x-mentat-wake']))) {
        res.writeHead(403).end();
        return;
-diff --git a/src/server.ts b/src/server.ts
-index 7d86a9a..cc3124a 100644
---- a/src/server.ts
-+++ b/src/server.ts
-@@ -113,4 +113,8 @@ export function createHandler(
-   return (req, res) => {
-     const device = hub?.devices.authenticate(req.headers.authorization);
-+    if (device?.wakeOnly && req.url !== '/v1/wake/verify' &&
-+        (req.url !== '/v1/voice/token' || !req.headers['x-mentat-wake'])) {
-+      fail(res, 403, 'verified wake required'); return;
-+    }
-     if (req.method === 'POST' && req.url === '/v1/wake/verify') {
-       if (!hub || device?.kind !== 'phone') { fail(res, 403, 'registered phone required'); return; }

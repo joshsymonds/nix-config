@@ -38,7 +38,9 @@
   # The tiltyard judgment roster: selector -> the Seat that selector names in
   # the `tiltyard` context below. Its own file for the same reason, and
   # tests/role-agents.nix asserts the roster there.
-  tiltyardSeats = import ./tiltyard-seats.nix;
+  # Sol reuses the local Codex listener, which only exists on hosts with
+  # codexUpstream enabled. One dangling binding stops the entire gateway.
+  tiltyardSeats = builtins.removeAttrs (import ./tiltyard-seats.nix) (lib.optional (!cfg.codexUpstream.enable) "sol");
 
   # A Seat ID from a public selector: same name, spelled in the ID grammar
   # (^[a-z0-9][a-z0-9-]*$), so "openrouter/sol" binds Seat "openrouter-sol".
@@ -504,6 +506,13 @@ in {
   };
 
   config = lib.mkIf cfg.enable {
+    assertions = [
+      {
+        assertion = lib.all (id: builtins.hasAttr id registry.seats) (lib.attrValues tiltyardContext.models);
+        message = "Every Tiltyard selector must point to a Patchbay seat available on this host.";
+      }
+    ];
+
     # cliproxyapi is also the one-time login CLI:
     #   cli-proxy-api --config ~/.config/cliproxyapi/config.yaml --codex-login
     # (--codex-device-login on headless hosts), so it belongs on PATH wherever

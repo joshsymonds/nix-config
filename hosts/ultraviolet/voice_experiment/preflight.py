@@ -346,7 +346,7 @@ def status(release, probe, observations):
 
     check("backup", backup)
     check("binary", lambda: process("mentatd")[1][b"MENTAT_CLAUDE_BIN"] == release["claude"].encode()
-          and release["claude"].endswith("-claude-code-cli-2.1.354/bin/claude"))
+          and release["claude"].endswith("-claude-code-cli-2.1.321/bin/claude"))
     check("daemon", lambda: (release["daemon"] + "/lib/mentat/src/main.ts").encode()
           in process("mentatd")[0] if not enabled else
           release["daemon"] == str(connector) and

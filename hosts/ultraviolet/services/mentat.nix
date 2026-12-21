@@ -114,15 +114,11 @@ in {
       type = "http";
       url = "http://127.0.0.1:8484/mcp";
     };
-    # Home Assistant's MCP server for the child sessions. The token is a
-    # non-admin, local-only HA user's long-lived token held only in the agenix
-    # mentat-env file, and the mcp_server entry limits it to the Assist API.
-    # Claude Code expands ${HA_MCP_TOKEN} from the child's environment, which
-    # mentatd fills from that file via MENTAT_EXTRA_ENV below.
+    # Only mentatd calls the local HA API. Do not pass its credential or
+    # generic intent tools into the Claude child.
     mcpConfig.homeassistant = {
       type = "http";
       url = "http://127.0.0.1:8123/api/mcp";
-      headers.Authorization = "Bearer \${HA_MCP_TOKEN}";
     };
     reminder.enable = true; # 09:00 daily
 
@@ -138,9 +134,6 @@ in {
       MENTAT_VOICE_MODEL = "claude-opus-5-5";
       MENTAT_VOICE_GATEWAY_URL = "http://127.0.0.1:4100";
       MENTAT_VOICE_GATEWAY_KEY_FILE = "%d/patchbay-caller-key";
-      # Comma-separated names mentatd passes from its EnvironmentFile to the
-      # claude child; HA_MCP_TOKEN feeds the homeassistant MCP header above.
-      MENTAT_EXTRA_ENV = "HA_MCP_TOKEN";
     };
 
     # The public OAuth front: a FastMCP proxy over the daemon's loopback /mcp

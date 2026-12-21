@@ -663,7 +663,7 @@ class Combined(ha.LivingRoom):
         observations = self.preflight()
         self.assertFalse(self.route.active or self.route.claimed or d.REPORT.exists())
         self.support.async_start_run.assert_not_awaited()
-        self.assertTrue(config["binary"].endswith("-claude-code-cli-2.1.354"))
+        self.assertTrue(config["binary"].endswith("-claude-code-cli-2.1.321"))
         units = deployment.Deployment.units if hasattr(deployment.Deployment, "units") else {
             k: u["text"] for k, u in deployment.units()["units"].items()}
         for output in config["services"]:

@@ -80,7 +80,7 @@ const handler = createHandler({}, tracker, { error: assert.fail },
 async function post(url, body, route = handler) {
   return new Promise((resolve, reject) => {
     let status;
-    route({ method: 'POST', url, async *[Symbol.asyncIterator]() {
+    route({ method: 'POST', url, headers: {}, async *[Symbol.asyncIterator]() {
       yield Buffer.from(JSON.stringify(body));
     }}, {
       writeHead(code) { status = code; },

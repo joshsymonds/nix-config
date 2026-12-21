@@ -1,0 +1,6 @@
+{
+  "wake_word": "Hey Google",
+  "model": "hey_google.tflite",
+  "trained_languages": ["en"],
+  "micro": {"probability_cutoff": 0.99, "sliding_window_size": 5}
+}

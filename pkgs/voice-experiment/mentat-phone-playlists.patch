@@ -1,0 +1,26 @@
+diff --git a/src/voice-routing.ts b/src/voice-routing.ts
+index 3b734fe..ce3362a 100644
+--- a/src/voice-routing.ts
++++ b/src/voice-routing.ts
+@@ -24,4 +24,9 @@ function householdRequest(question: string): boolean {
+   if (/["“”\n\r;!?]|\b(?:and|or|then|if|when|unless|except|instead|don't|never|not|phone|timer|alarm|call|text|message|send|remind|email)\b/.test(words)) return false;
+   if (/^(?:turn|switch|dim|brighten|adjust|increase|decrease|raise|lower|mute|unmute)\b/.test(words)) return true;
++  // Named household playlists can have a default player. Assist checks the
++  // complete phrase and authorizes the requested destination.
++  if (/^play\b/.test(words) && /\boliv(?:e|ia)(?:['’]?s)?\b/.test(words) &&
++    /\b(?:rain ?forest|jungle) (?:music|sounds|mix|playlist)\b/.test(words)) return true;
++  if (/^play\b.*\bplaylist\b/.test(words)) return true;
+   if (/^(?:play|pause|resume|stop|skip|next|previous)\b.+\b(?:in|on)\b/.test(words)) return true;
+   return /^(?:set|change|make|is|are|what|which|how|tell me)\b/.test(words) &&
+@@ -98,5 +103,10 @@ export async function routeVoice(
+       }
+       if (householdRequest(question)) {
+-        const reply = await homeIntent(question, call.conversationId, ha, fetch, turn.signal);
++        // Resolve the first-person possessive only from the enrolled phone.
++        const request = call.device.kind === 'phone' && /\bplaylist\b/i.test(question)
++          ? question.replace(/^(\s*(?:(?:can|could|will|would) you )?(?:please )?play )my /i,
++            "$1" + call.device.owner + "'s ")
++          : question;
++        const reply = await homeIntent(request, call.conversationId, ha, fetch, turn.signal);
+         if (reply) return { reply };
+       }

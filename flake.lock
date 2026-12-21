@@ -2124,11 +2124,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1797710878,
-        "narHash": "sha256-lhVA/WcfhL+gaSNBgX5vNgNJhtmbOEFB22B6w0uz7v4=",
+        "lastModified": 1797726349,
+        "narHash": "sha256-7L6ZEeMyv55SOOfyNh0iUM5A5Z4a2F+f/KVhg45iryM=",
         "owner": "joshsymonds",
         "repo": "mentat",
-        "rev": "8fba028805b21d2674da2a0606d60b0c5d0a3650",
+        "rev": "8c7ad9454e51f31edd7273bb477e520f845f1a1d",
         "type": "github"
       },
       "original": {
@@ -3293,16 +3293,16 @@
         ]
       },
       "locked": {
-        "lastModified": 1797746132,
-        "narHash": "sha256-JRzZUUUaBKdAlpDBGE1A+aBDhRjnHf4IHVdd+eJ9V+I=",
+        "lastModified": 1797882445,
+        "narHash": "sha256-8v6wWDAM+BOq9LjySFUzq4RBzb14TuaGRbf/EhNeObU=",
         "owner": "joshsymonds",
         "repo": "orrery",
-        "rev": "1b441f0fca3c50975bc5eac9e0ec6f41e96a113f",
+        "rev": "064eaa339dc72d66ff94e15899c072536edad2c8",
         "type": "github"
       },
       "original": {
         "owner": "joshsymonds",
-        "ref": "v0.87.4",
+        "ref": "v0.87.12",
         "repo": "orrery",
         "type": "github"
       }

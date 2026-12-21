@@ -215,7 +215,7 @@ process.stdin.on('data', data => {
     return;
   }
   handler({
-    method:'POST', url:'/v1/voice/token', async *[Symbol.asyncIterator]() { yield Buffer.from('{}'); }
+    method:'POST', url:'/v1/voice/token', headers:{}, async *[Symbol.asyncIterator]() { yield Buffer.from('{}'); }
   }, {
     writeHead(status) {assert.equal(status, 200);},
     end(bytes) {

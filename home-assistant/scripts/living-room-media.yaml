@@ -1,13 +1,22 @@
 olive_rainforest:
   alias: Play Olive's rainforest music
   description: >-
-    Play Olive's Rainforest Sounds playlist on Whole House. Use for Olive's
-    or Olivia's rainforest music, including requests without a player name.
+    Play Olive's rainforest music, jungle sounds or rainforest mix.
+    Set room_only for the living room. Default to Whole House when no
+    player is named.
   mode: single
+  fields:
+    room_only:
+      name: Living room only
+      default: false
+      selector:
+        boolean: {}
   sequence:
     - action: music_assistant.play_media
       target:
-        entity_id: media_player.whole_house
+        entity_id: >-
+          {{ 'media_player.living_room_ma' if room_only | default(false) | bool
+             else 'media_player.whole_house' }}
       data:
         media_id: "builtin://playlist/Olive's Rainforest Music"
         media_type: playlist

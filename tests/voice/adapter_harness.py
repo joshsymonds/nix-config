@@ -206,6 +206,7 @@ CASES = {
     ),
     "r6": (
         "test_assembled_timer_music_and_explicit_miss",
+        "test_assembled_rainforest_destination",
         "test_assembled_uncertain_effect_returns_to_assist",
         "test_assembled_correction_during_pending_write",
         "test_assembled_pending_write_failure_closes",

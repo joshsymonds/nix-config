@@ -6,6 +6,7 @@ from functools import partial
 from importlib.metadata import version
 import inspect
 import json
+import os
 from pathlib import Path
 import struct
 from types import SimpleNamespace as NS
@@ -19,6 +20,7 @@ from aioesphomeapi.api_pb2 import (
 from aioesphomeapi.model import (
     MediaPlayerEntityState, MediaPlayerFormatPurpose, MediaPlayerInfo,
     MediaPlayerState, MediaPlayerSupportedFormat, SwitchInfo, SwitchState,
+    VoiceAssistantEventType as Event,
 )
 from aiohttp import WSMsgType, web
 from aiohttp.test_utils import make_mocked_request
@@ -26,7 +28,7 @@ from homeassistant.components.assist_pipeline.default_pipeline import PipelineSt
 from homeassistant.components.esphome import assist_satellite
 from homeassistant.components.esphome.ffmpeg_proxy import FFmpegProxyData
 from homeassistant.components.http import KEY_HASS
-from homeassistant.components.voice_support.client import AudioRun
+from homeassistant.components.voice_support import client as support_client
 import voice_adapter
 from voice_adapter import admission as ha
 from voice_adapter.ports import Cancel, Disabled, Final, HouseRooms, Limits, Owner, Speaker
@@ -47,6 +49,8 @@ class Assembly(unittest.IsolatedAsyncioTestCase):
     setup_agent = test_adapter_routing.RoutingTests.setup_agent
 
     async def asyncSetUp(self):
+        self.enterContext(patch.dict(os.environ))
+        os.environ.pop("MENTAT_WAKE_KEY_FILE", None)
         await test_adapter_routing.RoutingTests.asyncSetUp(self)
         self.manager = await self.setup_agent()
         self.addCleanup(self.cancel_timers)
@@ -132,7 +136,7 @@ class Assembly(unittest.IsolatedAsyncioTestCase):
 
         socket.__aiter__.side_effect = answers
         self.socket = socket
-        return AudioRun(self.hass, socket, source, True)
+        return support_client.AudioRun(self.hass, socket, source, True, request)
 
     def arm(self, idle=15):
         self.route = self.routes[-1]
@@ -249,7 +253,7 @@ class AssembledR5(Assembly):
         project = Path("pkgs/voice-pe-firmware/voice-pe.yaml").read_text()
         self.assertIn(f'    name: {DEVICE.project_name}\n    version: "{DEVICE.project_version}"', project)
         rev = json.loads(Path("flake.lock").read_text())["nodes"]["mentat"]["locked"]["rev"]
-        self.assertEqual(rev, "8fba028805b21d2674da2a0606d60b0c5d0a3650")
+        self.assertEqual(rev, "8c7ad9454e51f31edd7273bb477e520f845f1a1d")
         self.assertEqual((PACKAGE / "mentat-rev").read_text().strip(), rev)
         print("installed", PACKAGE, "HA", version("homeassistant"), "aioesphomeapi",
               version("aioesphomeapi"), f"device API {API.major}.{API.minor}",
@@ -328,6 +332,43 @@ class AssembledR5(Assembly):
             release.set()
             await self.closed()
             self.assertFalse(self.frames or self.effects["join"])
+
+    async def test_assembled_mentat_loss_is_silent(self):
+        os.environ["MENTAT_WAKE_KEY_FILE"] = "/synthetic"
+        self.enterContext(patch.object(type(self.hass), "async_add_executor_job",
+                                       new=AsyncMock(return_value="a" * 64)))
+        session = self.enterContext(patch.object(support_client, "async_get_clientsession")).return_value
+        response = session.post.return_value.__aenter__.return_value
+        response.status = 200
+        decision = asyncio.Future()
+
+        async def arbitrate():
+            return await decision
+
+        response.json = AsyncMock(side_effect=arbitrate)
+        self.arm()
+        await self.replay(REQUEST)
+        await self.audio(WINDOW)
+        session.post.assert_not_called()
+        task = self.route.task
+        self.answer.set_result(FIX["verdict"])
+        await self.audio(PCM)
+        session.post.assert_called_once()
+        claim = session.post.call_args.kwargs["json"]
+        self.assertEqual(claim["satellite"], self.binding.satellite)
+        response.json.assert_awaited_once()
+        self.cli.send_voice_assistant_event.assert_not_called()
+        self.assertFalse(self.effects or self.frames)
+
+        decision.set_result({"id": claim["id"], "won": False})
+        await asyncio.sleep(0)
+        self.assertTrue(task.done())
+        await task
+        await self.closed()
+        self.cli.send_voice_assistant_event.assert_called_once_with(Event.VOICE_ASSISTANT_RUN_END, {})
+        self.assertFalse(self.frames or self.io.led)
+        for effect in ("issue", "join", "connect", "mic_samples", "dispatch"):
+            self.assertEqual(self.effects[effect], 0)
 
     async def test_assembled_rejections_leave_room_closed(self):
         for cause, event in (

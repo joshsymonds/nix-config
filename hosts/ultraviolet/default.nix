@@ -83,6 +83,7 @@ in
 
     # Keep the verified living room route ready between independent requests.
     services.living-room-voice.enable = true;
+    services.mentat-phones.enable = true;
 
     # ── Boot: lanzaboote-signed UKI on the LUKS + btrfs-impermanence disk ──
     # Same stack as vermissian. linux-base turns systemd-boot on, so it needs

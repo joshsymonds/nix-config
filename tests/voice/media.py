@@ -28,6 +28,10 @@ async def check(hass):
     for phrase, expected in [
         ("Play Olive's rainforest music", "rainforest"),
         ("Play Olive’s rain forest music on Whole House", "rainforest"),
+        ("Play Olive's Rainforest Mix from the living room.", "rainforest_room"),
+        ("Play Olive’s jungle sounds through the living room", "rainforest_room"),
+        ("Could you play jungle sounds for Olive on the living room speakers?", "rainforest_room"),
+        ("Play rain forest sounds for Olivia on Whole House", "rainforest"),
         ("Start the TV on the Steam Machine input", "Steam Machine"),
         ("Turn on the TV and then switch inputs to Steam Machine", "Steam Machine"),
         ("Start the TV and switch to the Apple TV", "Apple TV"),
@@ -42,6 +46,8 @@ async def check(hass):
     ]:
         result = recognize(phrase, intents)
         assert result and result.intent.name == expected, phrase
+    assert recognize("Play Olive's jungle sounds in the den", intents) is None
+    assert recognize("Don't play Olive's jungle sounds in the living room", intents) is None
     assert recognize("Switch to Steam Deck", intents) is None
     assert recognize("Turn off the kitchen TV", intents) is None
 

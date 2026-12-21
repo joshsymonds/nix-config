@@ -47,6 +47,8 @@ class AssembledR6(Assembly):
         def record(call):
             self.calls.append((call.service, call.data["entity_id"]))
 
+        self.hass.services.async_register("script", "olive_rainforest", run_script)
+        self.hass.services.async_register("music_assistant", "play_media", record)
         self.hass.services.async_register("script", "living_room_volume", run_script)
         self.hass.services.async_register("media_player", "volume_down", record)
 
@@ -93,6 +95,20 @@ class AssembledR6(Assembly):
         self.acknowledge()
         await self.stop()
         print("synthetic timer=1 room_music=1 unrelated=0 local dispatch=0 explicit miss dispatch=1")
+
+    async def test_assembled_rainforest_destination(self):
+        await self.install_media()
+        for phrase, player in [
+            ("Play Olive's Rainforest Mix from the living room.", "living_room_ma"),
+            ("Play Olive’s jungle sounds through the living room", "living_room_ma"),
+            ("Play Olive's rainforest music", "whole_house"),
+        ]:
+            self.calls.clear()
+            await self.wake()
+            await self.final(phrase)
+            self.assertEqual(self.calls, [("play_media", ["media_player." + player])], phrase)
+            self.assertEqual(self.effects["dispatch"], 0)
+            await self.stop()
 
     async def test_assembled_uncertain_effect_returns_to_assist(self):
         started = []

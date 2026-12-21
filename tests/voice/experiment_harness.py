@@ -40,6 +40,7 @@ CASES = {
     ),
     "deployment": (
         "test_both_selectors_require_local_intents_disabled",
+        "test_garage_requires_explicitly_hidden_cover_and_worker",
         "test_private_channel_independent_binding",
         "test_public_wire_and_phone_isolation",
         "test_permanent_control_and_generation_check",

@@ -25,15 +25,7 @@ in {
       owner = "joshsymonds";
       domain = "mentat";
       version = "0.1.0";
-      # Keep household names and speaker routing local to the pinned release.
-      src = pkgs.applyPatches {
-        name = "mentat-ha-playlists";
-        src = "${inputs.mentat}/ha";
-        patches = [../../../pkgs/voice-experiment/mentat-ha-playlists.patch];
-        postPatch = ''
-          cp ${../../../pkgs/voice-experiment/playlists.py} custom_components/mentat/playlists.py
-        '';
-      };
+      src = "${inputs.mentat}/ha";
     })
   ];
 

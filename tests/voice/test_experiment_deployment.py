@@ -351,7 +351,7 @@ class Deployment(unittest.TestCase):
 
             def rehearse(block):
                 # Run the published steps only against the synthetic profile.
-                block = block.replace("/nix/var/nix/gcroots/living-room-known-good", str(backup))
+                block = block.replace("/nix/var/nix/gcroots/living-room-known-good-model-led", str(backup))
                 block = block.replace("/nix/var/nix/profiles/system", str(system))
                 block = block.replace("/run/current-system", str(root / "running"))
                 self.assertNotIn("/nix/var", block)

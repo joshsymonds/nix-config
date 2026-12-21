@@ -1,9 +1,8 @@
-"""Exercise the installed Mentat endpoint with HA's actual English intents."""
+"""Exercise the installed Mentat endpoint with Home Assistant without interpreting speech."""
 from types import SimpleNamespace
-from uuid import uuid4
 from unittest.mock import AsyncMock, patch
 
-from custom_components.mentat import phone_intent, playlists
+from custom_components.mentat import entertainment, home_tools
 from homeassistant.core import callback
 from homeassistant.components.homeassistant import exposed_entities
 
@@ -12,7 +11,7 @@ from voice_adapter.ports import Local
 
 
 class PhoneAssist(RoutingTests):
-    async def test_registered_phone_uses_exposed_english_assist(self):
+    async def test_registered_phone_uses_structured_tools(self):
         # Reuse the satellite's in-memory HA registry and real default agent.
         await self.setup_lights()
         hass = self.hass
@@ -22,33 +21,38 @@ class PhoneAssist(RoutingTests):
         def record(call):
             calls.append((call.context.user_id, call.service, dict(call.data)))
 
-        for domain in ("homeassistant", "light"):
-            hass.services.async_register(domain, "turn_on", record)
-        user = SimpleNamespace(id="fixture-user")
-        call_id = uuid4().hex
-
-        async def ask(text):
-            return await phone_intent._handle(hass, user, text, call_id)
-
-        response = await ask("Turn on the reading lamp")
-        self.assertEqual(response["status"], "handled", response)
-        self.assertTrue(response["speech"])
-        self.assertEqual(calls, [(user.id, "turn_on", {"entity_id": "light.reading_lamp"})])
-        calls.clear()
-        response = await ask("Turn on the living room lights")
-        self.assertEqual(response["status"], "handled", response)
-        self.assertCountEqual([call[2]["entity_id"] for call in calls], ["light.reading_lamp", "light.desk_lamp"])
-        calls.clear()
-        exposed_entities.async_expose_entity(hass, "conversation", "light.reading_lamp", False)
-        for text in ("turn on the reading lamp", "start a timer for five minutes",
-                     "turn on the lights", "turn on the kitchen lights", "tell me a story"):
-            self.assertEqual(await ask(text), {"status": "unhandled"}, text)
+        hass.services.async_register("light", "turn_on", record)
+        user = SimpleNamespace(id="fixture-user", permissions=SimpleNamespace(check_entity=lambda *args: True))
+        devices = home_tools.HomeDevicesView()
+        for invalid in [
+            {"question": "Turn on the reading lamp"},
+            {"action": "on", "entities": ["cover.garage_door"]},
+            {"action": "on", "entities": ["light.reading_lamp", "light.unknown"]},
+        ]:
+            self.assertFalse((await devices.run(hass, user, invalid))["ok"])
         self.assertEqual(calls, [])
+        request = {"action": "on", "entities": ["light.reading_lamp"]}
+        self.assertTrue((await devices.run(hass, user, request))["ok"])
+        self.assertEqual(calls, [(user.id, "turn_on", {"entity_id": ["light.reading_lamp"]})])
+        exposed_entities.async_expose_entity(hass, "conversation", "light.reading_lamp", False)
+        self.assertFalse((await devices.run(hass, user, request))["ok"])
+        self.assertEqual(len(calls), 1)
+        from homeassistant.components.intent.const import TIMER_DATA
+        manager = hass.data[TIMER_DATA]
+        events = []
+        manager.register_handler(self.binding.device, lambda event, info: events.append(event))
+        room = home_tools.RoomTimerView()
+        hass.states.async_set(self.binding.satellite, "idle")
+        for action in [dict(operation="start", seconds=600), dict(operation="list"),
+                       dict(operation="update", seconds=540), dict(operation="cancel")]:
+            response = await room.run(hass, user, dict(satellite=self.binding.satellite, **action))
+            self.assertTrue(response["ok"], response)
+        self.assertEqual([event.value for event in events], ["started", "updated", "cancelled"])
+        self.assertFalse(manager.timers)
 
     async def test_playlist_speaker_and_phone(self):
         await self.setup_agent()
         hass = self.hass
-        self.addCleanup(playlists.register(hass))
         room = "media_player.living_room_ma"
         group = "media_player.whole_house"
         for player in [room, group]:
@@ -78,23 +82,20 @@ class PhoneAssist(RoutingTests):
             return [entry] if domain == "music_assistant" else original(domain)
 
         with patch.object(type(hass.config_entries), "async_loaded_entries", side_effect=entries):
-            for index, (text, expected) in enumerate([
-                ("Play Josh's Air Disco playlist through the living room.", room),
-                ("Play the Air Disco playlist on Whole House", group),
-                ("Play Josh’s Spotify playlist Air Disco in the living room", room),
-                ("Play Air Disco playlist", group),
-                ("Play my Air Disco playlist through the living room", None),
-                ("Play Justin's Air Disco playlist on Whole House", None),
-                ("Play the Air Disco playlist in the kitchen", None),
+            for index, (target, owner, expected) in enumerate([
+                ("living room", "josh", room), ("whole house", None, group),
+                ("whole house", "justin", None)
             ], 1):
-                expected_calls = [(expected, item.uri)] if expected else []
                 listing.reset_mock()
-                result = await self.submit(text, router=self.new_router())
+                result = await self.submit("Play the Air Disco playlist", router=self.new_router())
                 self.assertIs(result.status, Local.UNHANDLED)
                 self.assertEqual(self.io.effects["dispatch"], index)
                 listing.assert_not_called()
-                self.assertEqual(calls, [], text)
-                response = await phone_intent._handle(hass, user, text, uuid4().hex)
-                self.assertEqual(response["status"], "handled", text)
-                self.assertEqual(calls, expected_calls, text)
+                self.assertEqual(calls, [])
+                data = {"action": "playlist", "name": "Air Disco", "target": target}
+                if owner:
+                    data["owner"] = owner
+                response = await entertainment._handle(hass, user, data)
+                self.assertEqual(response["ok"], bool(expected), response)
+                self.assertEqual(calls, [(expected, item.uri)] if expected else [])
                 calls.clear()

@@ -37,8 +37,6 @@ in {
     chmod -R u+w src
     ln -s ${released.mentatd}/lib/mentat/{voice,node_modules,package.json} .
     patch --fuzz=0 -p1 < ${./mentat-house-channel.patch}
-    patch --fuzz=0 -p1 < ${./mentat-phone-playlists.patch}
-    patch --fuzz=0 -p1 < ${./mentat-wake-only.patch}
     ln -s ${python3}/bin/python3 "$out/python"
     ln -s ${released.mentatd}/bin/mentat-reminder "$out/bin/"
     printf '#!%s\nexec %s/node %s/mentat/src/main.ts "$@"\n' "$SHELL" "$out" "$out" > "$out/bin/voice-daemon-connector"

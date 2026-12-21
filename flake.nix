@@ -303,6 +303,13 @@
       flake = false;
     };
 
+    # The voice preflight and its disabled rollback generation require
+    # the exact 2.1.321 package. Pin just its source independently of Orrery.
+    mentat-claude = {
+      url = "github:joshsymonds/nix-config/888d6de734e104da2a60b40816260df0df753474";
+      flake = false;
+    };
+
     # Mentat — personal assistant daemon (Claude as the brain)
     mentat = {
       url = "github:joshsymonds/mentat";

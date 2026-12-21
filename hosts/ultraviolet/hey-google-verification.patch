@@ -369,7 +369,23 @@
  from homeassistant.const import MATCH_ALL, EntityStateAttribute
  from homeassistant.core import Context, HomeAssistant, callback
  from homeassistant.exceptions import HomeAssistantError, Unauthorized
-@@ -1335,6 +1336,19 @@
+@@ -675,6 +676,15 @@
+             self.host.hass, session
+         )
+
++        # Mentat owns the entire turn. The local intent preference alone
++        # does not suppress sentence triggers. Resolve the registered
++        # platform so renaming the entity cannot change this routing.
++        engine = self.host.pipeline.conversation_engine
++        if engine and (entry := er.async_get(self.host.hass).async_get(engine)):
++            if entry.platform == "mentat":
++                self._conversation_data.continue_conversation_agent = None
++                self._intent_agent_only = True
++
+         if self._conversation_data.continue_conversation_agent is not None:
+             agent_info = conversation.async_get_agent_info(
+                 self.host.hass, self._conversation_data.continue_conversation_agent
+@@ -1335,6 +1345,19 @@
              if (self.host.start_stage == PipelineStage.STT) and (
                  request.wake_word_phrase is not None
              ):

@@ -81,9 +81,11 @@ responses or billing details. No wake, playback or synthesis. Check the displaye
 against the reviewed release. Compare the actual firewall rules with the
 disabled snapshot and confirm only tailscale0 admits media. Check signaling
 on 127.0.0.1:7880 and the tailnet HTTPS front on 7443 without Funnel.
-Confirm both device selectors resolve to English, local handling first,
-and effective Mike Mills sEvGe9OwdHzYMnAxOHZM, including any per-pipeline
-override. A generation switch does not restore mutable HA settings.
+Confirm both device selectors use English Mentat pipelines with
+`prefer_local_intents: false` and effective Mike Mills sEvGe9OwdHzYMnAxOHZM,
+including any per-pipeline override. The patched Assist processor also
+bypasses sentence triggers for the registered Mentat platform.
+A generation switch does not restore mutable HA settings.
 Restore an unexpected override from the private backup before proceeding.
 Never change the global preferred pipeline.
 

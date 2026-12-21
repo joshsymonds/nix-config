@@ -129,7 +129,7 @@ def observe_ha(call, entries, allowed, enabled, observations=None):
             checks[f"english_{index+1}"] = (
                 selector["config_entry_id"] == esp["entry_id"]
                 and all(pipeline[k].split("-")[0] == "en" for k in ("language", "tts_language", "stt_language"))
-                and pipeline["prefer_local_intents"] is True and voice == VOICE
+                and pipeline.get("prefer_local_intents") is False and voice == VOICE
                 and agent["data"]["base_url"].rstrip("/") == "http://127.0.0.1:8484")
         return checks
 

@@ -34,7 +34,7 @@ Preserve all existing rollback roots and private backups.
    and ElevenLabs voice and, if needed, subscription metadata. It writes no observation and sends no
    audio. Check the printed revisions, switch state, backup, actual
    tailnet-only media and loopback signaling. Confirm both English Assist
-   selectors prefer local intents, use Mentat and ElevenLabs, and resolve
+   selectors disable local intents, use Mentat and ElevenLabs, and resolve
    to Mike Mills `sEvGe9OwdHzYMnAxOHZM`. Confirm the phone uses the same
    spoken style and voice. Budget one request per enabled speaker plus
    one for the phone. Require that many spare requests when concurrency
@@ -224,8 +224,10 @@ room, sole adapter peer, attributes and actual sender SID on every delivery.
 Keep HA Turn and context locally keyed by interaction and utterance.
 
 Send contiguous 16 kHz mono signed little-endian Mic frames of 80–320
-samples from the first approved sample. Return Final once. Decision carries
-Local and an optional local reply. Only UNHANDLED delegates. Match Allocated
+samples from the first approved sample. Return Final once. For every
+eligible utterance the adapter returns UNHANDLED with empty speech.
+The worker dispatches the original transcript to Mentat. An uncertain
+decision ends the interaction without retry. Match Allocated
 to the pending utterance, install its Response in HA and return Ack before
 output. Accept Cancel even before the first Speaker. Process cancellation
 independently of blocked writes, retire late frames and keep correction

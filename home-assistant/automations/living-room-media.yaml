@@ -20,8 +20,13 @@
     - trigger: conversation
       id: rainforest
       command:
-        - "[please] play (Olive's|Olives|Olivia's|Olivias) (rainforest|rain forest) (music|sounds|playlist) [on [the] whole house] [please]"
-        - "[please] play [the] (rainforest|rain forest) (music|sounds) for (Olive|Olivia) [please]"
+        - "[(can|could|would|will) you] [please] play [the] (Olive's|Olives|Olivia's|Olivias) (rainforest|rain forest|jungle) (music|sounds|playlist|mix) [(in|on|from|through) [the] whole house] [please]"
+        - "[(can|could|would|will) you] [please] play [the] (rainforest|rain forest|jungle) (music|sounds|playlist|mix) for (Olive|Olivia) [(in|on|from|through) [the] whole house] [please]"
+    - trigger: conversation
+      id: rainforest_room
+      command:
+        - "[(can|could|would|will) you] [please] play [the] (Olive's|Olives|Olivia's|Olivias) (rainforest|rain forest|jungle) (music|sounds|playlist|mix) (in|on|from|through) [the] living room [speaker[s]] [please]"
+        - "[(can|could|would|will) you] [please] play [the] (rainforest|rain forest|jungle) (music|sounds|playlist|mix) for (Olive|Olivia) (in|on|from|through) [the] living room [speaker[s]] [please]"
     - trigger: conversation
       id: Steam Machine
       command:
@@ -69,9 +74,11 @@
         named_room: "{{ 'living room' in (trigger.sentence.lower().split() | join(' ')) }}"
         origin: "{{ trigger.satellite_id or trigger.device_id }}"
     - choose:
-        - conditions: "{{ trigger.id == 'rainforest' }}"
+        - conditions: "{{ trigger.id in ['rainforest', 'rainforest_room'] }}"
           sequence:
             - action: script.olive_rainforest
+              data:
+                room_only: "{{ trigger.id == 'rainforest_room' }}"
         - conditions: >-
             {{ not named_room and (not origin or area_name(origin) != 'Living Room'
                or (trigger.device_id and area_name(trigger.device_id) != 'Living Room')) }}

@@ -58,7 +58,9 @@ Service calls end at synthetic handlers. R7 includes these cases.
 
 Repeat the whole command with the room name after clarification. The
 automation does not hold a pending action for a bare room name. The
-rainforest playlist keeps its existing Whole House destination.
+rainforest playlist defaults to Whole House. Requests for Olive’s jungle
+sounds or rainforest mix in, on, from or through the living room target
+only the living-room Music Assistant player, regardless of origin.
 
 ## Single-light follow-ups
 

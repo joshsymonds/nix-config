@@ -198,7 +198,20 @@ class Deployment(unittest.TestCase):
             "assist_pipeline/pipeline/list": dict(preferred_pipeline="p", pipelines=[pipeline, other]),
         }
 
+        for entity in ("cover.garage_door", "script.garage_phone_approval"):
+            api["config/entity_registry/list"].append(dict(
+                entity_id=entity, options={"conversation": {"should_expose": False}}))
         return api, entries, target, device, other, pipeline
+
+    def test_garage_requires_explicitly_hidden_cover_and_worker(self):
+        api, entries, target, *_ = self.registry_fixture()
+        def check():
+            return preflight.observe_ha(lambda kind, **kw: api[kind], entries, [target], False)
+        self.assertTrue(check()["garage_hidden"])
+        for item in api["config/entity_registry/list"][-2:]:
+            for options in ({}, {"conversation": {"should_expose": True}}):
+                with patch.dict(item, options=options):
+                    self.assertFalse(check()["garage_hidden"])
 
     def test_two_room_preflight_binds_each_registry_entry(self):
         api, entries, target, device, _, _ = self.registry_fixture()

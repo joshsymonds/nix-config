@@ -43,20 +43,19 @@ class AssembledR6(Assembly):
         def load(directory):
             return yaml.safe_load(Path(f"home-assistant/{directory}/living-room-media.yaml").read_text())
 
-        automation = next(a for a in load("automations") if a["id"] == "living_room_voice_media")
+        self.assertFalse(any(t.get("trigger") == "conversation"
+                             for a in load("automations") for t in a["triggers"]))
         scripts = load("scripts")
         self.triggers = []
         self.calls = []
 
+        # A competing sentence listener must never get the final transcript.
         async def action(variables):
             self.triggers.append(variables["trigger"])
-            sequence = SCRIPT_ENTITY_SCHEMA({"sequence": automation["actions"]})["sequence"]
-            return await Script(self.hass, sequence, "voice", "automation").async_run(
-                variables, self.turn.context)
 
-        for config in automation["triggers"]:
-            self.addCleanup(await trigger.async_attach_trigger(
-                self.hass, config, action, {"trigger_data": {"id": config["id"]}}))
+        self.addCleanup(await trigger.async_attach_trigger(
+            self.hass, {"trigger": "conversation", "command": ["turn down the music"]},
+            action, {"trigger_data": {"id": "sentinel"}}))
 
         async def run_script(call):
             sequence = SCRIPT_ENTITY_SCHEMA(scripts[call.service])["sequence"]

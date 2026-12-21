@@ -342,6 +342,34 @@ in
         pkg-config
         openssl
         openssl.dev
+        # Match the agy ACP build used for Orrery's trial. Drop this override
+        # when the main nixpkgs pin includes 1.5.21 or newer.
+        (
+          if lib.versionAtLeast antigravity-cli.version "1.5.21"
+          then antigravity-cli
+          else
+            antigravity-cli.overrideAttrs {
+              version = "1.5.21";
+              src = fetchurl {
+                url = "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.21-5949881047711744/linux-x64/cli_linux_x64.tar.gz";
+                hash = "sha512-+z9OTFXK9pj6htV8GOzyANDc/mdxh0AeF1VJD/WvUi+GTygbZqckeohRvo8MnX/2p+GUJ0exbfXlCFbfB4p4RA==";
+              };
+            }
+        )
+        # The main pin's Muse Code 1.4.14 doesn't expose ACP.
+        (
+          if lib.versionAtLeast muse-code.version "1.4.25"
+          then muse-code
+          else
+            muse-code.overrideAttrs {
+              version = "1.4.25";
+              src = fetchurl {
+                name = "muse-code-1.4.25-x86_64-linux";
+                url = "https://lookaside.facebook.com/lookaside/muse/download/?channel=muse&version=1.4.25-R9361.1&file=muse-x86-linux";
+                hash = "sha256-wbco+5cyUDxeGGnjrS8sm9tbJjj7TPOY1uLEaqbY+Uo=";
+              };
+            }
+        )
         (google-cloud-sdk.withExtraComponents [google-cloud-sdk.components.gke-gcloud-auth-plugin])
       ];
 

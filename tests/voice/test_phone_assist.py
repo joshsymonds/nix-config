@@ -1,6 +1,6 @@
 """Exercise the installed Mentat endpoint with Home Assistant without interpreting speech."""
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 from custom_components.mentat import entertainment, home_tools
 from homeassistant.core import callback
@@ -37,18 +37,38 @@ class PhoneAssist(RoutingTests):
         exposed_entities.async_expose_entity(hass, "conversation", "light.reading_lamp", False)
         self.assertFalse((await devices.run(hass, user, request))["ok"])
         self.assertEqual(len(calls), 1)
-        from homeassistant.components.intent.const import TIMER_DATA
-        manager = hass.data[TIMER_DATA]
-        events = []
-        manager.register_handler(self.binding.device, lambda event, info: events.append(event))
+        from homeassistant.components.assist_satellite.const import DATA_COMPONENT as SATELLITES
+        from homeassistant.components.esphome.assist_satellite import EsphomeAssistSatellite
+        from homeassistant.components.esphome.timer_list import EsphomeTimerList
+        from homeassistant.components.timer_list.const import DATA_COMPONENT as LISTS
+        from homeassistant.config_entries import ConfigEntryState
+
+        config, = hass.config_entries.async_entries("esphome")
+        config.state = ConfigEntryState.LOADED
+        mac = "00:00:00:00:00:01"
+        config.runtime_data = SimpleNamespace(available=True, client=Mock(),
+                                              device_info=SimpleNamespace(mac_address=mac))
+        self.entities.async_update_entity(self.binding.satellite, config_entry_id=config.entry_id)
+        target = self.entities.async_get_or_create("timer_list", "esphome", f"{mac}-timer_list",
+                                                   config_entry=config, device_id=self.binding.device)
+        satellite = EsphomeAssistSatellite(config)
+        satellite.hass, satellite.entity_id = hass, self.binding.satellite
+        timers = EsphomeTimerList(config.runtime_data, mac)
+        timers.hass, timers.entity_id = hass, target.entity_id
+        timers.async_write_ha_state = Mock()
+        await timers.async_added_to_hass()
+        hass.data[SATELLITES] = SimpleNamespace(get_entity={satellite.entity_id: satellite}.get)
+        hass.data[LISTS] = SimpleNamespace(get_entity={target.entity_id: timers}.get)
+        hass.states.async_set(target.entity_id, "0")
         room = home_tools.RoomTimerView()
         hass.states.async_set(self.binding.satellite, "idle")
         for action in [dict(operation="start", seconds=600), dict(operation="list"),
                        dict(operation="update", seconds=540), dict(operation="cancel")]:
             response = await room.run(hass, user, dict(satellite=self.binding.satellite, **action))
             self.assertTrue(response["ok"], response)
-        self.assertEqual([event.value for event in events], ["started", "updated", "cancelled"])
-        self.assertFalse(manager.timers)
+        events = config.runtime_data.client.send_voice_assistant_timer_event.call_args_list
+        self.assertEqual([call.args[0].name for call in events],
+                         ["VOICE_ASSISTANT_TIMER_" + event for event in ("STARTED", "UPDATED", "CANCELLED")])
 
     async def test_playlist_speaker_and_phone(self):
         await self.setup_agent()

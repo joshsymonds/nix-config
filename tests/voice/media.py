@@ -60,6 +60,7 @@ async def check(hass):
     ]
     hass.states.async_set(room, "paused")
     hass.states.async_set("media_player.gnomon", "playing")
+    hass.states.async_set("media_player.living_room", "playing")  # hidden duplicate
     assert not await run("living_room_volume", audio="music", direction="down", room_only=True)
     hass.states.async_set(denon, "on", {"source": "Apple TV", "volume_level": 0.60})
     assert await run("living_room_volume", audio="TV", direction="down") == [

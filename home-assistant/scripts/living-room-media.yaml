@@ -182,7 +182,7 @@ living_room_volume:
     - variables:
         avr: media_player.denon_avr_x1700h
         music: >-
-          {% set room = ['media_player.living_room_ma', 'media_player.living_room'] %}
+          {% set room = ['media_player.living_room_ma'] %}
           {% set players = room if room_only | default(false)
              else ['media_player.whole_house'] + room + ['media_player.gnomon'] %}
           {{ players | select('is_state', 'playing') | first | default('') }}

@@ -1,7 +1,8 @@
 """No hardware, account or network access."""
 import asyncio
+import json
 import unittest
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, call, patch
 import listener as m
 
 
@@ -20,6 +21,39 @@ phones = "alsa_output." + hs + "analog-stereo"
 
 
 class TestAudio(unittest.IsolatedAsyncioTestCase):
+    def test_alarm_uses_working_sink_independently_of_wake_pair(self):
+        desk = [node(cam, 1, muted=True), node(katana, 5)]
+        headset = [node(mic, 6, muted=True), node(phones, 7)]
+        for nodes, sink in [(desk, 5), (headset, 7), (desk + headset, 7),
+                            ([node(katana, 5)], 5), ([node(phones, 7)], 7),
+                            (desk + [node(phones, 7, muted=True)], 5)]:
+            self.assertIsNone(m.route(nodes))
+            self.assertEqual(m.alarm_sink(nodes), sink)
+
+    def test_alarm_rejects_unusable_or_unrelated_sinks(self):
+        soft = node(katana, 5)
+        soft["info"]["params"]["Props"][0]["softMute"] = True
+        failed = node(phones, 7)
+        failed["info"]["state"] = "error"
+        for output in [soft, failed, node(phones, 7, muted=True), node(katana, 5, level=0),
+                       node("alsa_output.pci-x.hdmi-stereo", 2), node(katana + ".monitor", 9)]:
+            self.assertIsNone(m.alarm_sink([output, node(mic, 6)]))
+
+    async def test_ring_chimes_four_times_with_muted_microphone(self):
+        timers = Mock()
+        timers.expire.side_effect = [["Tea"], asyncio.CancelledError]
+        graph = [node(cam, 1, muted=True), node(katana, 5)]
+        with (patch.object(m, "child") as child,
+              patch.object(asyncio, "create_subprocess_exec") as notify,
+              patch.object(asyncio, "sleep"), patch.object(m, "chime") as chime):
+            proc = child.return_value.__aenter__.return_value
+            proc.communicate.return_value = (json.dumps(graph), None)
+            proc.returncode = 0
+            with self.assertRaises(asyncio.CancelledError):
+                await m.ring(timers)
+            notify.assert_awaited_once()
+            self.assertEqual(chime.await_args_list, [call(5)] * 4)
+
     def test_only_real_working_pairs(self):
         base = [node(cam, 1), node("alsa_output.pci-x.hdmi-stereo", 2),
                 node("spotify-sink", 3), node("victory-silent", 4)]

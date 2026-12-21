@@ -1,7 +1,7 @@
 """Gnomon: local Hey Google detection and a verified Mentat voice session."""
 import asyncio
 import base64
-from datetime import datetime, timezone
+from datetime import datetime
 from collections import deque
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
@@ -38,7 +38,7 @@ class Route:
     headset: bool
 
 
-def route(nodes):
+def audio_devices(nodes):
     devices = {}
     for node in nodes:
         if node.get("type") != "PipeWire:Interface:Node":
@@ -60,6 +60,16 @@ def route(nodes):
                     v > 0 for v in audio.get("channelVolumes", [])
                 ):
                     devices[pattern] = serial
+    return devices
+
+
+def alarm_sink(nodes):
+    devices = audio_devices(nodes)
+    return devices.get(HEADPHONES) or devices.get(KATANA)
+
+
+def route(nodes):
+    devices = audio_devices(nodes)
     # Do not switch to a room microphone behind a muted headset.
     headset = HEADPHONES in devices or HEADSET_MIC in devices
     src, dst = (HEADSET_MIC, HEADPHONES) if headset else (C920, KATANA)
@@ -85,12 +95,12 @@ async def child(*argv, **kwargs):
                 await proc.wait()
 
 
-async def snapshot():
+async def snapshot(select=route):
     async with child("pw-dump", "-N", stdout=asyncio.subprocess.PIPE) as proc:
         output, _ = await asyncio.wait_for(proc.communicate(), 2)
         if proc.returncode:
             raise RuntimeError("PipeWire snapshot failed")
-        return route(json.loads(output))
+        return select(json.loads(output))
 
 
 def nodes_changed(delta, known):
@@ -219,10 +229,10 @@ def audio_command(record, serial, rate=16000):
             "--target", str(serial), "--properties", POLICY, "-")
 
 
-async def chime(pair):
+async def chime(sink):
     t = np.arange(2240) / 16000
     wave = (1800 * np.sin(2 * math.pi * 740 * t) * np.sin(math.pi * t / t[-1])**2)
-    async with child(*audio_command(False, pair.sink), stdin=asyncio.subprocess.PIPE) as p:
+    async with child(*audio_command(False, sink), stdin=asyncio.subprocess.PIPE) as p:
         await asyncio.wait_for(p.communicate(wave.astype("<i2").tobytes()), 1)
         if p.returncode:
             raise RuntimeError("no listening cue")
@@ -330,7 +340,7 @@ async def listen(pair):
                 token = await grant(pair, before + tail, quality(before))
                 if token and await snapshot() == pair:
                     print("Verified wake won", flush=True)
-                    await chime(pair)
+                    await chime(pair.sink)
                     await conversation(pair, mic, token, tail)
         except (OSError, TimeoutError, aiohttp.ClientError, asyncio.IncompleteReadError) as exc:
             print("Audio or service unavailable:", type(exc).__name__, flush=True)
@@ -358,9 +368,11 @@ async def timer_stream(timers):
                             raise ValueError("invalid channel")
                         result = {"id": cmd["id"], "status": "error", "detail": "invalid timer"}
                         try:
-                            if datetime.fromisoformat(cmd["expires_at"]) <= datetime.now(timezone.utc):
-                                raise ValueError("expired")
-                            result.update(status="ok", detail=json.dumps(timers.apply(cmd)))
+                            deadline = datetime.fromisoformat(cmd["expires_at"])
+                            if deadline.tzinfo is None:
+                                raise ValueError("missing time zone")
+                            timers_left = timers.apply(cmd, expires_at=deadline.timestamp())
+                            result.update(status="ok", detail=json.dumps(timers_left))
                         except (OSError, ValueError):
                             pass
                         async with client.post(SERVER + "/v1/desktop/timer-results", json=result,
@@ -383,9 +395,9 @@ async def ring(timers):
                 await asyncio.wait_for(proc.wait(), 3)
             for _ in range(4):
                 with suppress(OSError, TimeoutError, RuntimeError):
-                    pair = await snapshot()
-                    if pair:
-                        await chime(pair)
+                    sink = await snapshot(alarm_sink)
+                    if sink:
+                        await chime(sink)
                 await asyncio.sleep(0.35)
 
 

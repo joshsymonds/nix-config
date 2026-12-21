@@ -20,7 +20,7 @@ the first second per set and nine intact, once-correct replies. A miss is
 infinite. Sort all ten latencies per set and check the ninth against
 1,500,000 microseconds. An uncertainty interval straddling the threshold
 cannot prove a pass. Require no control cuts, safe handback and successful
-mute, local timer, music, restart, rollback, concurrent phone and simulated
+mute, Mentat timer and music requests, restart, rollback, concurrent phone and simulated
 second-room checks. Compare actual spoken phone and house short answers,
 corrections and refusals for effective voice and concise delivery without
 unsolicited filler. Use a correction already in the set for its spoken pair.

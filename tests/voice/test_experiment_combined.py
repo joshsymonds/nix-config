@@ -391,7 +391,11 @@ class Combined(ha.LivingRoom):
               "dispatches", kinds.count("dispatch"), "cancellations", kinds.count("cancel"))
 
     async def test_packaged_one_person_interruption(self):
-        command = await self.question("invent a fable")
+        started = Mock()
+        self.addCleanup(self.manager.register_handler(self.binding.device, started))
+        command = await self.question("set a timer for five minutes")
+        started.assert_not_called()
+        self.assertFalse(self.manager.timers)
         # The ESPHome API maps ANNOUNCING to PLAYING even before the GET.
         await self.replay(wire.MediaPlayerStateResponse(
             key=4, state=wire.MediaPlayerState.PLAYING, volume=.5))
@@ -611,8 +615,7 @@ class Combined(ha.LivingRoom):
             "mentat": dict(base_url="http://127.0.0.1:8484"), "elevenlabs": {},
         }.items()]
         entries[-1]["options"] = dict(voice=p.VOICE)
-        pipeline = dict(vars(self.pipeline), tts_language="en-US", stt_language="en",
-                        prefer_local_intents=True)
+        pipeline = dict(vars(self.pipeline), tts_language="en-US", stt_language="en")
         controls = [self.sat.entity_id, self.sat.get_pipeline_entity(0), self.sat.get_pipeline_entity(1)]
         registry = [dict(entity_id=k, unique_id=self.entities.async_get(k).unique_id,
                          config_entry_id="esphome", device_id=self.binding.device) for k in controls]
@@ -638,7 +641,7 @@ class Combined(ha.LivingRoom):
         self.assertEqual(observations[d.PRIMARY]["voice"], "sEvGe9OwdHzYMnAxOHZM")
         self.assertEqual(observations[d.PRIMARY]["device"], self.target)
         print("Synthetic packaged preflight", check, "English Assist selectors",
-              [self.hass.states.get(k).state for k in controls[1:]], "local-first Mike Mills", observations[d.PRIMARY]["voice"])
+              [self.hass.states.get(k).state for k in controls[1:]], "Mentat first, Mike Mills", observations[d.PRIMARY]["voice"])
         return observations
 
     async def test_running_default_allowlist_and_secrets(self):

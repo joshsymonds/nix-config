@@ -89,7 +89,8 @@ def selectors(sat):
             pipeline, = (p for p in assist_pipeline.async_get_pipelines(hass)
                          if p.name == state.state)
         require(pipeline.language.split("-")[0] == "en" and pipeline.stt_engine
-                and pipeline.tts_engine and pipeline.conversation_engine)
+                and pipeline.tts_engine and pipeline.conversation_engine
+                and pipeline.prefer_local_intents is False)
         selected.append((entity, pipeline.id))
     require(selected[0][0] != selected[1][0])
     return selected

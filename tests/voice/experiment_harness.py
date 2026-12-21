@@ -23,7 +23,7 @@ CASES = {
         "test_two_speakers_share_ha_and_teardown_independently",
         "test_single_owner_off_and_other_room",
         "test_rehearsal_before_verified_audio",
-        "test_button_mute_alarm_and_local_media",
+        "test_button_mute_alarm_and_mentat_dispatch",
         "test_expiry_loss_restart_and_next_verified_wake",
         "test_announcement_reported_as_playing",
         "test_immediate_opt_out_during_playback",
@@ -39,6 +39,7 @@ CASES = {
         "test_teardown_keeps_phone_independent",
     ),
     "deployment": (
+        "test_both_selectors_require_local_intents_disabled",
         "test_private_channel_independent_binding",
         "test_public_wire_and_phone_isolation",
         "test_permanent_control_and_generation_check",

@@ -41,39 +41,29 @@ These are separate tests. The combined playback and recovery exercise still
 uses one speaker. Real speech accuracy, simultaneous provider use and one
 physical action per shared wake need a separate room trial.
 
-## Room-aware media commands
+## Mentat routing and follow-ups
 
-Run `bash tests/voice/duplex-adapter-check R6` for local routing. It uses
-the pinned Home Assistant sentence matcher, registry and script engine.
-Service calls end at synthetic handlers. R7 includes these cases.
+Run `bash tests/voice/duplex-adapter-check R6` for offline routing. The
+adapter sends each verified final unchanged to the household worker with
+`Local.UNHANDLED` and an empty reply. Timer, light, TV, music and playlist
+requests all follow this path. The worker double counts one dispatch per
+turn. HA sentence triggers, native intents and service recorders stay idle.
+The separate `media.py` checks exercise HA media scripts in isolation.
 
-| Request | Origin | Expected result |
-| --- | --- | --- |
-| Turn off the TV | Living Room | Call the TV script once |
-| Turn off the TV | Kitchen or unknown | Ask for the room locally, without an action or Mentat dispatch |
-| Turn off the living room TV | Kitchen, after clarification | Call the TV script once, even if the final transcript repeats |
-| Turn down the music | Living Room | Keep existing group-first selection |
-| Turn down the living room music | Kitchen | Target only a playing living-room player |
-| Turn off the kitchen TV | Any | No match in the living-room automation |
+R6 plays a simulated response to “turn on the reading lamp” and checks that
+“Actually, set it to 30 percent.” reaches the same interaction as a second
+turn. Mentat resolves references and chooses tools. The adapter keeps the
+existing one-follow-up window, media ownership and dismissal checks.
+Repeated finals, stale bindings and expired windows cannot dispatch. A
+timeout after dispatch closes the session without a second attempt.
 
-Repeat the whole command with the room name after clarification. The
-automation does not hold a pending action for a bare room name. The
-rainforest playlist defaults to Whole House. Requests for Olive’s jungle
-sounds or rainforest mix in, on, from or through the living room target
-only the living-room Music Assistant player, regardless of origin.
-
-## Single-light follow-ups
-
-The adapter can resolve “turn it off” or “actually, set it to 30 percent”
-after one successful local light command. This works in English within
-the existing interaction and follow-up window. The next request consumes
-the reference, even when it changes the subject. An explicit name goes
-through the normal sentence and intent handlers.
-
-R6 checks for one service call with the original context. It also checks
-that multiple lights, a conflicting alias, a moved or replaced lamp,
-lost exposure and an unavailable lamp cause a clarification. A timeout
-after the service call closes the interaction without a retry.
+R5 checks verified wake and ordinary Assist after handback. Both Mentat
+selectors require `prefer_local_intents: false`. HA normally tries sentence
+triggers even with that preference disabled. The Assist patch selects
+agent-only processing by registered platform, including for renamed Mentat
+entities and stale continuations. Other agents keep HA's trigger behavior.
+R7 checks a timer request crossing the broker to the simulated daemon
+backend and verifies the two selectors independently.
 
 ## Offline memory baseline
 
@@ -432,10 +422,9 @@ name when prompted. A request without an owner needs one unique title.
 The default destination is Whole House. A named living room always uses
 the Music Assistant player there.
 
-The phone and the Assist trigger use the same lookup in the installed
-Mentat component. It checks visible Spotify library mappings and matches
-the entire normalized title. Each connected Spotify source needs its
+The R7 shared-speaker fixture checks dispatch to Mentat without a local
+playlist lookup or playback. The phone fixture checks visible Spotify
+library mappings and matches the entire normalized title. Each connected Spotify source needs its
 default “Spotify [First Last]” name or a label starting with the person's
 first name. Keep those names distinct. A playlist must have synced first.
-The R7 phone and satellite fixtures replace the playback service with a
-recorder and use a simulated library.
+Both fixtures use a simulated library and a playback recorder.

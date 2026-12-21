@@ -1,13 +1,11 @@
-"""One local decision per final, scoped to a single admitted interaction."""
+"""One dispatch decision per final, scoped to a single admitted interaction."""
 
 import asyncio
 from dataclasses import dataclass
 
-from homeassistant.components import conversation
-from homeassistant.helpers import chat_session, device_registry as dr, entity_registry as er
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from .followup import WINDOW_SECONDS, is_dismissal, media_player_active
-from .light_reference import LightReference, light_snapshot
 from .ports import Binding, Clock, Decision, Final, Limits, Local, Owner, Services, Turn
 
 
@@ -22,14 +20,13 @@ def _available(owner: Owner) -> bool:
 
 
 class HomeAssistantServices:
-    """Local HA processing with one transport/lifecycle owner per interaction."""
+    """Guard Mentat dispatch and handback for one admitted interaction."""
 
     def __init__(self, lifecycle: Services, clock: Clock):
         self.lifecycle = lifecycle
         self.clock = clock
         self._restored = False
         self._released = False
-        self._light: LightReference | None = None
 
     def owner(self, binding: Binding) -> Owner:
         return self.lifecycle.owner(binding)
@@ -46,7 +43,6 @@ class HomeAssistantServices:
         if self._released:
             return
         self._released = True
-        self._light = None
         try:
             await self.restore(binding, deadline)
         finally:
@@ -68,46 +64,11 @@ class HomeAssistantServices:
 
     async def local(self, binding: Binding, turn: Turn, final: Final,
                     deadline: float) -> Decision:
-        hass = binding.hass
+        # The worker holds the original Final. Only authorize dispatch here,
+        # including for corrections and contextual follow-ups.
         if not self._current(binding) or self.clock() >= deadline:
             return Decision(Local.UNCERTAIN)
-        agent = conversation.HOME_ASSISTANT_AGENT
-        request = conversation.ConversationInput(
-            text=final.text, context=turn.context, conversation_id=turn.conversation_id,
-            device_id=binding.device, satellite_id=binding.satellite,
-            language=turn.language, agent_id=agent,
-        )
-        with (
-            chat_session.async_get_chat_session(
-                hass, turn.conversation_id, context=turn.context
-            ) as session,
-            conversation.async_get_chat_log(hass, session, request) as log,
-        ):
-            light, self._light = self._light, None
-            speech = await conversation.async_handle_sentence_triggers(hass, request, log)
-            if speech is not None:
-                agent = "sentence_trigger"
-            elif light:
-                if not self._current(binding) or self.clock() >= deadline:
-                    return Decision(Local.UNCERTAIN)
-                speech = await light.followup(hass, request, final)
-            if speech is None:
-                if not self._current(binding) or self.clock() >= deadline:
-                    return Decision(Local.UNCERTAIN)
-                snapshot = light_snapshot(hass)
-                response = await conversation.async_handle_intents(hass, request, log)
-                if response is None:
-                    if not self._current(binding):
-                        return Decision(Local.UNCERTAIN)
-                    return Decision(Local.UNHANDLED)
-                self._light = LightReference.remember(snapshot, turn, final, response)
-                speech = response.speech.get("plain", {}).get("speech", "")
-            if not self._current(binding):
-                return Decision(Local.UNCERTAIN)
-            log.async_add_assistant_content_without_tools(
-                conversation.AssistantContent(agent_id=agent, content=speech)
-            )
-            return Decision(Local.HANDLED, speech)
+        return Decision(Local.UNHANDLED)
 
 
 class Routing:

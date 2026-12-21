@@ -1,4 +1,4 @@
-"""Exercise the packaged HA verifier and wake gate with synthetic events only."""
+"""Exercise the packaged HA verifier, wake gate and Mentat routing with synthetic events only."""
 
 import asyncio
 from functools import partial
@@ -13,16 +13,19 @@ from uuid import UUID
 import aiohttp
 from multidict import CIMultiDict
 
-from homeassistant.components import voice_support
+from homeassistant.components import conversation, voice_support
 from homeassistant.components.assist_pipeline.const import DATA_LAST_WAKE_UP
 from homeassistant.components.assist_pipeline.default_pipeline import (
     PipelineEventType,
     PipelineStage,
     _DefaultPipelineProcessor,
+    async_get_pipeline_conversation_data,
 )
 from homeassistant.components.assist_pipeline.error import DuplicateWakeUpDetectedError
 from homeassistant.components.assist_pipeline.run import PipelineRun
 from homeassistant.components.voice_support import client
+from homeassistant.core import Context
+from homeassistant.helpers import chat_session, entity_registry as er, intent
 
 ENV = "MENTAT_WAKE_KEY_FILE"
 SATELLITE = "assist_satellite.synthetic"
@@ -375,7 +378,61 @@ async def exercise(session, key_file):
         raise AssertionError("satellite cancellation was swallowed")
 
 
+async def check_mentat_routing():
+    """A renamed Mentat entity owns every turn, including a stale continuation."""
+    engine = "conversation.renamed_agent"
+    text = "  Turn down the Music!  "
+    for platform, prefer, previous in (
+        ("mentat", False, None), ("mentat", True, None),
+        ("mentat", False, conversation.HOME_ASSISTANT_AGENT), ("other", False, None),
+    ):
+        hass = Mock(data={})
+        hass.states.get.return_value = None
+        host = Mock(hass=hass, context=Context(), device_id="speaker", satellite_id=SATELLITE)
+        host.audio_settings.needs_processor = False
+        host.pipeline = SimpleNamespace(conversation_engine=engine, conversation_language="en",
+                                        prefer_local_intents=prefer)
+        processor = _DefaultPipelineProcessor(host)
+        session = Mock(conversation_id="shared-room")
+        data = async_get_pipeline_conversation_data(hass, session)
+        data.continue_conversation_agent = previous
+        response = intent.IntentResponse("en")
+        response.async_set_speech("Mentat reply")
+        result = conversation.ConversationResult(response=response, conversation_id=session.conversation_id)
+        registry = Mock()
+        registry.async_get.side_effect = {engine: SimpleNamespace(platform=platform)}.get
+        with (
+            patch.object(er, "async_get", return_value=registry),
+            patch.object(conversation, "async_get_agent_info",
+                         side_effect=lambda _, agent: SimpleNamespace(id=agent)),
+            patch.object(chat_session, "async_get_chat_session") as chat,
+            patch.object(conversation, "async_get_chat_log") as log,
+            patch.object(conversation, "async_handle_sentence_triggers",
+                         return_value=None if prefer else "Local") as triggers,
+            patch.object(conversation, "async_handle_intents") as intents,
+            patch.object(conversation, "async_converse", return_value=result) as converse,
+        ):
+            chat.return_value.__enter__.return_value = session
+            log.return_value.__enter__.return_value.content = [SimpleNamespace(role="user")]
+            await processor.prepare_recognize_intent(session)
+            speech, _ = await processor.recognize_intent(text, session.conversation_id, None)
+            intents.assert_not_called()
+            if platform == "mentat":
+                triggers.assert_not_called()
+                converse.assert_awaited_once_with(
+                    hass=hass, text=text, conversation_id=session.conversation_id,
+                    device_id=host.device_id, satellite_id=SATELLITE, context=host.context,
+                    language="en", agent_id=engine, extra_system_prompt=None,
+                )
+                assert speech == "Mentat reply" and data.continue_conversation_agent is None
+            else:
+                triggers.assert_awaited_once()
+                converse.assert_not_called()
+                assert speech == "Local"
+
+
 async def main():
+    await check_mentat_routing()
     with (
         TemporaryDirectory() as tmp,
         patch.dict(os.environ),

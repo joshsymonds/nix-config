@@ -1,4 +1,4 @@
-"""Installed adapter, HA satellite and local services on an in-memory wire."""
+"""Installed adapter, HA satellite and household worker on an in-memory wire."""
 
 import asyncio
 from dataclasses import replace
@@ -31,7 +31,7 @@ from homeassistant.components.http import KEY_HASS
 from homeassistant.components.voice_support import client as support_client
 import voice_adapter
 from voice_adapter import admission as ha
-from voice_adapter.ports import Cancel, Disabled, Final, HouseRooms, Limits, Owner, Speaker
+from voice_adapter.ports import Cancel, Disabled, Final, HouseRooms, Limits, Local, Owner, Speaker
 from voice_adapter.routing import HomeAssistantServices
 from voice_adapter.transport import DeviceProxy, DeviceSink
 
@@ -276,6 +276,16 @@ class AssembledR5(Assembly):
             self.assertEqual((f.sequence, f.sample_offset), (i, offset))
             offset += len(f.pcm_s16le)//2
         self.assertEqual(self.effects["mic_samples"], offset)
+        self.key = self.session.identity.interaction_id
+        self.io.decide.assert_not_awaited()
+        text = "Set a timer for five minutes."
+        await self.final(text)
+        self.io.decide.assert_awaited_once()
+        final, decision, _ = self.io.decide.await_args.args
+        self.assertEqual(final, Final(self.key, 0, text))
+        self.assertIs(decision.status, Local.UNHANDLED)
+        self.assertEqual(self.effects["dispatch"], 1)
+        self.assertIsNone(self.turn.context.user_id)
         await self.stop()
         self.arm()
         self.route.button(Owner.IDLE, intentional=True)

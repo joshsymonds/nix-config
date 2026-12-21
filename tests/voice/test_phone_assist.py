@@ -8,6 +8,7 @@ from homeassistant.core import callback
 from homeassistant.components.homeassistant import exposed_entities
 
 from test_adapter_routing import RoutingTests
+from voice_adapter.ports import Local
 
 
 class PhoneAssist(RoutingTests):
@@ -77,7 +78,7 @@ class PhoneAssist(RoutingTests):
             return [entry] if domain == "music_assistant" else original(domain)
 
         with patch.object(type(hass.config_entries), "async_loaded_entries", side_effect=entries):
-            for text, expected in [
+            for index, (text, expected) in enumerate([
                 ("Play Josh's Air Disco playlist through the living room.", room),
                 ("Play the Air Disco playlist on Whole House", group),
                 ("Play Josh’s Spotify playlist Air Disco in the living room", room),
@@ -85,14 +86,15 @@ class PhoneAssist(RoutingTests):
                 ("Play my Air Disco playlist through the living room", None),
                 ("Play Justin's Air Disco playlist on Whole House", None),
                 ("Play the Air Disco playlist in the kitchen", None),
-            ]:
+            ], 1):
                 expected_calls = [(expected, item.uri)] if expected else []
+                listing.reset_mock()
                 result = await self.submit(text, router=self.new_router())
-                self.assertTrue(result.reply, text)
-                self.assertEqual(calls, expected_calls, (text, result))
-                calls.clear()
+                self.assertIs(result.status, Local.UNHANDLED)
+                self.assertEqual(self.io.effects["dispatch"], index)
+                listing.assert_not_called()
+                self.assertEqual(calls, [], text)
                 response = await phone_intent._handle(hass, user, text, uuid4().hex)
                 self.assertEqual(response["status"], "handled", text)
                 self.assertEqual(calls, expected_calls, text)
                 calls.clear()
-            self.assertEqual(self.io.effects["dispatch"], 0)

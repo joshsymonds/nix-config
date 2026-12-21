@@ -178,7 +178,7 @@ class Deployment(unittest.TestCase):
         entries[-1]["options"] = {"voice": preflight.VOICE}
         pipeline = dict(name="English", id="p", tts_engine="tts.cloud", stt_engine="stt.cloud",
                         conversation_engine="conversation.agent", language="en",
-                        tts_language="en-US", stt_language="en", prefer_local_intents=True)
+                        tts_language="en-US", stt_language="en", prefer_local_intents=False)
         other = dict(pipeline, id="q", name="English 2")
         device = dict(id="d", config_entries=["esphome"], area_id="area",
                       sw_version="26.11.0-2 (ESPHome 2026.11.2)")
@@ -279,8 +279,6 @@ class Deployment(unittest.TestCase):
         api["get_states"].pop()
         other["tts_voice"] = "wrong"
         self.assertFalse(check()["english_2"])
-        pipeline["prefer_local_intents"] = False
-        self.assertFalse(check()["english_1"])
         api["config/device_registry/list"].append(dict(device, id="foreign"))
         with self.assertRaises(ValueError):
             check()
@@ -382,3 +380,22 @@ voice-deployment() { test "$1" = status; test "$(cat state)" = disabled; }
             self.assertEqual((root / "state").read_text().strip(), "disabled")
             manifest.write_text(json.dumps(dict(enable=True)))
             self.assertFalse(preflight.restorable(backup))
+
+
+class MentatSelectors(unittest.TestCase):
+    def test_both_selectors_require_local_intents_disabled(self):
+        api, entries, target, _, other, pipeline = Deployment.registry_fixture(self)
+
+        def check():
+            return preflight.observe_ha(lambda kind, **kw: api[kind], entries, [target], False)
+
+        self.assertTrue(all(check().values()))
+        for index, selected in enumerate((pipeline, other), 1):
+            with self.subTest(index=index, missing=True), patch.dict(selected):
+                del selected["prefer_local_intents"]
+                self.assertFalse(check()[f"english_{index}"])
+            for value in (True, None, 0, "false"):
+                with self.subTest(index=index, value=value), patch.dict(
+                    selected, prefer_local_intents=value
+                ):
+                    self.assertEqual([k for k, ok in check().items() if not ok], [f"english_{index}"])

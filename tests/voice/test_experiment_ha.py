@@ -78,7 +78,7 @@ class LivingRoom(Assembly):
                 "select", "esphome", f"{self.binding.mac}-{suffix}", device_id=self.binding.device)
             self.hass.states.async_set(selector.entity_id, "English")
         self.pipeline = NS(name="English", language="en", id="english", stt_engine="stt",
-                           tts_engine="tts", conversation_engine="conversation")
+                           tts_engine="tts", conversation_engine="conversation", prefer_local_intents=False)
         self.hass.data[KEY_ASSIST_PIPELINE] = NS(pipeline_store=NS(data={"english": self.pipeline}))
         self.enterContext(patch.object(assist_satellite.stt, "async_get_speech_to_text_engine", return_value=None))
         self.connect = Mock(side_effect=lambda c, g, clock, run: SessionPorts(g, self.io, self.io))
@@ -219,6 +219,10 @@ class LivingRoom(Assembly):
         self.connect.assert_not_called()
 
     async def test_rehearsal_before_verified_audio(self):
+        self.pipeline.prefer_local_intents = True
+        await self.control.on()
+        self.connect.assert_not_called()
+        self.pipeline.prefer_local_intents = False
         self.pipeline.language = "fr"
         await self.control.on()
         self.connect.assert_not_called()
@@ -242,7 +246,7 @@ class LivingRoom(Assembly):
         self.assertEqual(self.control.activity, Activity.LISTENING)
         self.assertEqual(b"".join(f.pcm_s16le for f in self.frames), WINDOW[1100 * 32:])
 
-    async def test_button_mute_alarm_and_local_media(self):
+    async def test_button_mute_alarm_and_mentat_dispatch(self):
         event = EventResponse(key=42, event_type="double_press")
         run = await self.enable()
         player = self.data.state[MediaPlayerEntityState]
@@ -259,25 +263,16 @@ class LivingRoom(Assembly):
         await self.replay(VoiceAssistantRequest(start=True))
         await self.audio(bytes(640))
         self.key = self.session.identity.interaction_id
-        timers = []
-        self.manager.register_handler(self.binding.device, lambda event, timer: timers.append(timer))
-        await self.final("set a timer for five minutes")
-        decision = self.io.decide.await_args.args[1]
-        self.assertIs(decision.status, Local.HANDLED)
-        self.assertTrue(decision.reply and self.session._window)
-        self.assertIs(timers[0].context, self.turn.context)
         await test_adapter_r6.AssembledR6.install_media(self)
-        room = "media_player.living_room_ma"
-        self.hass.states.async_set(room, "playing")
-        self.hass.states.async_set("media_player.kitchen_ma", "playing")
-        await self.final("turn down the music", 1)
-        run = self.control.run
-        if run:
-            await run.cleanup
-        self.assertEqual((self.calls, self.control.activity),
-                         ([("volume_down", [room])], Activity.OFF))
-        self.assertFalse(self.effects["dispatch"])
-        await self.enable()
+        texts = ["set a timer for five minutes", "turn down the music"]
+        for n, text in enumerate(texts):
+            await self.final(text, n)
+        self.assertEqual([(final.text, decision.status, decision.reply)
+                          for (final, decision, _), _ in self.io.decide.await_args_list],
+                         [(text, Local.UNHANDLED, "") for text in texts])
+        self.assertEqual(self.effects["dispatch"], 2)
+        self.assertFalse(self.manager.timers or self.calls or self.triggers)
+        self.assertEqual(self.effects["Cancel"], 1)
         self.hass.states.async_set(self.mute.entity_id, "on")
         await asyncio.sleep(0)
         self.assertFalse(self.route.active)

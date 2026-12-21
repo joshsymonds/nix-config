@@ -45,8 +45,8 @@ which still serves every unmatched URL. The private broker must return
 Hello and healthy, recovery-verified Health before silent arm and detach.
 The bridge receives the generation lifecycle with its HA-local turn.
 Its room supplies the session issuer via `room.rooms`; signing remains
-broker-side. The local decision includes reply text for speech over the
-same owned output. Missing bridge or broker leaves the experiment unavailable.
+broker-side. Mentat supplies speech over the same owned output. A missing
+bridge or broker leaves the experiment unavailable.
 Run `bash tests/voice/experiment-check ha` for simulated owner and handback
 checks. These do not establish physical playback or acoustic timing.
 
@@ -72,10 +72,15 @@ provides a valid boundary or a trusted intentional idle button starts
 capture. Alarm dismissal cannot authorize capture. Missing verification,
 stale ownership, mute and disconnect fail closed. Device playback uses
 response-specific revocation and a bounded echo reference. Unknown
-progress cannot establish an audible cutoff. Local sentence triggers and
-intents run first. Only an explicit miss delegates. Uncertain effects end
-the session without replay. A correction interrupts the current response.
-Local replies allow at most one follow-up within 45 seconds or the shorter
+progress cannot establish an audible cutoff.
+
+Every admitted final goes unchanged to Mentat, including timers, music,
+lights and contextual follow-ups. Only the model chooses a typed tool or
+an answer. The shared speaker establishes room context only. It cannot
+identify the person speaking. The adapter never runs HA sentence triggers,
+native intents or light pronoun resolution. Uncertain effects end the
+session without replay. A correction interrupts the current response.
+A spoken reply allows at most one follow-up within 45 seconds or the shorter
 idle limit (15 seconds by default). Dismissal and active area media block
 continued listening. Handback must release the armed subscription before
 the next ordinary verified Assist request.
@@ -103,9 +108,10 @@ Signatures live in ports.py and the four implementation modules.
   played_samples=None means unknown. Services reports media ownership
   separately so alarms and announcements can retain control.
 * Routing receives the HA context, conversation and language with a
-  numbered Final. Decision carries Local and optional speech. Only
-  UNHANDLED permits delegation. Follow-up returns an absolute expiry
-  or None.
+  numbered Final. A current, eligible turn returns Local.UNHANDLED with
+  empty speech so the worker dispatches its original Final exactly once.
+  Local.UNCERTAIN closes the interaction. Follow-up returns an absolute
+  expiry or None.
 * Session coordinates a local Room and Worker through generation-tagged
   Callbacks. Pass the original Grant and issuer registry to join.
   HouseRooms takes Unix seconds separately from the monotonic Clock used

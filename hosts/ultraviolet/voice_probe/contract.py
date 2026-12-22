@@ -24,7 +24,7 @@ class Target:
 
 
 EXPECTED = Target("living-room", "172.31.0.83", 6053, "ultraviolet",
-                  "172.31.0.200", "joshsymonds.voice-pe", "26.11.0-2")
+                  "172.31.0.200", "joshsymonds.voice-pe", "26.11.0-3")
 
 
 @dataclass(frozen=True)

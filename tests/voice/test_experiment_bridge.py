@@ -388,6 +388,15 @@ class Interaction(unittest.IsolatedAsyncioTestCase):
                          ("confirmed", 640, 640))
         self.command("final", [2, "follow up"])
         self.assertIn("follow up", (await self.expect("dispatch"))["request"]["text"])
+        self.followup.clear()
+        self.command("backend", dict(kind="text_delta", text="Again."))
+        self.command("backend", dict(kind="done", done=dict(
+            text="Again.", session_id="test", is_error=False, cost_usd=0, input_tokens=1,
+            output_tokens=1, cache_read_input_tokens=0, cache_creation_input_tokens=0)))
+        await asyncio.wait_for(self.followup.wait(), 2)
+        self.command("final", [3, "another turn"])
+        third = await asyncio.wait_for(self.expect("dispatch"), 2)
+        self.assertIn("another turn", third["request"]["text"])
 
     async def test_paced_credits_are_separate_from_playback_confirmation(self):
         await self.begin()

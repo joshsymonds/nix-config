@@ -10,7 +10,7 @@ arming. No room, speech provider session or timing record starts in standby.
 ## Deployment checks
 
 The normal nix-config lock pins Mentat
-`3a8e6778adb90379808e1b5f1df22083e06002b3` independently of Claude Code
+`a60151e3759946364b13821e9511abe2ba771c05` independently of Claude Code
 CLI 2.1.354. Both direct and gateway sessions must use `claude-opus-5-6`.
 Keep these pins through staging and rollback. Do not use a
 local Mentat checkout or override inputs. Run

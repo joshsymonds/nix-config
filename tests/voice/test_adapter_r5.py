@@ -253,7 +253,7 @@ class AssembledR5(Assembly):
         project = Path("pkgs/voice-pe-firmware/voice-pe.yaml").read_text()
         self.assertIn(f'    name: {DEVICE.project_name}\n    version: "{DEVICE.project_version}"', project)
         rev = json.loads(Path("flake.lock").read_text())["nodes"]["mentat"]["locked"]["rev"]
-        self.assertEqual(rev, "3a8e6778adb90379808e1b5f1df22083e06002b3")
+        self.assertEqual(rev, "a60151e3759946364b13821e9511abe2ba771c05")
         self.assertEqual((PACKAGE / "mentat-rev").read_text().strip(), rev)
         print("installed", PACKAGE, "HA", version("homeassistant"), "aioesphomeapi",
               version("aioesphomeapi"), f"device API {API.major}.{API.minor}",

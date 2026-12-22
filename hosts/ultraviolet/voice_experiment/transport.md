@@ -71,7 +71,7 @@ routing, output and handback.
 7. Complete ends production. HA drains earlier frames, ends the FLAC stream,
    waits for device idle and obtains sink bounds. Only a sink-confirmed
    count can establish played progress. HA echoes Complete only when
-   routing allows the single follow-up. The worker checks eligibility
+   routing allows a follow-up for that response. The worker checks eligibility
    before continuing. Unknown playout retires the rendered reply through
    interruption, preserving uncertainty. Otherwise HA tears down and
    hands back. EOF, loss, bad framing and timeouts fence the generation.

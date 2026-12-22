@@ -30,7 +30,7 @@ the existing encrypted backup and record fresh snapshots separately.
 
 ```bash
 set -eu
-good=/nix/var/nix/gcroots/living-room-known-good-3a8e677
+good=/nix/var/nix/gcroots/living-room-known-good-a60151e
 system=/nix/var/nix/profiles/system
 test "$(readlink -f "$system")" = "$(readlink -f /run/current-system)"
 test -r "$system/etc/living-room-voice/release.json"
@@ -138,7 +138,7 @@ following assumes a staged generation and the checked backup above.
 
 ```bash
 set -eu
-good=/nix/var/nix/gcroots/living-room-known-good-3a8e677
+good=/nix/var/nix/gcroots/living-room-known-good-a60151e
 system=/nix/var/nix/profiles/system
 systemctl stop voice-broker.service
 test -x "$good/bin/switch-to-configuration"

@@ -26,7 +26,6 @@ class Relay:
         self.pending = self.output = None
         self.used = set()
         self.unacked = set()
-        self.followed = False
         self.stopped = asyncio.Event()
 
     def attach(self, worker):
@@ -177,9 +176,7 @@ class Relay:
             elif event.response_id not in self.used:
                 raise PermissionError("foreign progress")
         elif type(event) is Complete and self.matches(event) and self.output.complete:
-            if self.followed:
-                raise PermissionError("second follow-up")
-            self.followed = True
+            # Each matched output authorizes one continuation and is consumed below.
             if self.output.terminal:
                 await self.worker.receive(observed, self.output.terminal)
             if not self.controller._awaiting_followup and self.worker._eligible(

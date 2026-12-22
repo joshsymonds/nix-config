@@ -233,7 +233,7 @@ released SHA and independently inventoried digest from
 [report.identify](../../hosts/ultraviolet/voice_probe/report.py) (SHA-256 of
 Python `json.dumps([entry_id, device_id, formatted_mac]).encode()` in HA
 registry order, lowercase colon MAC). Keep raw IDs private. Confirm HA
-2026.12.0, ESPHome 2026.11.2, API 1.19, joshsymonds.voice-pe 26.11.0-2
+2026.12.0, ESPHome 2026.11.2, API 1.19, joshsymonds.voice-pe 26.11.0-3
 and the verifier image below against inventory. See the
 [private report contract](../../hosts/ultraviolet/voice_probe/report.md).
 Here the coordinator retains Expected in a private file across machines.

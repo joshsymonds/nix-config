@@ -199,8 +199,15 @@ living_room_volume:
               data:
                 volume_level: >-
                   {{ clamp(state_attr(avr, 'volume_level') + (0.02 if direction == 'up' else -0.02), 0, 0.98) | round(2) }}
-        - conditions: "{{ audio == 'music' and music != '' }}"
+        - conditions: >-
+            {{ audio == 'music' and music != ''
+               and state_attr(music, 'volume_level') is number
+               and 0 <= state_attr(music, 'volume_level') <= 1 }}
           sequence:
-            - action: "media_player.volume_{{ direction }}"
+            # One absolute change avoids stacking relative steps on stale state.
+            - action: media_player.volume_set
               target:
                 entity_id: "{{ music }}"
+              data:
+                volume_level: >-
+                  {{ clamp(state_attr(music, 'volume_level') + (0.10 if direction == 'up' else -0.10), 0, 1) | round(3) }}

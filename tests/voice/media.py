@@ -47,17 +47,24 @@ async def check(hass):
         "media_type": "playlist", "enqueue": "replace",
     })]
     assert not await run("living_room_volume", audio="music", direction="up")
-    hass.states.async_set(room, "playing")
+    hass.states.async_set(room, "playing", {"volume_level": 0.33})
     assert await run("living_room_volume", audio="music", direction="down") == [
-        ("volume_down", {"entity_id": [room]})
+        ("volume_set", {"entity_id": [room], "volume_level": 0.23})
     ]
-    hass.states.async_set(group, "playing")
+    hass.states.async_set(group, "playing", {"volume_level": 0.6})
     assert await run("living_room_volume", audio="music", direction="up") == [
-        ("volume_up", {"entity_id": [group]})
+        ("volume_set", {"entity_id": [group], "volume_level": 0.7})
     ]
     assert await run("living_room_volume", audio="music", direction="up", room_only=True) == [
-        ("volume_up", {"entity_id": [room]})
+        ("volume_set", {"entity_id": [room], "volume_level": 0.43})
     ]
+    for level, direction, target in [(0.97, "up", 1), (0.04, "down", 0)]:
+        hass.states.async_set(room, "playing", {"volume_level": level})
+        assert await run("living_room_volume", audio="music", direction=direction, room_only=True) == [
+            ("volume_set", {"entity_id": [room], "volume_level": target})
+        ]
+    hass.states.async_set(room, "playing")
+    assert not await run("living_room_volume", audio="music", direction="up", room_only=True)
     hass.states.async_set(room, "paused")
     hass.states.async_set("media_player.gnomon", "playing")
     hass.states.async_set("media_player.living_room", "playing")  # hidden duplicate

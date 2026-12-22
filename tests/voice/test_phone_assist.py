@@ -73,16 +73,19 @@ class PhoneAssist(RoutingTests):
         hass = self.hass
         room = "media_player.living_room_ma"
         group = "media_player.whole_house"
-        for player in [room, group]:
+        receiver = "media_player.denon_avr_x1700h"
+        for player in [room, group, receiver]:
             self.entities.async_get_or_create("media_player", "music_assistant", player,
                                               suggested_object_id=player.split(".")[1])
             exposed_entities.async_expose_entity(hass, "conversation", player, True)
             hass.states.async_set(player, "idle")
+        hass.states.async_set(receiver, "on", {"source": "WiiM"})
         calls = []
 
         @callback
         def record(call):
             calls.append((call.data["entity_id"], call.data["media_id"]))
+            hass.states.async_set(call.data["entity_id"], "playing", {"media_content_id": "track:1"})
 
         hass.services.async_register("music_assistant", "play_media", record)
         source = SimpleNamespace(domain="spotify", available=True, name="Spotify [Josh Example]",

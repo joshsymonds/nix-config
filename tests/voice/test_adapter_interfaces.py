@@ -37,7 +37,7 @@ class Interfaces(unittest.TestCase):
         self.assertIn("hey_google_verified", WakeWordAccepted.__annotations__)
         self.assertEqual((API.major, API.minor), (1, 19))
         self.assertEqual(DEVICE.esphome_version, "2026.11.2")
-        self.assertEqual(DEVICE.project_version, "26.11.0-2")
+        self.assertEqual(DEVICE.project_version, "26.11.0-3")
         self.assertTrue(REQUEST.start and AUDIO.data)
         self.assertIs(ports.HouseRooms, house_rooms.HouseRooms)
         self.assertIs(ports.Final, house_responses.Final)

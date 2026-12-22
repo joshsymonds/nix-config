@@ -53,7 +53,7 @@ Preserve all existing rollback roots and private backups.
 3. Switch to the tested Ultraviolet configuration. Keep the UI off.
    Check the automatic preflight and compare the actual settings with
    the backup. Require exact inventory agreement, HA 2026.12.0,
-   ESPHome 2026.11.2, project 26.11.0-2, API 1.19, verified Hey Google,
+   ESPHome 2026.11.2, project 26.11.0-3, API 1.19, verified Hey Google,
    both private sockets, idle, no capture and verified handback. Confirm
    the switch and indicator below are off. Do not flash firmware, run the
    legacy probe, wake a speaker or change global Assist routing.

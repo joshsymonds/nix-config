@@ -1,0 +1,62 @@
+--- a/home-assistant-voice.yaml
++++ b/home-assistant-voice.yaml
+@@ -1612,4 +1612,9 @@
+       - id: announcement_mixing_input
+         timeout: never
++      # A cue must not take over the media player or appear to HA as a
++      # competing announcement. Mix a single short PCM tone directly.
++      - id: verified_wake_input
++        buffer_duration: 180ms
++        timeout: 250ms
+       - id: media_mixing_input
+         timeout: never
+@@ -1722,5 +1727,5 @@
+       - mixer_speaker.apply_ducking:
+           id: media_mixing_input
+-          decibel_reduction: 20
++          decibel_reduction: !lambda "return id(va).is_running() && !id(timer_ringing).state ? 5 : 20;"
+           duration: 0.0s
+     on_state:
+@@ -1919,5 +1924,5 @@
+           - mixer_speaker.apply_ducking:
+               id: media_mixing_input
+-              decibel_reduction: 20  # Number of dB quieter; higher implies more quiet, 0 implies full volume
++              decibel_reduction: 5  # Number of dB quieter; higher implies more quiet, 0 implies full volume
+               duration: 0.0s         # The duration of the transition (default is no transition)
+   on_wake_word_detected:
+@@ -1931,6 +1936,34 @@
+           - mixer_speaker.apply_ducking:
+               id: media_mixing_input
+-              decibel_reduction: 20
++              decibel_reduction: 5
+               duration: 0.0s
++          # Only the accepted WAKE_WORD_END event reaches this callback.
++          # STT_START can also mean a follow-up and must stay quiet.
++          - if:
++              condition:
++                lambda: |-
++                  return !id(master_mute_switch).state && !id(timer_ringing).state &&
++                         !id(external_media_player).is_muted() && id(external_media_player).volume > 0;
++              then:
++                - lambda: |-
++                    id(verified_wake_input).set_audio_stream_info(audio::AudioStreamInfo(16, 1, 48000));
++                    id(verified_wake_input).start();
++                - wait_until:
++                    condition:
++                      lambda: return id(verified_wake_input).is_running();
++                    timeout: 120ms
++                - lambda: |-
++                    auto *cue = id(verified_wake_input);
++                    if (!cue->is_running() || !id(va).is_running() || id(master_mute_switch).state ||
++                        id(timer_ringing).state || id(external_media_player).is_muted() ||
++                        id(external_media_player).volume <= 0) return;
++                    constexpr int count = 6720;  // 140 ms at 48 kHz
++                    std::vector<int16_t> samples(count);
++                    for (int i = 0; i < count; ++i) {
++                      const float envelope = sinf(3.14159265f * i / (count - 1));
++                      samples[i] = int16_t(5200 * envelope * envelope * sinf(6.28318531f * 740 * i / 48000));
++                    }
++                    cue->play(reinterpret_cast<const uint8_t *>(samples.data()), count * sizeof(int16_t));
++                    cue->finish();
+   on_wake_word_rejected:
+     - lambda: id(voice_assistant_phase) = ${voice_assist_idle_phase_id};

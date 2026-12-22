@@ -1,9 +1,9 @@
 {
-  "source": "Offline aioesphomeapi 46.33.0 message replay, Voice PE 26.11.0-2 fields. Identifiers and audio replaced. No hardware observation.",
+  "source": "Offline aioesphomeapi 46.33.0 message replay, Voice PE 26.11.0-2 fields with synthetic 26.11.0-3 project version. Identifiers and audio replaced. No hardware observation.",
   "device": {
     "mac_address": "02:00:00:00:00:01",
     "project_name": "joshsymonds.voice-pe",
-    "project_version": "26.11.0-2",
+    "project_version": "26.11.0-3",
     "esphome_version": "2026.11.2",
     "voice_assistant_feature_flags": 253
   },

@@ -82,7 +82,7 @@ def observe_ha(call, entries, allowed, enabled, observations=None):
                           and bool(device["area_id"]) and sat.get("area_id") in (None, device["area_id"])
                           and esp["entry_id"] == sat["config_entry_id"] in live
                           and esp["data"]["port"] == 6053 and bool(esp["data"]["noise_psk"])),
-            "firmware": device["sw_version"] == "26.11.0-2 (ESPHome 2026.11.2)",
+            "firmware": device["sw_version"] == "26.11.0-3 (ESPHome 2026.11.2)",
             "ha": version == "2026.12.0",
             "verifier": (support["entry_id"] in live and support["data"]["host"] == "127.0.0.1"
                          and support["data"]["port"] == 10900 and "hey_google" in wake["active_wake_words"]),
@@ -443,7 +443,7 @@ def publish(release, observations):
         target = targets.pop(values["device"]["satellite"])
         expected[key] = projection(
             diagnostics, release, Path(release["phone"]).parent / "spoken-style.txt",
-            device=target, firmware="2026.11.2", project="26.11.0-2",
+            device=target, firmware="2026.11.2", project="26.11.0-3",
             ha="2026.12.0", api="1.19", voice=VOICE)
         observed[key] = projection(
             diagnostics, active, Path(active["packages"][2]) / "voice/spoken-style.txt", **values)

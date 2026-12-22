@@ -93,6 +93,34 @@ class TestAudio(unittest.IsolatedAsyncioTestCase):
         await m.supervise(routes(), listen)
         self.assertEqual(events, [("open",1), ("closed",1), ("open",6), ("closed",6)])
 
+    async def test_duck_music_only_on_the_winning_output(self):
+        stream = node("music", 7)
+        stream["info"]["state"] = "running"
+        stream["info"]["props"].update({"media.class": "Stream/Output/Audio", "media.role": "Music"})
+        link = {"type": "PipeWire:Interface:Link",
+                "info": {"input-node-id": 8, "output-node-id": 10}}
+        graph = [node(katana, 5), stream, link]
+        self.assertFalse(m.music_streams(graph, 9))
+        async def snapshot(select):
+            return select(graph)
+        levels = stream["info"]["params"]["Props"][0]
+        async def update(key, values):
+            self.assertEqual(key, 10)
+            levels["channelVolumes"] = list(values)
+        with (patch.object(m, "snapshot", snapshot),
+              patch.object(m, "set_levels", side_effect=update) as write):
+            async with m.duck_music(5):
+                self.assertAlmostEqual(levels["channelVolumes"][0], .32)
+            self.assertEqual(levels["channelVolumes"], [.5])
+            async with m.duck_music(5):
+                levels["channelVolumes"] = [.72]
+            self.assertEqual(levels["channelVolumes"], [.72])
+            async with m.duck_music(5):
+                stream["info"]["props"]["object.serial"] = 9
+            self.assertEqual(write.await_count, 4)
+            stream["info"]["props"]["media.role"] = "Communication"
+            self.assertFalse(m.music_streams(graph, 5))
+
     async def test_verification_and_one_use_grant(self):
         pair = m.Route(1, 5, False)
         pcm = bytes(99200)

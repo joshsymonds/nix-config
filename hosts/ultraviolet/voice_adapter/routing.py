@@ -1,12 +1,17 @@
 """One dispatch decision per final, scoped to a single admitted interaction."""
 
 import asyncio
+import logging
 from dataclasses import dataclass
 
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from .followup import WINDOW_SECONDS, is_dismissal, media_player_active
 from .ports import Binding, Clock, Decision, Final, Limits, Local, Owner, Services, Turn
+
+
+_MUSIC = "media_player.living_room_ma"
+_LOG = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -27,6 +32,7 @@ class HomeAssistantServices:
         self.clock = clock
         self._restored = False
         self._released = False
+        self._duck = None
 
     def owner(self, binding: Binding) -> Owner:
         return self.lifecycle.owner(binding)
@@ -44,6 +50,7 @@ class HomeAssistantServices:
             return
         self._released = True
         try:
+            await self.finish_listening(binding)
             await self.restore(binding, deadline)
         finally:
             await self.lifecycle.handback(binding, deadline)
@@ -55,17 +62,67 @@ class HomeAssistantServices:
                 and er.async_get_effective_area_id(binding.hass, entry) == binding.area
                 and _available(self.owner(binding)))
 
+    def music(self, binding):
+        hass = binding.hass
+        entry = er.async_get(hass).async_get(_MUSIC)
+        if (entry and not entry.disabled and entry.platform == "music_assistant"
+                and er.async_get_effective_area_id(hass, entry) == binding.area
+                and hass.states.is_state(_MUSIC, "playing")):
+            return hass.states.get(_MUSIC)
+        return None
+
+    async def _set_volume(self, hass, level):
+        try:
+            async with asyncio.timeout(.65):
+                await hass.services.async_call("media_player", "volume_set", {
+                    "entity_id": _MUSIC, "volume_level": level,
+                }, blocking=True)
+        except Exception:
+            _LOG.warning("Temporary music adjustment unavailable")
+
+    def listening(self, binding):
+        # Never change the whole-house group, TV, receiver, or a muted player.
+        player = self.music(binding)
+        if (not player or self._duck or not self._current(binding)
+                or player.attributes.get("is_volume_muted") is not False):
+            return
+        level = player.attributes.get("volume_level")
+        if type(level) not in (int, float) or not .06 <= level <= 1:
+            return
+        lowered = round(level * .8, 2)
+        task = binding.hass.async_create_task(self._set_volume(binding.hass, lowered))
+        self._duck = level, lowered, task
+
+    async def finish_listening(self, binding):
+        # Finish restoration before dispatching a volume command so the model
+        # adjusts the user's normal level. A manual change always wins.
+        if self._duck is None:
+            return
+        original, lowered, task = self._duck
+        await asyncio.shield(task)
+        if self._duck is None:
+            return
+        self._duck = None
+        player = self.music(binding)
+        if (player and player.attributes.get("volume_level") == lowered
+                and player.attributes.get("is_volume_muted") is False):
+            await self._set_volume(binding.hass, original)
+
     def area_busy(self, binding: Binding) -> bool:
         hass = binding.hass
+        music = self.music(binding)
+        entries = er.async_get(hass).entities.values()
         return not self._current(binding) or media_player_active(
             _Satellite(binding.device, binding.area),
-            er.async_get(hass).entities.values(), dr.async_get(hass), hass.states.get,
+            (e for e in entries if not music or e.entity_id != _MUSIC),
+            dr.async_get(hass), hass.states.get,
         )
 
     async def local(self, binding: Binding, turn: Turn, final: Final,
                     deadline: float) -> Decision:
         # The worker holds the original Final. Only authorize dispatch here,
         # including for corrections and contextual follow-ups.
+        await self.finish_listening(binding)
         if not self._current(binding) or self.clock() >= deadline:
             return Decision(Local.UNCERTAIN)
         return Decision(Local.UNHANDLED)
@@ -80,7 +137,6 @@ class Routing:
         self._active: Final | None = None
         self._conversation: str | None = None
         self._expiry: float | None = None
-        self._continued = False
         self._pending = False
         self._closed = False
 
@@ -102,25 +158,23 @@ class Routing:
         ):
             return uncertain
         now = self.clock()
-        if self._expiry is not None:
-            deadline = min(deadline, self._expiry)
-        if self._pending or not now < deadline:
+        if (self._pending or not now < deadline
+                or (self._expiry is not None and now >= self._expiry)):
             self._closed = True
             return uncertain
 
         # Before speech completion a newer final replaces the current turn.
-        # Once the window opens it instead consumes the only follow-up.
+        # Only a newer final may consume the window. Noise cannot renew it.
         self._active = final
         self._conversation = turn.conversation_id
         self._pending = True
         try:
             owner = self.services.owner(self.binding)
             if (not _available(owner)
-                    or (self._continued and owner is not Owner.RESPONSE)
                     or (self._expiry is not None and self.services.area_busy(self.binding))):
                 self._closed = True
                 return uncertain
-            self._continued = self._expiry is not None
+            self._expiry = None
             async with asyncio.timeout(deadline - now) as timeout:
                 result = await self.services.local(self.binding, turn, final, deadline)
             if (self._closed or timeout.expired() or self.clock() >= deadline
@@ -145,18 +199,21 @@ class Routing:
         if (self._closed or self._pending or not self._active
                 or generation != self.binding.generation):
             return None
-        if self._expiry is not None and not self._continued:
+        if self._expiry is not None:
             return None
         self._closed = True
         now = self.clock()
         expiry = min(deadline, now + self.window)
-        if (self._continued or not now < expiry or not reply.strip()
+        if (not now < expiry or not reply.strip()
                 or is_dismissal(self._active.text)):
             return None
         try:
             if (not _available(self.services.owner(self.binding))
                     or self.services.area_busy(self.binding)):
                 return None
+            if isinstance(self.services, HomeAssistantServices) and self.services.music(self.binding):
+                expiry = min(expiry, now + 8)
+                self.services.listening(self.binding)
         except Exception:
             # A registry or transport failure cannot authorize more audio.
             return None

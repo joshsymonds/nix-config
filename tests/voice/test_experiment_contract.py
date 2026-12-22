@@ -122,7 +122,7 @@ assert.throws(() => bootstrap(frame, {...binding, generation: 2}), /bootstrap/);
 
     def test_report_schema_rejects_private_fields(self):
         deployment = r.Deployment(1, "a"*40, "b"*40, *["c"*64]*4, "2026.11.2",
-                                  "26.11.0-2", "2026.12.0", "1.19", "sEvGe9OwdHzYMnAxOHZM", False)
+                                  "26.11.0-3", "2026.12.0", "1.19", "sEvGe9OwdHzYMnAxOHZM", False)
         timing = r.Timing(1, onset=r.Measurement(100, "synthetic", 1, None))
         trial = r.Attempt(1, 10, 20, deployment, "simulated", "house", "quiet",
                           "control", "pending", (timing,), feedback=("late-stop",))

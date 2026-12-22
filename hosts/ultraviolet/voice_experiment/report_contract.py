@@ -24,7 +24,7 @@ class Deployment:
     endpoint_digest: str
     style_digest: str
     firmware: Literal["2026.11.2"]
-    project: Literal["26.11.0-2"]
+    project: Literal["26.11.0-3"]
     ha: Literal["2026.12.0"]
     api: Literal["1.19"]
     voice: Literal["sEvGe9OwdHzYMnAxOHZM"]

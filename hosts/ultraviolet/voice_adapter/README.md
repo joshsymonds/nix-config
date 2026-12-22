@@ -52,7 +52,7 @@ checks. These do not establish physical playback or acoustic timing.
 
 ## Integration assumptions
 
-The offline target is the living room Voice PE 26.11.0-2 running ESPHome
+The offline target is the living room Voice PE 26.11.0-3 running ESPHome
 2026.11.2 with API 1.19, aioesphomeapi 46.33.0 and patched HA 2026.12.0.
 The package records the flake.lock Mentat revision in mentat-rev.
 Use HA's encrypted client and existing subscription. With explicit opt-in,
@@ -80,9 +80,12 @@ an answer. The shared speaker establishes room context only. It cannot
 identify the person speaking. The adapter never runs HA sentence triggers,
 native intents or light pronoun resolution. Uncertain effects end the
 session without replay. A correction interrupts the current response.
-A spoken reply allows at most one follow-up within 45 seconds or the shorter
-idle limit (15 seconds by default). Dismissal and active area media block
-continued listening. Handback must release the armed subscription before
+Each completed spoken reply opens a fresh window up to the idle limit
+(15 seconds by default, at most 45). The living room Music Assistant player
+can keep playing with an eight-second window. During listening its volume
+is temporarily reduced by one fifth and restored before dispatch or on
+teardown if still at the reduced setting. Dismissals and other active media
+in the room block continued listening. Handback must release the armed subscription before
 the next ordinary verified Assist request.
 
 The tests simulate the endpoint, service boundaries, room and worker.

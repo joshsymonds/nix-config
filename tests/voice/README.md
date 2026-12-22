@@ -53,7 +53,7 @@ The separate `media.py` checks exercise HA media scripts in isolation.
 R6 plays a simulated response to “turn on the reading lamp” and checks that
 “Actually, set it to 30 percent.” reaches the same interaction as a second
 turn. Mentat resolves references and chooses tools. The adapter keeps the
-existing one-follow-up window, media ownership and dismissal checks.
+renewable follow-up windows, media ownership and dismissal checks.
 Repeated finals, stale bindings and expired windows cannot dispatch. A
 timeout after dispatch closes the session without a second attempt.
 

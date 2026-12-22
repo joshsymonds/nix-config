@@ -181,7 +181,7 @@ class Deployment(unittest.TestCase):
                         tts_language="en-US", stt_language="en", prefer_local_intents=False)
         other = dict(pipeline, id="q", name="English 2")
         device = dict(id="d", config_entries=["esphome"], area_id="area",
-                      sw_version="26.11.0-2 (ESPHome 2026.11.2)")
+                      sw_version="26.11.0-3 (ESPHome 2026.11.2)")
         states = {sat: "idle", "select.a": "preferred", "select.b": "English 2"}
         api = {
             "config/area_registry/list": [dict(area_id="area", name="Living Room")],

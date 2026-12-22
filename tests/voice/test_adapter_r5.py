@@ -249,7 +249,7 @@ class AssembledR5(Assembly):
             self.assertTrue(Path(inspect.getfile(cls)).resolve().is_relative_to(SITE))
         self.assertEqual((version("homeassistant"), version("aioesphomeapi"),
                           API.major, API.minor, DEVICE.esphome_version, DEVICE.project_version),
-                         ("2026.12.0", "46.33.0", 1, 19, "2026.11.2", "26.11.0-2"))
+                         ("2026.12.0", "46.33.0", 1, 19, "2026.11.2", "26.11.0-3"))
         project = Path("pkgs/voice-pe-firmware/voice-pe.yaml").read_text()
         self.assertIn(f'    name: {DEVICE.project_name}\n    version: "{DEVICE.project_version}"', project)
         rev = json.loads(Path("flake.lock").read_text())["nodes"]["mentat"]["locked"]["rev"]

@@ -54,6 +54,7 @@
     cp ${firmwareSrc}/home-assistant-voice.yaml $out/
     chmod u+w $out/home-assistant-voice.yaml
     patch -d "$out" -p1 --fuzz=0 < ${./quiet-wake.patch}
+    patch -d "$out" -p1 --fuzz=0 < ${./verified-cue.patch}
     substituteInPlace $out/home-assistant-voice.yaml --replace-fail \
       '  - source:
           type: git

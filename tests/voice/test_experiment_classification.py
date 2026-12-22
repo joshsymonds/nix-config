@@ -22,7 +22,7 @@ class Classification(unittest.TestCase):
         self.deployment = d.deployment(
             "a"*40, "b"*40, config=dict(enabled=True), device=vars(self.binding),
             endpoints=dict(house=True), style=dict(short=True), firmware="2026.11.2",
-            project="26.11.0-2", ha="2026.12.0", api="1.19", voice="sEvGe9OwdHzYMnAxOHZM")
+            project="26.11.0-3", ha="2026.12.0", api="1.19", voice="sEvGe9OwdHzYMnAxOHZM")
         d.REVISIONS.write_text("a"*40 + "\n" + "b"*40)
         d.READY.write_text(json.dumps([str(root.resolve()), {d.PRIMARY: asdict(self.deployment)}]))
 
@@ -45,7 +45,7 @@ class Classification(unittest.TestCase):
         other = d.deployment(
             "a"*40, "b"*40, config=dict(enabled=True), device=vars(kitchen),
             endpoints=dict(house=True), style=dict(short=True), firmware="2026.11.2",
-            project="26.11.0-2", ha="2026.12.0", api="1.19", voice="sEvGe9OwdHzYMnAxOHZM")
+            project="26.11.0-3", ha="2026.12.0", api="1.19", voice="sEvGe9OwdHzYMnAxOHZM")
         observed = {d.PRIMARY: self.deployment, "kitchen": other}
         d.publish(observed, observed)
         private = d.read_private

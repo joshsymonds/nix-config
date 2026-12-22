@@ -154,7 +154,7 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(router.followup(1, "Done", 100), 45)
                 self.assertIs((await self.submit(text, 1, router)).status, Local.UNHANDLED)
                 self.assertIs((await self.submit(text, 1, router)).status, Local.UNCERTAIN)
-                self.assertIsNone(router.followup(1, "Done", 100))
+                self.assertEqual(router.followup(1, "Done", 100), 45)
         self.assertEqual(calls, [])
         self.assertEqual(self.io.effects["dispatch"], 8)
 
@@ -175,7 +175,7 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
                       Local.UNCERTAIN)
         self.assertEqual(self.io.effects["dispatch"], 1)
 
-    async def test_correction_and_single_followup_deadline(self):
+    async def test_correction_and_renewed_followup_deadline(self):
         for idle, limit, expected in ((90, 99, 45), (15, 99, 15), (90, 8, 8)):
             router = self.new_router(idle)
             now = self.clock()
@@ -191,7 +191,7 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone(router.followup(1, "noise", 200))
             self.assertIs((await self.submit("stale", 1, router)).status, Local.UNCERTAIN)
             self.assertIs((await self.submit("invent a fable", 2, router)).status, Local.UNHANDLED)
-            self.assertIsNone(router.followup(1, "answer", 200))
+            self.assertEqual(router.followup(1, "answer", 200), self.clock()+min(45, idle))
             print(f"deadline={expiry} window={expiry-now}")
         router = self.new_router(15)
         await self.submit("first", router=router)
@@ -222,6 +222,38 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
                                       ("standby", "tv", 45)):
             self.hass.states.async_set(player.entity_id, state, {"device_class": kind})
             self.assertEqual(await window(), expected)
+
+    async def test_music_followups_duck_only_during_listening(self):
+        player = self.entities.async_get_or_create(
+            "media_player", "music_assistant", "ma", suggested_object_id="living_room_ma")
+        self.entities.async_update_entity(player.entity_id, area_id=self.binding.area)
+        def music(level):
+            self.hass.states.async_set(player.entity_id, "playing",
+                                       {"volume_level": level, "is_volume_muted": False})
+        calls = []
+
+        @callback
+        def volume(call):
+            self.assertEqual(call.data["entity_id"], player.entity_id)
+            calls.append(call.data["volume_level"])
+            music(calls[-1])
+
+        self.hass.services.async_register("media_player", "volume_set", volume)
+        await self.submit("start the playlist")
+        music(.40)
+        self.assertEqual(self.router.followup(1, "Playing.", 60), 8)
+        await self.hass.async_block_till_done()
+        self.assertEqual(calls, [.32])
+        self.assertIs((await self.submit("louder", 1)).status, Local.UNHANDLED)
+        self.assertEqual(calls, [.32, .40])
+        music(.50)
+        self.clock.advance(2)
+        self.assertEqual(self.router.followup(1, "Louder.", 60), 10)
+        await self.hass.async_block_till_done()
+        self.assertEqual(calls[-1], .40)
+        music(.55)  # independent volume change during the follow-up
+        await self.services.handback(self.binding, 20)
+        self.assertEqual(calls, [.32, .40, .40])
 
     async def test_button_alarm_and_owned_restore(self):
         for owner in (Owner.ALARM, Owner.ANNOUNCEMENT, Owner.OTHER, Owner.RESPONSE):

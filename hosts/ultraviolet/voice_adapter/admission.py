@@ -78,7 +78,7 @@ def _check(b, idle):
              and sat._wake_word_audio_subscribed and sat._device_can_send_wake_word_audio
              and b.api == data.api_version == b.client.api_version == APIVersion(1, 19)
              and b.info == info and info.esphome_version == "2026.11.2"
-             and info.project_name == "joshsymonds.voice-pe" and info.project_version == "26.11.0-2"
+             and info.project_name == "joshsymonds.voice-pe" and info.project_version == "26.11.0-3"
              and info.voice_assistant_feature_flags & _FEATURES == _FEATURES)
     device, = dr.async_entries_for_config_entry(dr.async_get(hass), b.entry_id)
     registry = er.async_get(hass)

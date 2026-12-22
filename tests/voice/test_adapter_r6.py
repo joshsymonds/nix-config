@@ -107,6 +107,9 @@ class AssembledR6(Assembly):
         self.assertEqual(self.session._window, 15)
         await self.final(texts[1], 1)
         await self.finish_reply()
+        self.assertEqual(self.session._window, 15)
+        self.clock.advance(15)
+        self.session.expire()
         await self.released()
         self.assertEqual([(f.interaction_id, f.utterance, f.text, d.status, d.reply)
                           for (f, d, _), _ in self.io.decide.await_args_list],
@@ -213,6 +216,9 @@ class AssembledR6(Assembly):
         self.assertEqual(self.session._expires, 45)
         await self.final(TIMER, 4)
         await self.finish_reply()
+        self.assertEqual(self.session._window, 89)
+        self.clock.advance(45)
+        self.session.expire()
         await self.released()
         self.assertFalse(self.manager.timers)
         self.assertEqual(self.effects["dispatch"], 5)
@@ -245,7 +251,7 @@ class AssembledR6(Assembly):
         self.assertIs(self.io.decide.await_args.args[1].status, Local.UNHANDLED)
         await self.finish_reply()
         await self.released()
-        print("synthetic corrections=3 listening window=45s shorter=8s followups=1 "
+        print("synthetic corrections=3 listening window=45s shorter=8s followups=renewed "
               "noise extension=0 media and dismissal closed")
 
     async def test_assembled_alarm_button_and_restore(self):

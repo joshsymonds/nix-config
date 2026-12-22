@@ -274,7 +274,7 @@ class Combined(ha.LivingRoom):
         d.REVISIONS.write_text("a"*40 + "\n" + self.release["mentat"] + "\n")
         self.observed = deployment.preflight.projection(
             d, self.release, BROKER / "voice/spoken-style.txt", device=self.target,
-            firmware="2026.11.2", project="26.11.0-2", ha="2026.12.0", api="1.19",
+            firmware="2026.11.2", project="26.11.0-3", ha="2026.12.0", api="1.19",
             voice=deployment.preflight.VOICE)
         d.publish({d.PRIMARY: self.observed}, {d.PRIMARY: self.observed})
         self.enterContext(patch.object(d, "read_private", side_effect=self.private))
@@ -627,7 +627,7 @@ class Combined(ha.LivingRoom):
         states.append(dict(entity_id="switch.living_room_interruptible_voice", state=self.opt.state,
                            attributes=dict(self.opt.extra_state_attributes, friendly_name=self.opt.name)))
         device = dict(id=self.binding.device, area_id=self.binding.area, config_entries=["esphome"],
-                      sw_version="26.11.0-2 (ESPHome 2026.11.2)")
+                      sw_version="26.11.0-3 (ESPHome 2026.11.2)")
         api = {
             "config/area_registry/list": [dict(area_id=self.binding.area, name="Living Room")],
             "config/device_registry/list": [device], "config/entity_registry/list": registry,

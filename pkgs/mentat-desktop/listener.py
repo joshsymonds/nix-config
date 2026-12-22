@@ -103,6 +103,61 @@ async def snapshot(select=route):
         return select(json.loads(output))
 
 
+def music_streams(nodes, sink):
+    """Only active music linked to this output. Never adjust the sink itself."""
+    outputs = {n["id"] for n in nodes if n.get("type") == "PipeWire:Interface:Node"
+               and (n.get("info") or {}).get("props", {}).get("object.serial") == sink}
+    sources = {n["info"].get("output-node-id") for n in nodes
+               if n.get("type") == "PipeWire:Interface:Link"
+               and (n.get("info") or {}).get("input-node-id") in outputs}
+    streams = {}
+    for node in nodes:
+        info = node.get("info") or {}
+        props = info.get("props", {})
+        serial = props.get("object.serial")
+        if (node.get("id") not in sources or type(serial) is not int
+                or info.get("state") != "running" or props.get("media.role") != "Music"
+                or props.get("media.class") != "Stream/Output/Audio"):
+            continue
+        for audio in info.get("params", {}).get("Props", []):
+            levels = audio.get("channelVolumes", [])
+            if (levels and audio.get("mute") is False and not audio.get("softMute")
+                    and all(type(v) in (float, int) and 0 <= v <= 1 for v in levels)
+                    and max(levels) > .001):
+                streams[node["id"], serial] = tuple(levels)
+    return streams
+
+
+async def set_levels(key, levels):
+    async with child("pw-cli", "set-param", str(key), "Props",
+                     "{ channelVolumes: " + json.dumps(levels) + " }",
+                     stdout=asyncio.subprocess.DEVNULL) as proc:
+        if await asyncio.wait_for(proc.wait(), .5):
+            raise RuntimeError("Music stream disappeared")
+
+
+@asynccontextmanager
+async def duck_music(sink):
+    def select(nodes):
+        return music_streams(nodes, sink)
+    saved = {}
+    try:
+        with suppress(OSError, RuntimeError, ValueError, TimeoutError):
+            for key, before in (await snapshot(select)).items():
+                # PipeWire channelVolumes are linear amplitudes, about -4 dB.
+                lowered = tuple(v * .64 for v in before)
+                saved[key] = (before, lowered)
+                await set_levels(key[0], lowered)
+        yield
+    finally:
+        for key, (before, lowered) in saved.items():
+            with suppress(OSError, RuntimeError, ValueError, TimeoutError):
+                current = (await snapshot(select)).get(key)
+                if current and len(current) == len(lowered) and all(
+                        math.isclose(a, b, abs_tol=.00001) for a, b in zip(current, lowered)):
+                    await set_levels(key[0], before)
+
+
 def nodes_changed(delta, known):
     # A disconnect only carries id and info=null. Ignore client removals,
     # particularly the pw-dump process used for our own fresh snapshot.
@@ -340,8 +395,11 @@ async def listen(pair):
                 token = await grant(pair, before + tail, quality(before))
                 if token and await snapshot() == pair:
                     print("Verified wake won", flush=True)
-                    await chime(pair.sink)
-                    await conversation(pair, mic, token, tail)
+                    async with duck_music(pair.sink):
+                        if await snapshot() != pair:
+                            return
+                        await chime(pair.sink)
+                        await conversation(pair, mic, token, tail)
         except (OSError, TimeoutError, aiohttp.ClientError, asyncio.IncompleteReadError) as exc:
             print("Audio or service unavailable:", type(exc).__name__, flush=True)
         finally:

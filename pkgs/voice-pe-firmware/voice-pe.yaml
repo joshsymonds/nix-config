@@ -43,9 +43,10 @@ packages:
   base: !include home-assistant-voice.yaml
 
 esphome:
+  compile_process_limit: 4
   project:
     name: joshsymonds.voice-pe
-    version: "26.11.0-2"
+    version: "26.11.0-3"
 
 # Wi-Fi provisioning over Bluetooth (HA's improv_ble) and USB serial, as on stock. Credentials
 # live in the device's flash, not here.

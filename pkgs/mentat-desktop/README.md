@@ -30,6 +30,9 @@ Like the Android listener, detection is local. The last three seconds
 plus 100 ms of new audio are sent for verification only on detection.
 The normal Mentat wake history and clip policy applies. After winning a
 shared election, Gnomon plays a cue and sends the question to Mentat.
+While the session is active, Gnomon lowers music streams on the selected
+output by about four decibels. It restores only the same streams if their
+levels still match the temporary setting.
 There is no manual-call fallback. The service does not store recordings.
 
 The Hey Google model is from TaterTotterson/Tater-Wake-Words,

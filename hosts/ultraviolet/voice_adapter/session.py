@@ -13,7 +13,7 @@ from .ports import (
     HouseRooms, Limits, Local, Mic, Progress, Response, Room, Services,
     Speaker, Teardown, Turn, Worker,
 )
-from .routing import Routing
+from .routing import HomeAssistantServices, Routing
 from .transport import Transport, _RetiredWrite
 
 
@@ -184,6 +184,8 @@ class Session(Callbacks):
             else:
                 grant = self.rooms.issue(command.start, b.satellite, b.device, b.area)
             self.identity = identity = grant.identity
+            if remote and isinstance(self.services, HomeAssistantServices):
+                self.services.listening(b)
             try:
                 await self.room.connect(grant, self, self.generation, deadline)
                 self._current(command.generation)
@@ -348,7 +350,7 @@ class Session(Callbacks):
                 return await self._flush(event, deadline, notify=False)
 
     async def complete_remote(self, generation, event):
-        """Finish the owned stream before considering a single follow-up."""
+        """Finish the owned stream before opening a fresh follow-up window."""
         if not isinstance(self.rooms, RemoteIssuer):
             raise Disabled
         async with self._operation(generation) as deadline:

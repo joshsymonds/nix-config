@@ -91,6 +91,19 @@ class Reports(unittest.TestCase):
         self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
         self.assertNotIn(b"secret", self.path.read_bytes())
         row, = r.load_report(self.path.read_bytes()).attempts
+        # An upgrade must preserve historical facts and the safety latch.
+        previous = self.path.read_bytes().replace(b"26.11.0-3", b"26.11.0-2")
+        self.path.write_bytes(previous)
+        s.expire(101)
+        old = r.load_report(self.path.read_bytes())
+        self.assertEqual(old.attempts[0].deployment.project, "26.11.0-2")
+        self.path.write_bytes(r.dump_report(replace(old, safety_failure=True)))
+        s.expire(row.expires_s)
+        expired = r.load_report(self.path.read_bytes())
+        self.assertTrue(expired.safety_failure)
+        self.assertEqual(expired.attempts, ())
+        with self.assertRaises(ValueError):
+            r.load_report(previous.replace(b"26.11.0-2", b"26.11.0-1"))
         first, second = row.responses
         self.assertEqual((first.mic_hz, first.speaker_hz, first.cancellation.us, first.flush.us,
                           first.played_lower, second.response), (16000, 16000, 200, 300, None, 2))
@@ -216,6 +229,9 @@ class Reports(unittest.TestCase):
         with (patch.multiple(d, SYSTEM=self.path.parent, CURRENT=current,
                              REVISIONS=revisions, read_private=private),
               patch.object(d.time, "time", return_value=100)):
+            old = {d.PRIMARY: replace(DEPLOY, project="26.11.0-2")}
+            with self.assertRaises(ValueError):
+                d.publish(old, old)
             d.publish({d.PRIMARY: DEPLOY}, {d.PRIMARY: replace(DEPLOY)})
             self.assertEqual(d.running(100), DEPLOY)
             with self.assertRaises(ValueError):

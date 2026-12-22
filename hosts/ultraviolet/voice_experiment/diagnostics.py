@@ -80,7 +80,14 @@ def deployment(config_commit, mentat_commit, *, config, device, endpoints, style
 
     value = Deployment(1, config_commit, mentat_commit, digest(config), digest(device),
                        digest(endpoints), digest(style), firmware, project, ha, api, voice, True)
-    return _parse(Deployment, asdict(value))
+    return _current_deployment(asdict(value))
+
+
+def _current_deployment(fields):
+    deployment = _parse(Deployment, fields)
+    if deployment.project != "26.11.0-3":
+        raise ValueError("obsolete voice firmware")
+    return deployment
 
 
 def revisions(deployment):
@@ -96,7 +103,7 @@ def deployments(values):
     seen = set()
     for name, fields in values.items():
         report_path(name)
-        observed = _parse(Deployment, fields)
+        observed = _current_deployment(fields)
         revisions(observed)
         if not observed.verified or observed.device_digest in seen:
             raise PermissionError("ambiguous deployment")

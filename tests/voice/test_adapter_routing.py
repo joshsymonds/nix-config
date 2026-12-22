@@ -251,9 +251,16 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.router.followup(1, "Louder.", 60), 10)
         await self.hass.async_block_till_done()
         self.assertEqual(calls[-1], .40)
+        self.hass.states.async_set(player.entity_id, "paused",
+                                   {"volume_level": .40, "is_volume_muted": False})
+        await self.services.finish_listening(self.binding)
+        self.assertEqual(calls[-1], .50)
+        music(.50)
+        self.services.listening(self.binding)
+        await self.hass.async_block_till_done()
         music(.55)  # independent volume change during the follow-up
         await self.services.handback(self.binding, 20)
-        self.assertEqual(calls, [.32, .40, .40])
+        self.assertEqual(calls, [.32, .40, .40, .50, .40])
 
     async def test_button_alarm_and_owned_restore(self):
         for owner in (Owner.ALARM, Owner.ANNOUNCEMENT, Owner.OTHER, Owner.RESPONSE):

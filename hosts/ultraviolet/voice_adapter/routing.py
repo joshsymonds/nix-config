@@ -62,13 +62,15 @@ class HomeAssistantServices:
                 and er.async_get_effective_area_id(binding.hass, entry) == binding.area
                 and _available(self.owner(binding)))
 
-    def music(self, binding):
+    def music(self, binding, *, restoring=False):
         hass = binding.hass
         entry = er.async_get(hass).async_get(_MUSIC)
+        player = hass.states.get(_MUSIC)
+        states = ("playing", "paused", "idle") if restoring else ("playing",)
         if (entry and not entry.disabled and entry.platform == "music_assistant"
                 and er.async_get_effective_area_id(hass, entry) == binding.area
-                and hass.states.is_state(_MUSIC, "playing")):
-            return hass.states.get(_MUSIC)
+                and player and player.state in states):
+            return player
         return None
 
     async def _set_volume(self, hass, level):
@@ -103,7 +105,7 @@ class HomeAssistantServices:
         if self._duck is None:
             return
         self._duck = None
-        player = self.music(binding)
+        player = self.music(binding, restoring=True)
         if (player and player.attributes.get("volume_level") == lowered
                 and player.attributes.get("is_volume_muted") is False):
             await self._set_volume(binding.hass, original)

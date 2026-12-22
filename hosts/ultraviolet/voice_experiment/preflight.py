@@ -11,7 +11,7 @@ import sys
 
 VOICE = "sEvGe9OwdHzYMnAxOHZM"
 ETC = Path("/etc/living-room-voice")
-GOOD = Path("/nix/var/nix/gcroots/living-room-known-good-0907cbf")
+GOOD = Path("/nix/var/nix/gcroots/living-room-known-good-3a8e677")
 HA = Path("/var/lib/hass")
 CURRENT = Path("/run/living-room-voice-deployment.json")
 ACTIVE = Path("/run/current-system/etc/living-room-voice/release.json")

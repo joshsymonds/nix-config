@@ -69,7 +69,11 @@
         if selector.startswith("chatgpt/")
     }
     routing = tomllib.loads((config / "routing.toml").read_text())
-    if routing != {"writer": "haiku-medium", "models": {key: value["model"] for key, value in chatgpt.items()}}:
+    if routing != {
+        "writer": "haiku-medium",
+        "lead_writer": "opus-high",
+        "models": {key: value["model"] for key, value in chatgpt.items()},
+    }:
         die("controller launch routing differs from the writer and ChatGPT registry")
     if chatgpt[model]["model"] != "gpt-6.3-astra":
         die("the interactive default must reach gpt-6.3-astra")
@@ -95,7 +99,7 @@
     expected = profiles | {"director"} | {name for names in assignments.values() for name in names}
     if roles.keys() != expected:
         die(f"missing roles {expected - roles.keys()}, unexpected roles {roles.keys() - expected}")
-    writers = {"haiku-medium"}
+    writers = {"haiku-medium", "opus-high"}
     if {name for name, role in roles.items() if "writer_guide" in role} != writers:
         die("wrong writer profiles, or a role alias offered as another writer")
     for name in writers:

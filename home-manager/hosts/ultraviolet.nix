@@ -7,7 +7,8 @@
   inherit (import ../claude-code/role-agents.nix {inherit lib pkgs;}) profileRoles;
 
   # Keep non-writer profiles available to other roles and existing assignments.
-  writerGuides.haiku-medium = "Use Haiku Medium for all implementation tasks, including retries and splits.";
+  writerGuides.haiku-medium = "Use Haiku Medium for planned tasks and splits.";
+  writerGuides.opus-high = "Use Opus High for the Engineer who owns a Change through assembly and correction.";
 in {
   imports = [
     ../headless-x86_64-linux.nix
@@ -51,6 +52,8 @@ in {
 
   xdg.configFile."orrery/routing.toml".source = (pkgs.formats.toml {}).generate "orrery-routing.toml" {
     writer = "haiku-medium";
+    # Temporary capacity. Remove this override to return direct assignments to the general writer.
+    lead_writer = "opus-high";
     models = lib.mapAttrs (_: route: route.model) (import ../patchbay/chatgpt-models.nix);
   };
 

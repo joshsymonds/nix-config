@@ -39,51 +39,6 @@
     '')
     fleet.agents;
 
-  # The controller's classes.toml: the machines a project runner may send a
-  # run to. orrery-gate is the one EC2 gate box (most = 1, the cost setting;
-  # spot only), launched, listed and retired from vermissian through
-  # orrery-fleet-class (home-manager/ec2-fleet). home is gnomon, which takes
-  # runs from vermissian only into the CPUs and memory its node reports free;
-  # drop it here to keep orrery's runs off gnomon. ultraviolet is in no
-  # class's reach: it is the controller.
-  classesToml = ''
-    [[classes]]
-    name = "orrery-gate"
-    address = "orrery@{name}"
-    reach = ["vermissian", "gnomon"]
-    launcher = "vermissian"
-    launch = ["orrery-fleet-class", "launch", "orrery-gate"]
-    retire = ["orrery-fleet-class", "retire"]
-    list = ["orrery-fleet-class", "list", "orrery-gate"]
-    limit = 1800
-    most = 1
-
-    [[classes]]
-    name = "home"
-    address = "{name}"
-    hosts = ["gnomon"]
-    reach = ["vermissian"]
-  '';
-
-  # The gate pool never bounds gate runs: hardware does. Remote gates queue on
-  # the orrery-gate box for its own slots (nproc/20 full checks, nproc/8 light).
-  # 64 members sits above what runs here at once.
-  # Their member commands are `true`, so wake, status and admit do nothing.
-  trueBin = "${pkgs.coreutils}/bin/true";
-  gateMembers = 64;
-  poolsFile = ''
-    [pools.gate]
-    host = "${hostname}"
-    cap = ${toString gateMembers}
-    members = [${lib.concatMapStringsSep ", " (i: "\"gate-${toString i}\"") (lib.range 1 gateMembers)}]
-    wake = ["${trueBin}"]
-    wake_limit = 5
-    status = ["${trueBin}"]
-    status_limit = 5
-    admit = ["${trueBin}"]
-    admit_limit = 5
-  '';
-
   toolPath = lib.makeBinPath [pkgs.tmux pkgs.claudeCodeCli];
   # Session steps run the user's and the system's tools, not just tmux and claude.
   # /run/wrappers/bin comes before the system profile so `sudo` resolves to the
@@ -141,9 +96,7 @@ in {
     description = "Loopback address orreryd serves /metrics on, passed as --metrics-listen. Null keeps orreryd's default, which serves no metrics.";
   };
 
-  config.xdg.configFile."orrery/pools.toml".text = poolsFile;
   config.xdg.configFile."orrery/hosts.toml" = lib.mkIf isController {text = hostsToml;};
-  config.xdg.configFile."orrery/classes.toml" = lib.mkIf isController {text = classesToml;};
 
   # The machine's Gradle settings for orreryd's runs. orreryd merges them into its Gradle home
   # and writes org.gradle.daemon=false last; the engine names no project's tuning itself.
@@ -165,13 +118,6 @@ in {
         Runtime.runtime.addShutdownHook(new Thread({ channel.close() }))
         System.setProperty('orrery.buildLock', 'held')
     }
-  '';
-
-  # The test-run sandbox's machine file: read-only caches so offline Go and nix builds work inside a
-  # sandbox with no network, and a seed copied into its private cache.
-  config.xdg.configFile."orrery/test-runs.toml".text = ''
-    read_only = ["~/go/pkg/mod", "~/.cache/orrery/mod", "~/.cache/nix/tarball-cache-v2"]
-    seed = ["~/.cache/nix/fetcher-cache-v4.sqlite"]
   '';
 
   # orrery's own home-manager module defines the orrery-node unit from these

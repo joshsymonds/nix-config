@@ -24,8 +24,9 @@
         die("the retired roles.toml is still installed")
     with (config / "role-definitions.toml").open("rb") as f:
         roles = tomllib.load(f)
-    if roles.get("director") != {"harness": "codex", "model": "gpt-6.3-astra", "effort": "high"}:
-        die("director must use native Astra high")
+    astra = roles.get("astra-high", {})
+    if (astra.get("harness"), astra.get("model"), astra.get("effort")) != ("codex", "gpt-6.3-astra", "high"):
+        die("astra-high must use native Astra high")
     settings = json.loads((home / ".claude/settings.base.json").read_text())
     model = settings["model"]
     if model != "chatgpt/astra" or settings["modelSettings"][model]["effortLevel"] != "high":
@@ -69,12 +70,8 @@
         if selector.startswith("chatgpt/")
     }
     routing = tomllib.loads((config / "routing.toml").read_text())
-    if routing != {
-        "writer": "haiku-medium",
-        "lead_writer": "opus-high",
-        "models": {key: value["model"] for key, value in chatgpt.items()},
-    }:
-        die("controller launch routing differs from the writer and ChatGPT registry")
+    if routing != {"models": {key: value["model"] for key, value in chatgpt.items()}}:
+        die("controller launch routing differs from the ChatGPT registry")
     if chatgpt[model]["model"] != "gpt-6.3-astra":
         die("the interactive default must reach gpt-6.3-astra")
     listener = f"http://{proxy['host']}:{proxy['port']}"
@@ -86,26 +83,12 @@
         if missing:
             die(f"{plan} catalog lacks routed models: {sorted(missing)}")
 
-    assignments = {
-        "astra-high": ["planner", "exceptional"],
-        "astra-medium": ["orchestrator", "integrator", "triage"],
-        "astra-low": ["fleet_warden"],
-        "opus-high": ["release", "judge", "verifier", "recovery", "steelman", "steelman_closure"],
-        "haiku-high": ["scout", "evidence"],
-        "sonnet-high": ["warden", "verify"],
-        "haiku-medium": ["test_runner", "implementer"],
+    profiles = {
+        "astra-low", "astra-medium", "astra-high", "haiku-medium", "haiku-high",
+        "sonnet-low", "sonnet-high", "opus-high", "opus-xhigh", "fable-high",
     }
-    profiles = set(assignments) | {"sonnet-low", "opus-xhigh", "fable-high"}
-    expected = profiles | {"director"} | {name for names in assignments.values() for name in names}
-    if roles.keys() != expected:
-        die(f"missing roles {expected - roles.keys()}, unexpected roles {roles.keys() - expected}")
-    writers = {"haiku-medium", "opus-high"}
-    if {name for name, role in roles.items() if "writer_guide" in role} != writers:
-        die("wrong writer profiles, or a role alias offered as another writer")
-    for name in writers:
-        guide = roles[name]["writer_guide"]
-        if not isinstance(guide, str) or not guide.strip():
-            die(f"{name} has no writer guidance")
+    if roles.keys() != profiles:
+        die(f"missing roles {profiles - roles.keys()}, unexpected roles {roles.keys() - profiles}")
     for profile in sorted(profiles):
         agent = home / ".claude/agents" / f"{profile}.md"
         resolved = agent.resolve(strict=True)
@@ -113,8 +96,9 @@
             die(f"{agent} does not resolve to the profile store file: {resolved}")
         _, front, body = agent.read_text().split("---\n", 2)
         fields = yaml.safe_load(front)
-        role = roles[profile].copy()
-        role.pop("writer_guide", None)
+        role = roles[profile]
+        if role.keys() != {"harness", "model", "effort", "prompt", "tools"}:
+            die(f"{profile} has the wrong fields: {sorted(role)}")
         native = fields["model"].startswith("chatgpt/")
         harness = "codex" if native else "claude"
         target = chatgpt[fields["model"]]["model"] if native else fields["model"]
@@ -128,10 +112,6 @@
                 leaf["tools"] != {"deny": fields["disallowedTools"].split(", ")}):
             die(f"{profile} does not match its leaf agent")
         print(f"{profile} -> {resolved}")
-        for name in assignments.get(profile, []):
-            if roles[name] != role:
-                die(f"{name} must run {profile}")
-            print(f"{name} = {profile}")
   '';
 in
   pkgs.runCommand "orrery-role-agents-check" {

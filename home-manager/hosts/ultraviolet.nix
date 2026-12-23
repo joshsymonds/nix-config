@@ -5,10 +5,6 @@
   ...
 }: let
   inherit (import ../claude-code/role-agents.nix {inherit lib pkgs;}) profileRoles;
-
-  # Keep non-writer profiles available to other roles and existing assignments.
-  writerGuides.haiku-medium = "Use Haiku Medium for planned tasks and splits.";
-  writerGuides.opus-high = "Use Opus High for the Engineer who owns a Change through assembly and correction.";
 in {
   imports = [
     ../headless-x86_64-linux.nix
@@ -51,36 +47,10 @@ in {
   ];
 
   xdg.configFile."orrery/routing.toml".source = (pkgs.formats.toml {}).generate "orrery-routing.toml" {
-    writer = "haiku-medium";
-    # Temporary capacity. Remove this override to return direct assignments to the general writer.
-    lead_writer = "opus-high";
     models = lib.mapAttrs (_: route: route.model) (import ../patchbay/chatgpt-models.nix);
   };
 
-  # Preserve the Director's Astra high default on native Codex.
-  programs.orrery.roles =
-    lib.mapAttrs (name: role: role // {writer_guide = writerGuides.${name} or null;}) profileRoles
-    // {
-      director = {inherit (profileRoles.astra-high) harness model effort;};
-      planner = profileRoles.astra-high;
-      exceptional = profileRoles.astra-high;
-      fleet_warden = profileRoles.astra-low;
-      steelman_closure = profileRoles.opus-high;
-      orchestrator = profileRoles.astra-medium;
-      integrator = profileRoles.astra-medium;
-      triage = profileRoles.astra-medium;
-      release = profileRoles.opus-high;
-      steelman = profileRoles.opus-high;
-      scout = profileRoles.haiku-high;
-      evidence = profileRoles.haiku-high;
-      warden = profileRoles.sonnet-high;
-      judge = profileRoles.opus-high;
-      verify = profileRoles.sonnet-high;
-      verifier = profileRoles.opus-high;
-      recovery = profileRoles.opus-high;
-      test_runner = profileRoles.haiku-medium;
-      implementer = profileRoles.haiku-medium;
-    };
+  programs.orrery.roles = profileRoles;
 
   programs.git.settings.user.signingkey = "0x374165B74CF6A70C";
 

@@ -47,6 +47,7 @@ in {
   ];
 
   xdg.configFile."orrery/routing.toml".source = (pkgs.formats.toml {}).generate "orrery-routing.toml" {
+    conversation = {inherit (profileRoles.astra-high) harness model effort;};
     models = lib.mapAttrs (_: route: route.model) (import ../patchbay/chatgpt-models.nix);
   };
 

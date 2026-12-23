@@ -70,7 +70,9 @@
         if selector.startswith("chatgpt/")
     }
     routing = tomllib.loads((config / "routing.toml").read_text())
-    if routing != {"models": {key: value["model"] for key, value in chatgpt.items()}}:
+    if routing.get("conversation") != {"harness": "codex", "model": "gpt-6.3-astra", "effort": "high"}:
+        die("unqualified conversation starts must use native Astra high")
+    if routing.keys() != {"models", "conversation"} or routing["models"] != {key: value["model"] for key, value in chatgpt.items()}:
         die("controller launch routing differs from the ChatGPT registry")
     if chatgpt[model]["model"] != "gpt-6.3-astra":
         die("the interactive default must reach gpt-6.3-astra")

@@ -3715,11 +3715,11 @@
         "nixpkgs": "nixpkgs_14"
       },
       "locked": {
-        "lastModified": 1797646177,
-        "narHash": "sha256-OkzlGWwvve3zm961k792G4lMx8kFK5SmEAl8SSFwF2Y=",
-        "ref": "refs/heads/main",
-        "rev": "9323f9a926cd7a3d8432842bf62ae287e3cfc689",
-        "revCount": 3526,
+        "lastModified": 1798083103,
+        "narHash": "sha256-s1oJHhViSIFJs2B0rOc29jXhp9SNM88kKwJ7zwsBj68=",
+        "ref": "release/poe2-calculator",
+        "rev": "27a9bcffe577c0e7f07ca35f9f2041303c36fcf4",
+        "revCount": 3539,
         "type": "git",
         "url": "ssh://git@github.com/joshsymonds/savecraft.git"
       },

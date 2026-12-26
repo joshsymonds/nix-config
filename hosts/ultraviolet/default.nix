@@ -356,6 +356,9 @@ in
       postgresql.enable = true;
     };
 
+    # Expose individual PoE2 measurements. Batch ranking remains opt-in.
+    systemd.services.pob-server.environment.POB_POE2_SKILL_ANALYSIS = "true";
+
     services.savecraftPobServer = {
       enable = true;
       package = inputs.savecraft.packages.x86_64-linux.pob-server;

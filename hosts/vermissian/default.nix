@@ -302,7 +302,7 @@ in
 
       savecraftDataRefresh.enable = true;
       savecraftDataRefresh.useWrangler = true;
-      savecraftDataRefresh.repoPath = "/home/joshsymonds/Personal/savecraft-worktrees/main";
+      savecraftDataRefresh.repoPath = "/home/joshsymonds/Personal/savecraft";
       # Monthly (first Monday), not weekly: Magic data is set-paced and write-
       # heavy refreshes were pushing D1 rows-written past the free tier. Stale
       # data is fine at current usage. See the private savecraft repo's

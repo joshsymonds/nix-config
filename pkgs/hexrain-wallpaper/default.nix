@@ -1,8 +1,5 @@
 # hexrain-wallpaper — DMS's hexrain wallpaper as an Android live wallpaper
-# for shrike. Renders DMS's own three shaders (from the `dms` flake input,
-# compiled to GLSL ES 300 by qsb) through the same three passes as
-# quickshell/Widgets/HexrainEffect.qml, with the scene baked in from DMS's
-# wallpaper.json, at 60 fps while visible.
+# for shrike. DMS supplies the scene and the same GLES passes as Halmasuit.
 #
 # This builds the UNSIGNED, aligned APK, reproducibly and without Gradle:
 # aapt2 (resources + manifest), javac + d8 (code), zipalign. The signed APK
@@ -44,7 +41,7 @@ in
 
     src = lib.fileset.toSource {
       root = ./.;
-      fileset = lib.fileset.unions [./AndroidManifest.xml ./res ./java];
+      fileset = lib.fileset.unions [./AndroidManifest.xml ./res ./java ./tests];
     };
 
     nativeBuildInputs = [jdk17_headless qt6.qtshadertools zip];
@@ -57,11 +54,11 @@ in
       runHook preBuild
       mkdir -p build/assets build/classes build/dex
 
-      for s in chrome_hexrain chrome_hexrain_cells chrome_hexrain_light; do
-        qsb --glsl "300 es" -o build/$s.qsb ${dms}/quickshell/Shaders/frag/$s.frag
-        qsb -x "glsl,300 es" -o build/assets/$s.frag build/$s.qsb
-      done
-      cp ${dms}/quickshell/Shaders/scenes/wallpaper.json build/assets/scene.json
+      bash ${dms}/quickshell/Shaders/compile-hexrain android build/assets
+
+      javac --release 11 -Xlint:all -Werror -d build/tests \
+        java/com/joshsymonds/hexrain/Unlock.java tests/UnlockTest.java
+      java -ea -cp build/tests com.joshsymonds.hexrain.UnlockTest
 
       ${buildTools}/aapt2 compile --dir res -o build/res.zip
       ${buildTools}/aapt2 link -o build/base.apk -I ${androidJar} \

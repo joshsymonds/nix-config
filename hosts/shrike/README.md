@@ -144,10 +144,15 @@ inherent, and fine for a debug session.
 
 The wallpaper is our own app, **Hexrain** (`com.joshsymonds.hexrain`,
 source in `pkgs/hexrain-wallpaper`): DMS's hexrain wallpaper as an
-Android live wallpaper. It runs DMS's own three shaders through the same
-three passes as the desktop, with the scene baked in from DMS's
-`wallpaper.json` (scales sized in dp, perspective fitted to the screen),
-at 60 frames a second while visible and nothing while hidden.
+Android live wallpaper. DMS supplies the Satin shaders, compiler and
+`wallpaper.json` shared with Halmasuit. The scene scales tile sizes in dp
+and fits the perspective to the screen. Hexrain renders at 60 frames a
+second while visible and stops drawing when hidden.
+
+Set Hexrain for both home and lock. The lock screen shows graphite tiles.
+Unlocking turns them over to reveal the everyday palette over three seconds.
+Only the turn needs the half-resolution light pass. The animation clock
+continues behind apps, so returning home later won't replay an unlock.
 
 `update` offers it whenever `hosts/shrike/hexrain-wallpaper.apk` changed
 since the last install it saw through: it opens the APK's

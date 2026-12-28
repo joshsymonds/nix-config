@@ -8,13 +8,7 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
 
-/**
- * DMS's three-pass hexrain renderer, wired as quickshell/Widgets/
- * HexrainEffect.qml wires it: each frame the cell pass and the light pass
- * render into textures, then the main pass samples both and draws the
- * screen. The shaders are DMS's own, compiled to GLSL ES 300 by qsb at
- * build time (assets/*.frag). Needs a current GLES 3 context on every call.
- */
+/** DMS Satin passes. All calls require a current GLES 3 context. */
 final class Renderer {
     // Full-screen triangle. Into the pre-pass textures, qt_TexCoord0 row 0 is
     // texture row 0 (what the main pass samples); on screen, qt_TexCoord0
@@ -35,6 +29,8 @@ final class Renderer {
     private final Pass cells;
     private final Pass light;
     private final Pass main;
+    private final Pass desktop;
+    private final Pass scatter;
     private final int vertexArray;
     // The cell data (heights, orientations, reach) wants full float; half
     // float is the fallback where float32 isn't colour-renderable.
@@ -46,11 +42,14 @@ final class Renderer {
     private int height;
     private Target cellTarget;
     private Target lightTarget;
+    private Target scatterTarget;
 
     Renderer(AssetManager assets) throws IOException {
         cells = new Pass(TEXTURE_VERTEX, read(assets, "chrome_hexrain_cells.frag"));
         light = new Pass(TEXTURE_VERTEX, read(assets, "chrome_hexrain_light.frag"));
         main = new Pass(SCREEN_VERTEX, read(assets, "chrome_hexrain.frag"));
+        desktop = new Pass(SCREEN_VERTEX, read(assets, "chrome_hexrain_desktop.frag"));
+        scatter = new Pass(TEXTURE_VERTEX, read(assets, "chrome_hexrain_scatter.frag"));
         int[] ids = new int[1];
         GLES30.glGenVertexArrays(1, ids, 0);
         vertexArray = ids[0];
@@ -68,16 +67,19 @@ final class Renderer {
         if (cellTarget != null) {
             cellTarget.release();
             lightTarget.release();
+            scatterTarget.release();
         }
         cellTarget = new Target(grid.cols * HexrainGrid.CELL_TEXELS, grid.rows, cellFormat, GLES30.GL_NEAREST);
         lightTarget = new Target(grid.lightCols * HexrainGrid.LIGHT_BLOCKS, grid.lightRows,
                                  GLES30.GL_RGBA16F, GLES30.GL_LINEAR);
+        scatterTarget = new Target((width + 1) / 2, (height + 1) / 2,
+                                   GLES30.GL_RGBA16F, GLES30.GL_LINEAR);
     }
 
     /** Draws the frame at scene time `t` (seconds) into the current surface. */
-    void draw(double t) {
+    void draw(double t, float stage) {
         Map<String, float[]> values = scene.frame(grid, t);
-
+        values.put("hsStage", new float[] {stage});
         GLES30.glDisable(GLES30.GL_BLEND);
         GLES30.glDisable(GLES30.GL_DEPTH_TEST);
         GLES30.glBindVertexArray(vertexArray);
@@ -87,16 +89,19 @@ final class Renderer {
         lightTarget.bind();
         light.run(values);
 
-        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0);
-        GLES30.glViewport(0, 0, width, height);
         GLES30.glActiveTexture(GLES30.GL_TEXTURE1);
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, cellTarget.texture);
         GLES30.glActiveTexture(GLES30.GL_TEXTURE2);
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, lightTarget.texture);
-        main.use();
-        main.sampler("cellTex", 1);
-        main.sampler("lightTex", 2);
-        main.run(values);
+        if (stage > 2f && stage < 3f) {
+            scatterTarget.bind();
+            scatter.run(values);
+        }
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0);
+        GLES30.glViewport(0, 0, width, height);
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE3);
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, scatterTarget.texture);
+        (stage >= 3f ? desktop : main).run(values);
     }
 
     private static String read(AssetManager assets, String name) throws IOException {
@@ -131,6 +136,10 @@ final class Renderer {
             if (status[0] == 0) {
                 throw new IllegalStateException("link failed: " + GLES30.glGetProgramInfoLog(program));
             }
+            use();
+            sampler("cellTex", 1);
+            sampler("lightTex", 2);
+            sampler("scatterTex", 3);
             int[] count = new int[1];
             GLES30.glGetProgramiv(program, GLES30.GL_ACTIVE_UNIFORMS, count, 0);
             keys = new String[count[0]];

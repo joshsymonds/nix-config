@@ -1,5 +1,10 @@
 package com.joshsymonds.hexrain;
 
+import android.app.KeyguardManager;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
 import android.graphics.PixelFormat;
 import android.opengl.EGL14;
 import android.opengl.EGLConfig;
@@ -77,7 +82,36 @@ public final class HexrainWallpaper extends WallpaperService {
         private final HandlerThread thread = new HandlerThread("hexrain");
         private Handler handler;
 
+        private final KeyguardManager keyguard = getSystemService(KeyguardManager.class);
+        private final BroadcastReceiver screenEvents = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                String action = intent.getAction();
+                // Screen-off can precede keyguard. Prepare the wall without
+                // scheduling a frame. User-present can precede visibility.
+                if (Intent.ACTION_SCREEN_OFF.equals(action)) {
+                    postLock(true);
+                } else if (Intent.ACTION_USER_PRESENT.equals(action)) {
+                    postLock(false);
+                } else {
+                    refreshLock();
+                }
+            }
+        };
+
+        private void postLock(boolean locked) {
+            double now = SystemClock.elapsedRealtimeNanos() / 1e9;
+            handler.post(() -> unlock.setLocked(locked, now));
+        }
+
+        private void refreshLock() {
+            if (!isPreview()) {
+                postLock(keyguard.isKeyguardLocked());
+            }
+        }
+
         // Everything below is touched only on `thread`.
+        private Unlock unlock;
         private Choreographer choreographer;
         private EGLDisplay display = EGL14.EGL_NO_DISPLAY;
         private EGLConfig config;
@@ -99,16 +133,25 @@ public final class HexrainWallpaper extends WallpaperService {
                 choreographer = Choreographer.getInstance();
                 try {
                     scene = loadScene();
+                    unlock = new Unlock(scene.get("flipDuration"));
                 } catch (IOException | JSONException e) {
                     throw new IllegalStateException("scene.json", e);
                 }
                 initEgl();
             });
+            if (!isPreview()) {
+                IntentFilter filter = new IntentFilter(Intent.ACTION_USER_PRESENT);
+                filter.addAction(Intent.ACTION_SCREEN_OFF);
+                filter.addAction(Intent.ACTION_SCREEN_ON);
+                registerReceiver(screenEvents, filter);
+                refreshLock();
+            }
         }
 
         @Override
         public void onSurfaceCreated(SurfaceHolder holder) {
             super.onSurfaceCreated(holder);
+            refreshLock();
             runAndWait(() -> createSurface(holder));
         }
 
@@ -136,6 +179,9 @@ public final class HexrainWallpaper extends WallpaperService {
 
         @Override
         public void onVisibilityChanged(boolean visible) {
+            if (visible) {
+                refreshLock();
+            }
             handler.post(() -> {
                 this.visible = visible;
                 requestFrame();
@@ -144,6 +190,9 @@ public final class HexrainWallpaper extends WallpaperService {
 
         @Override
         public void onDestroy() {
+            if (!isPreview()) {
+                unregisterReceiver(screenEvents);
+            }
             runAndWait(this::release);
             thread.quitSafely();
             super.onDestroy();
@@ -219,7 +268,8 @@ public final class HexrainWallpaper extends WallpaperService {
             }
             // Scene time runs on the clock since boot, so the field carries on
             // where it was whenever the wallpaper is recreated or shown again.
-            renderer.draw(SystemClock.elapsedRealtimeNanos() / 1e9 * scene.timeScale);
+            double now = SystemClock.elapsedRealtimeNanos() / 1e9;
+            renderer.draw(now * scene.timeScale, unlock.stage(now));
             if (!EGL14.eglSwapBuffers(display, surface)) {
                 Log.w(TAG, "eglSwapBuffers: 0x" + Integer.toHexString(EGL14.eglGetError()));
             }

@@ -812,11 +812,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1798481120,
-        "narHash": "sha256-2Ff0zYfp35VX5YEOZxGokxabp5pyt/u64MmG3CevTQk=",
+        "lastModified": 1798481464,
+        "narHash": "sha256-aYQvODffCCa9BoqMBwVxsTZPHmdcKATV0iFXCGyS470=",
         "owner": "joshsymonds",
         "repo": "DankMaterialShell",
-        "rev": "33a471299b258d71562faa5e09bb203591fd18ac",
+        "rev": "fd9b9157fc18f6919a6454c89c536fc2847dee5d",
         "type": "github"
       },
       "original": {

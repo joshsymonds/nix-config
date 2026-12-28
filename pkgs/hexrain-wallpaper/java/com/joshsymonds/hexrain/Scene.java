@@ -73,26 +73,47 @@ final class Scene {
         return new Scene(out, timeScale);
     }
 
-    /**
-     * Every uniform for the frame at scene time `t` (seconds): the scene's
-     * values plus the clocks, the pre-pass geometry and the sun slots.
-     */
-    Map<String, float[]> frame(HexrainGrid grid, double t) {
-        Map<String, float[]> out = new HashMap<>(values);
-        out.put("iTime", new float[] {(float) t});
-        out.put("heightClock", new float[] {(float) (t * get("heightDriftSpeed"))});
-        out.put("tiltClock", new float[] {(float) (t * get("tiltDriftSpeed"))});
-        out.put("backPaletteClock", new float[] {(float) (t * get("backSunPaletteSpeed"))});
-        out.put("frontPaletteClock", new float[] {(float) (t * get("frontSunPaletteSpeed"))});
-        out.put("gridCols", new float[] {grid.cols});
-        out.put("gridRows", new float[] {grid.rows});
-        out.put("gridMargin", new float[] {HexrainGrid.MARGIN});
-        out.put("gridCellTexels", new float[] {HexrainGrid.CELL_TEXELS});
-        out.put("lightCols", new float[] {grid.lightCols});
-        out.put("lightRows", new float[] {grid.lightRows});
-        out.put("lightTexelPx", new float[] {HexrainGrid.LIGHT_TEXEL_PX});
-        float[] res = values.get("iResolution");
-        SunField.field(this, t, res[0], res[1], out);
-        return out;
+    /** Per-screen storage. Programs keep references to the changing arrays across draws. */
+    final class Frame {
+        final Map<String, float[]> fixed = new HashMap<>(values);
+        final Map<String, float[]> changing = new HashMap<>();
+        private final SunField suns;
+        private final double heightDriftSpeed = get("heightDriftSpeed");
+        private final double tiltDriftSpeed = get("tiltDriftSpeed");
+        private final double backSunPaletteSpeed = get("backSunPaletteSpeed");
+        private final double frontSunPaletteSpeed = get("frontSunPaletteSpeed");
+        private final float[] time = scalar("iTime");
+        private final float[] height = scalar("heightClock");
+        private final float[] tilt = scalar("tiltClock");
+        private final float[] back = scalar("backPaletteClock");
+        private final float[] front = scalar("frontPaletteClock");
+        private final float[] stage = scalar("hsStage");
+
+        private float[] scalar(String name) {
+            float[] value = new float[1];
+            changing.put(name, value);
+            return value;
+        }
+
+        Frame(HexrainGrid grid) {
+            suns = new SunField(Scene.this, this);
+            fixed.put("gridCols", new float[] {grid.cols});
+            fixed.put("gridRows", new float[] {grid.rows});
+            fixed.put("gridMargin", new float[] {HexrainGrid.MARGIN});
+            fixed.put("gridCellTexels", new float[] {HexrainGrid.CELL_TEXELS});
+            fixed.put("lightCols", new float[] {grid.lightCols});
+            fixed.put("lightRows", new float[] {grid.lightRows});
+            fixed.put("lightTexelPx", new float[] {HexrainGrid.LIGHT_TEXEL_PX});
+        }
+
+        void update(double t, float hsStage) {
+            time[0] = (float) t;
+            height[0] = (float) (t * heightDriftSpeed);
+            tilt[0] = (float) (t * tiltDriftSpeed);
+            back[0] = (float) (t * backSunPaletteSpeed);
+            front[0] = (float) (t * frontSunPaletteSpeed);
+            stage[0] = hsStage;
+            suns.update(t);
+        }
     }
 }

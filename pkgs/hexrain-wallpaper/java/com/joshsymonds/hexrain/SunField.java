@@ -1,7 +1,5 @@
 package com.joshsymonds.hexrain;
 
-import java.util.Map;
-
 /**
  * Sun placement for the light pass: a port of DMS's
  * quickshell/Common/SunField.js. Every pixel of a frame shares the same sun
@@ -27,7 +25,30 @@ final class SunField {
 
     private static final float MARGIN = 0.18f;
 
-    private SunField() {}
+    private final Category[] categories;
+    private final double drift;
+    private final float width;
+    private final float height;
+
+    SunField(Scene scene, Scene.Frame frame) {
+        float[] res = frame.fixed.get("iResolution");
+        width = res[0];
+        height = res[1];
+        drift = scene.get("sunDriftSpeed");
+        categories = new Category[] {
+            new Category(scene, frame, "backSun", BACK_ID, SLOTS),
+            new Category(scene, frame, "backNegSun", BACK_NEG_ID, SLOTS),
+            new Category(scene, frame, "frontSun", FRONT_ID, SLOTS),
+            new Category(scene, frame, "frontNegSun", FRONT_NEG_ID, SLOTS),
+            new Category(scene, frame, "fastBackSun", FAST_BACK_ID, 1),
+        };
+    }
+
+    void update(double t) {
+        for (Category category : categories) {
+            category.update(t * drift, width, height);
+        }
+    }
 
     static float fract(float x) {
         return x - (float) Math.floor(x);
@@ -74,12 +95,12 @@ final class SunField {
      * appearance cycles elapsed for the slot's category and `wander` how far
      * along the noise path it has drifted.
      *
-     * @return {x, y, active, appearanceHash}: canvas position, 0..1
+     * @param out {x, y, active, appearanceHash}: canvas position, 0..1
      *     visibility (smooth fade at the ends), and a per-appearance hash the
      *     shader uses to pick palette phase
      */
-    static float[] placement(float slotId, float lifetime, float gap, double cycles, double wander,
-                             float resX, float resY) {
+    private static void placement(float[] out, float slotId, float lifetime, float gap, double cycles, double wander,
+                                  float resX, float resY) {
         float period = Math.max(lifetime + gap, 0.05f);
         float seedX = slotId * 41f + 17f;
         // Per-slot phase (fraction of a cycle) so slots don't spawn together.
@@ -99,54 +120,49 @@ final class SunField {
         float wx = noise(drift + ox, slotId * 13f + 11f);
         float wy = noise(drift + oy, slotId * 13f + 91f);
 
-        return new float[] {
-            resX * mix(-MARGIN, 1f + MARGIN, wx),
-            resY * mix(-MARGIN, 1f + MARGIN, wy),
-            alive * fade,
-            hash(seedX + 41f, seedY + 17f),
-        };
+        out[0] = resX * mix(-MARGIN, 1f + MARGIN, wx);
+        out[1] = resY * mix(-MARGIN, 1f + MARGIN, wy);
+        out[2] = alive * fade;
+        out[3] = hash(seedX + 41f, seedY + 17f);
     }
 
-    /**
-     * Placements for one category's slots at scene time `t`. A fractional
-     * count fades its last slot in with the fraction; slots past the count
-     * are zero.
-     */
-    private static float[][] category(Scene scene, String prefix, float baseId, double t, float resX, float resY) {
-        double count = scene.get(prefix + "Count");
-        int n = (int) Math.min(SLOTS, Math.max(0, Math.ceil(count - 1e-6)));
-        float[][] out = new float[SLOTS][4];
-        for (int s = 0; s < n; s++) {
-            out[s] = categoryPlacement(scene, prefix, s + baseId, t, resX, resY);
-            out[s][2] *= (float) Math.min(Math.max(count - s, 0), 1);
+    /** Bind slots once per screen. A fractional count fades its last slot. */
+    private static final class Category {
+        final float baseId;
+        final double lifetime;
+        final double gap;
+        final double speed;
+        final float[][] slots;
+        final float[] weights;
+
+        Category(Scene scene, Scene.Frame frame, String prefix, float baseId, int size) {
+            this.baseId = baseId;
+            lifetime = scene.get(prefix + "Lifetime");
+            gap = scene.get(prefix + "Gap");
+            speed = scene.get(prefix + "Speed");
+            // The single fast sun has neither a count nor a numeric suffix.
+            double count = size == 1 ? 1 : scene.get(prefix + "Count");
+            int active = (int) Math.min(size, Math.max(0, Math.ceil(count - 1e-6)));
+            slots = new float[size][4];
+            weights = new float[active];
+            for (int s = 0; s < size; s++) {
+                String name = size == 1 ? prefix : prefix + s;
+                if (s < active) {
+                    frame.changing.put(name, slots[s]);
+                    weights[s] = (float) Math.min(Math.max(count - s, 0), 1);
+                } else {
+                    frame.fixed.put(name, slots[s]);
+                }
+            }
         }
-        return out;
-    }
 
-    // Appearance cycles run at sunDriftSpeed / (lifetime + gap), the noise
-    // path at sunDriftSpeed × speed.
-    private static float[] categoryPlacement(Scene scene, String prefix, float slotId, double t,
-                                             float resX, float resY) {
-        double lifetime = scene.get(prefix + "Lifetime");
-        double gap = scene.get(prefix + "Gap");
-        double drift = scene.get("sunDriftSpeed");
-        double cycles = t * drift / Math.max(lifetime + gap, 0.05);
-        double wander = t * drift * scene.get(prefix + "Speed");
-        return placement(slotId, (float) lifetime, (float) gap, cycles, wander, resX, resY);
-    }
-
-    /** Puts every sun slot uniform for scene time `t` into `values`. */
-    static void field(Scene scene, double t, float resX, float resY, Map<String, float[]> values) {
-        putSlots(values, "backSun", category(scene, "backSun", BACK_ID, t, resX, resY));
-        putSlots(values, "backNegSun", category(scene, "backNegSun", BACK_NEG_ID, t, resX, resY));
-        putSlots(values, "frontSun", category(scene, "frontSun", FRONT_ID, t, resX, resY));
-        putSlots(values, "frontNegSun", category(scene, "frontNegSun", FRONT_NEG_ID, t, resX, resY));
-        values.put("fastBackSun", categoryPlacement(scene, "fastBackSun", FAST_BACK_ID, t, resX, resY));
-    }
-
-    private static void putSlots(Map<String, float[]> values, String name, float[][] slots) {
-        for (int s = 0; s < SLOTS; s++) {
-            values.put(name + s, slots[s]);
+        void update(double time, float width, float height) {
+            double cycles = time / Math.max(lifetime + gap, 0.05);
+            double wander = time * speed;
+            for (int s = 0; s < weights.length; s++) {
+                placement(slots[s], s + baseId, (float) lifetime, (float) gap, cycles, wander, width, height);
+                slots[s][2] *= weights[s];
+            }
         }
     }
 }

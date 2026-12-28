@@ -6,7 +6,6 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
-import java.util.Map;
 
 /** DMS Satin passes. All calls require a current GLES 3 context. */
 final class Renderer {
@@ -36,8 +35,10 @@ final class Renderer {
     // float is the fallback where float32 isn't colour-renderable.
     private final int cellFormat;
 
-    private Scene scene;
+    private Scene.Frame frame;
     private HexrainGrid grid;
+    private boolean scatterDrawn;
+    private boolean desktopDrawn;
     private int width;
     private int height;
     private Target cellTarget;
@@ -60,10 +61,21 @@ final class Renderer {
 
     /** Sizes the pre-pass textures for a `width` × `height` screen showing `scene`. */
     void resize(Scene scene, int width, int height) {
-        this.scene = scene;
+        HexrainGrid next = new HexrainGrid((float) scene.get("cellSize"), width, height);
+        frame = scene.new Frame(next);
+        cells.configure(frame);
+        light.configure(frame);
+        main.configure(frame);
+        desktop.configure(frame);
+        scatter.configure(frame);
+        // Surface recreation can leave both the context and texture sizes intact.
+        if (grid != null && this.width == width && this.height == height
+                && grid.cols == next.cols && grid.rows == next.rows) {
+            return;
+        }
+        grid = next;
         this.width = width;
         this.height = height;
-        grid = new HexrainGrid((float) scene.get("cellSize"), width, height);
         if (cellTarget != null) {
             cellTarget.release();
             lightTarget.release();
@@ -78,30 +90,46 @@ final class Renderer {
 
     /** Draws the frame at scene time `t` (seconds) into the current surface. */
     void draw(double t, float stage) {
-        Map<String, float[]> values = scene.frame(grid, t);
-        values.put("hsStage", new float[] {stage});
+        frame.update(t, stage);
         GLES30.glDisable(GLES30.GL_BLEND);
         GLES30.glDisable(GLES30.GL_DEPTH_TEST);
         GLES30.glBindVertexArray(vertexArray);
 
         cellTarget.bind();
-        cells.run(values);
+        cells.run();
         lightTarget.bind();
-        light.run(values);
+        light.run();
 
         GLES30.glActiveTexture(GLES30.GL_TEXTURE1);
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, cellTarget.texture);
         GLES30.glActiveTexture(GLES30.GL_TEXTURE2);
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, lightTarget.texture);
-        if (stage > 2f && stage < 3f) {
+        // Drivers can defer work until the first draw. On the wall, exercise
+        // the unlock programs once per context at one pixel each. The real
+        // passes overwrite both pixels before either can become visible.
+        if ((stage > 2f && stage < 3f) || (stage == 2f && !scatterDrawn)) {
             scatterTarget.bind();
-            scatter.run(values);
+            if (stage == 2f) {
+                GLES30.glViewport(0, 0, 1, 1);
+            }
+            scatter.run();
+            scatterDrawn = true;
         }
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0);
-        GLES30.glViewport(0, 0, width, height);
         GLES30.glActiveTexture(GLES30.GL_TEXTURE3);
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, scatterTarget.texture);
-        (stage >= 3f ? desktop : main).run(values);
+        if (stage == 2f && !desktopDrawn) {
+            GLES30.glViewport(0, 0, 1, 1);
+            desktop.run();
+            desktopDrawn = true;
+        }
+        GLES30.glViewport(0, 0, width, height);
+        if (stage >= 3f) {
+            desktop.run();
+            desktopDrawn = true;
+        } else {
+            main.run();
+        }
     }
 
     private static String read(AssetManager assets, String name) throws IOException {
@@ -121,6 +149,9 @@ final class Renderer {
         final String[] keys;
         final int[] locations;
         final int[] types;
+        final int[] changing;
+        final float[][] values;
+        int changingCount;
 
         Pass(String vertexSource, String fragmentSource) {
             int vertex = compile(GLES30.GL_VERTEX_SHADER, vertexSource);
@@ -145,6 +176,8 @@ final class Renderer {
             keys = new String[count[0]];
             locations = new int[count[0]];
             types = new int[count[0]];
+            changing = new int[count[0]];
+            values = new float[count[0]][];
             int[] size = new int[1];
             int[] type = new int[1];
             for (int u = 0; u < count[0]; u++) {
@@ -177,30 +210,48 @@ final class Renderer {
             GLES30.glUniform1i(GLES30.glGetUniformLocation(program, name), unit);
         }
 
-        /** Uploads every uniform `values` has and draws the full-screen triangle. */
-        void run(Map<String, float[]> values) {
+        /** Uniforms persist per program. Only clocks, stage and sun slots change between resizes. */
+        void configure(Scene.Frame frame) {
             use();
+            changingCount = 0;
             for (int u = 0; u < keys.length; u++) {
-                float[] v = values.get(keys[u]);
-                if (v == null) {
-                    continue;
+                float[] value = frame.changing.get(keys[u]);
+                if (value != null) {
+                    changing[changingCount++] = u;
+                    values[u] = value;
+                } else {
+                    value = frame.fixed.get(keys[u]);
+                    if (value != null) {
+                        upload(u, value);
+                    }
                 }
-                switch (types[u]) {
-                    case GLES30.GL_FLOAT:
-                        GLES30.glUniform1f(locations[u], v[0]);
-                        break;
-                    case GLES30.GL_FLOAT_VEC3:
-                        GLES30.glUniform3f(locations[u], v[0], v[1], v[2]);
-                        break;
-                    case GLES30.GL_FLOAT_VEC4:
-                        GLES30.glUniform4f(locations[u], v[0], v[1], v[2], v[3]);
-                        break;
-                    case GLES30.GL_FLOAT_MAT4:
-                        GLES30.glUniformMatrix4fv(locations[u], 1, false, v, 0);
-                        break;
-                    default:
-                        break;
-                }
+            }
+        }
+
+        private void upload(int u, float[] v) {
+            switch (types[u]) {
+                case GLES30.GL_FLOAT:
+                    GLES30.glUniform1f(locations[u], v[0]);
+                    break;
+                case GLES30.GL_FLOAT_VEC3:
+                    GLES30.glUniform3f(locations[u], v[0], v[1], v[2]);
+                    break;
+                case GLES30.GL_FLOAT_VEC4:
+                    GLES30.glUniform4f(locations[u], v[0], v[1], v[2], v[3]);
+                    break;
+                case GLES30.GL_FLOAT_MAT4:
+                    GLES30.glUniformMatrix4fv(locations[u], 1, false, v, 0);
+                    break;
+                default:
+                    break;
+            }
+        }
+
+        void run() {
+            use();
+            for (int i = 0; i < changingCount; i++) {
+                int u = changing[i];
+                upload(u, values[u]);
             }
             GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3);
         }

@@ -75,10 +75,6 @@ public final class HexrainWallpaper extends WallpaperService {
      * crosses the scales. Nothing renders while hidden.
      */
     private final class HexrainEngine extends Engine implements Choreographer.FrameCallback {
-        private static final long FRAME_INTERVAL_NS = 1_000_000_000L / 60;
-        // A vsync landing a little early still counts as the next 60 Hz frame.
-        private static final long FRAME_SLACK_NS = 2_000_000L;
-
         private final HandlerThread thread = new HandlerThread("hexrain");
         private Handler handler;
 
@@ -119,9 +115,10 @@ public final class HexrainWallpaper extends WallpaperService {
         private EGLSurface surface = EGL14.EGL_NO_SURFACE;
         private Scene scene;
         private Renderer renderer;
+        private boolean surfaceReady;
         private boolean visible;
         private boolean frameRequested;
-        private long lastFrameNs;
+        private final Unlock.FrameClock clock = new Unlock.FrameClock();
 
         @Override
         public void onCreate(SurfaceHolder holder) {
@@ -161,7 +158,9 @@ public final class HexrainWallpaper extends WallpaperService {
             runAndWait(() -> {
                 float density = getResources().getDisplayMetrics().density;
                 renderer.resize(scene.forScreen(width, height, density), width, height);
+                surfaceReady = true;
                 drawFrame();
+                requestFrame();
             });
         }
 
@@ -183,6 +182,9 @@ public final class HexrainWallpaper extends WallpaperService {
                 refreshLock();
             }
             handler.post(() -> {
+                if (!visible) {
+                    clock.reset();
+                }
                 this.visible = visible;
                 requestFrame();
             });
@@ -201,18 +203,19 @@ public final class HexrainWallpaper extends WallpaperService {
         @Override
         public void doFrame(long frameTimeNanos) {
             frameRequested = false;
-            if (!visible) {
+            if (!visible || !surfaceReady) {
                 return;
             }
-            if (frameTimeNanos - lastFrameNs >= FRAME_INTERVAL_NS - FRAME_SLACK_NS) {
-                lastFrameNs = frameTimeNanos;
-                drawFrame();
+            if (clock.due(frameTimeNanos)) {
+                // Choreographer uses nanoTime. Subtract callback latency from
+                // the boot clock, which also includes time spent asleep.
+                drawFrame(System.nanoTime() - frameTimeNanos);
             }
             requestFrame();
         }
 
         private void requestFrame() {
-            if (visible && !frameRequested && surface != EGL14.EGL_NO_SURFACE) {
+            if (visible && !frameRequested && surfaceReady) {
                 frameRequested = true;
                 choreographer.postFrameCallback(this);
             }
@@ -259,16 +262,19 @@ public final class HexrainWallpaper extends WallpaperService {
                     throw new IllegalStateException("shader assets", e);
                 }
             }
-            requestFrame();
         }
 
         private void drawFrame() {
-            if (surface == EGL14.EGL_NO_SURFACE) {
+            drawFrame(0);
+        }
+
+        private void drawFrame(long callbackDelayNs) {
+            if (!surfaceReady) {
                 return;
             }
             // Scene time runs on the clock since boot, so the field carries on
             // where it was whenever the wallpaper is recreated or shown again.
-            double now = SystemClock.elapsedRealtimeNanos() / 1e9;
+            double now = clock.seconds(SystemClock.elapsedRealtimeNanos(), callbackDelayNs);
             renderer.draw(now * scene.timeScale, unlock.stage(now));
             if (!EGL14.eglSwapBuffers(display, surface)) {
                 Log.w(TAG, "eglSwapBuffers: 0x" + Integer.toHexString(EGL14.eglGetError()));
@@ -276,6 +282,8 @@ public final class HexrainWallpaper extends WallpaperService {
         }
 
         private void destroySurface() {
+            surfaceReady = false;
+            clock.reset();
             if (surface != EGL14.EGL_NO_SURFACE) {
                 EGL14.eglMakeCurrent(display, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT);
                 EGL14.eglDestroySurface(display, surface);

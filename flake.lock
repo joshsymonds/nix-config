@@ -812,11 +812,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1798481602,
-        "narHash": "sha256-VveUkr+J50G5CWGdTPOWD4bX3P2adpOnK/eRzO4LH6s=",
+        "lastModified": 1798485945,
+        "narHash": "sha256-cOf8exvZtQz7N5UEAB7FbLekJK3uU5bygU2S8IphcVU=",
         "owner": "joshsymonds",
         "repo": "DankMaterialShell",
-        "rev": "94bd0083016a5cda534fc2aac0fe10d509df6dd4",
+        "rev": "2009c53d8b667940baa093d25a89971b9e9fff35",
         "type": "github"
       },
       "original": {
@@ -900,11 +900,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1792545543,
-        "narHash": "sha256-TbsKGY/dTOeZhvcVT45fDYEvL4NMLszk3Ckq3CqWtXA=",
+        "lastModified": 1798485945,
+        "narHash": "sha256-cOf8exvZtQz7N5UEAB7FbLekJK3uU5bygU2S8IphcVU=",
         "owner": "joshsymonds",
         "repo": "DankMaterialShell",
-        "rev": "0e9f4be5dd55d1ad63bc98613ad4fda6fa572fbc",
+        "rev": "2009c53d8b667940baa093d25a89971b9e9fff35",
         "type": "github"
       },
       "original": {
@@ -1976,11 +1976,11 @@
         "rust-overlay": "rust-overlay_2"
       },
       "locked": {
-        "lastModified": 1794704700,
-        "narHash": "sha256-7hr2boDlTHMAZletxr1ZghZpiMYD7ZGWWixnpyDdAf8=",
+        "lastModified": 1798485958,
+        "narHash": "sha256-mreHsb5Rw2jfUazfGjTLTffDqmffgMtiC9RfskdIAHA=",
         "owner": "joshsymonds",
         "repo": "halmasuit",
-        "rev": "717b2ff8d2de475f457e5c602587712d4a8684fc",
+        "rev": "dfbe5a9a158e507720271284ec569754ebdf9869",
         "type": "github"
       },
       "original": {

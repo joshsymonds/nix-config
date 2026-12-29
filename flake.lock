@@ -3302,28 +3302,6 @@
         "type": "github"
       }
     },
-    "vada": {
-      "inputs": {
-        "home-manager": "home-manager_3",
-        "nixpkgs": [
-          "nixpkgs"
-        ]
-      },
-      "locked": {
-        "lastModified": 1798578739,
-        "narHash": "sha256-YyuW+VsVxyE34+tvY0rsj739lgzWQCtz0oUkwJvbIXI=",
-        "owner": "joshsymonds",
-        "repo": "vada",
-        "rev": "6209018a2768a6d49625c65f5a3e407df643c94c",
-        "type": "github"
-      },
-      "original": {
-        "owner": "joshsymonds",
-        "ref": "v0.107.0",
-        "repo": "vada",
-        "type": "github"
-      }
-    },
     "parlor": {
       "inputs": {
         "nixpkgs": [
@@ -3565,7 +3543,6 @@
         "nixpkgs-inference": "nixpkgs-inference",
         "nixpkgs-open-webui": "nixpkgs-open-webui",
         "openai-plugins": "openai-plugins",
-        "vada": "vada",
         "parlor": "parlor",
         "patchbay": "patchbay",
         "redlib-fork": "redlib-fork",
@@ -3579,7 +3556,8 @@
         "spicetify-nix": "spicetify-nix",
         "steward": "steward",
         "targetprocess-mcp": "targetprocess-mcp",
-        "treefmt-nix": "treefmt-nix_4"
+        "treefmt-nix": "treefmt-nix_4",
+        "vada": "vada"
       }
     },
     "rust-overlay": {
@@ -4074,6 +4052,28 @@
       "original": {
         "owner": "numtide",
         "repo": "treefmt-nix",
+        "type": "github"
+      }
+    },
+    "vada": {
+      "inputs": {
+        "home-manager": "home-manager_3",
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1798582086,
+        "narHash": "sha256-ghz3VN27+BAHX1aGRD4wvQZIRfddCcYJO+MhWqaeBik=",
+        "owner": "joshsymonds",
+        "repo": "vada",
+        "rev": "1d52501da87e6c76b78086c4de7f19bbb37ec9c5",
+        "type": "github"
+      },
+      "original": {
+        "owner": "joshsymonds",
+        "ref": "v0.108.0",
+        "repo": "vada",
         "type": "github"
       }
     },

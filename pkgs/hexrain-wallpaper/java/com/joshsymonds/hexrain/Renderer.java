@@ -107,13 +107,17 @@ final class Renderer {
                                  GLES30.GL_RGBA16F, GLES30.GL_LINEAR);
         scatterTarget = new Target((width + 3) / 4, (height + 3) / 4,
                                    GLES30.GL_RGBA16F, GLES30.GL_LINEAR);
-        turnTarget = new Target(Unlock.TurnScale.REDUCED.pixels(width), Unlock.TurnScale.REDUCED.pixels(height),
+        turnTarget = new Target(Unlock.turnExtent(width), Unlock.turnExtent(height),
                                 GLES30.GL_RGBA8, GLES30.GL_LINEAR);
     }
 
     /** Draws the frame at scene time `t` (seconds) into the current surface. */
     void draw(double t, float stage, float turnOpacity, Unlock.TurnScale scale) {
-        frame.update(t, stage);
+        boolean turning = stage > 2f && stage < 3f;
+        int w = turning ? scale.pixels(turnTarget.width) : width;
+        int h = turning ? scale.pixels(turnTarget.height) : height;
+        // Give both the cell bounds and the edge filter the actual footprint.
+        frame.update(t, stage, Math.max((float) width / w, (float) height / h));
         GLES30.glDisable(GLES30.GL_BLEND);
         GLES30.glDisable(GLES30.GL_DEPTH_TEST);
         GLES30.glBindVertexArray(vertexArray);
@@ -130,7 +134,7 @@ final class Renderer {
         // Drivers can defer work until the first draw. On the wall, exercise
         // the unlock programs once per context at one pixel each. The real
         // passes overwrite both pixels before either can become visible.
-        if ((stage > 2f && stage < 3f) || (stage == 2f && !scatterDrawn)) {
+        if (turning || (stage == 2f && !scatterDrawn)) {
             scatterTarget.bind();
             if (stage == 2f) {
                 GLES30.glViewport(0, 0, 1, 1);
@@ -146,12 +150,10 @@ final class Renderer {
             desktop.run();
             desktopDrawn = true;
         }
-        if (stage < 3f && turnOpacity > 0f) {
-            // Both scales share one allocation. The presentation program
+        if (turning) {
+            // All scales share one allocation. The presentation program
             // retains the last viewport size through the fade to native home.
             turnTarget.bind();
-            int w = scale.pixels(width);
-            int h = scale.pixels(height);
             GLES30.glViewport(0, 0, w, h);
             main.run();
             presentTurn.use();
@@ -257,7 +259,7 @@ final class Renderer {
             GLES30.glUniform1i(GLES30.glGetUniformLocation(program, name), unit);
         }
 
-        /** Uniforms persist per program. Only clocks, stage and sun slots change between resizes. */
+        /** Uniforms persist per program. Clocks, stage, sample pitch and sun slots change each frame. */
         void configure(Scene.Frame frame) {
             use();
             changingCount = 0;

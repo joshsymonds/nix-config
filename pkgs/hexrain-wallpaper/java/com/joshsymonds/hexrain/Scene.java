@@ -88,6 +88,7 @@ final class Scene {
         private final float[] back = scalar("backPaletteClock");
         private final float[] front = scalar("frontPaletteClock");
         private final float[] stage = scalar("hsStage");
+        private final float[] pitch = scalar("turnPitch");
 
         private float[] scalar(String name) {
             float[] value = new float[1];
@@ -106,13 +107,14 @@ final class Scene {
             fixed.put("lightTexelPx", new float[] {HexrainGrid.LIGHT_TEXEL_PX});
         }
 
-        void update(double t, float hsStage) {
+        void update(double t, float hsStage, float turnPitch) {
             time[0] = (float) t;
             height[0] = (float) (t * heightDriftSpeed);
             tilt[0] = (float) (t * tiltDriftSpeed);
             back[0] = (float) (t * backSunPaletteSpeed);
             front[0] = (float) (t * frontSunPaletteSpeed);
             stage[0] = hsStage;
+            pitch[0] = turnPitch;
             suns.update(t);
         }
     }

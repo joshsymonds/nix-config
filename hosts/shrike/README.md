@@ -154,18 +154,17 @@ Unlocking turns them over to reveal the everyday palette over three seconds.
 On systems that send Android's `android.wallpaper.keyguardgoingaway` command,
 the turn starts as the lock screen leaves. Otherwise it starts when Android
 reports the unlock. Waking the screen alone leaves the graphite wall up.
-During the turn, bloom and shafts use a quarter of the screen width and
-height. Each lighting sample traces up to 24 rays instead of 48. Adjacent
-samples cover complementary halves of the pattern. Dim halos and empty
-shafts can stop after 12 rays.
+Bloom and shafts use a quarter of the screen width and height. Each
+lighting sample uses eight rays for the halo and eight steps per shaft.
+Six adjacent halo samples cover the 48-point spiral.
 
-If the renderer falls behind, the turn temporarily renders at 80% of
-each dimension. Three consecutive intervals near 30 fps trigger that
-change in about 100 ms. Three more in a row at 80% take it down to
-two thirds of each dimension, using the same texture. Smaller overruns
-still need two slow windows to reach 80%. Five clean windows restore
-one step of detail. If the turn finishes at reduced detail, the last
-frame fades into the native home scene over 100 ms.
+From the first moving frame, the turn uses half the screen width and
+height. At 1344 × 2992 the color pass starts at 672 × 1496. Three
+consecutive intervals near 30 fps drop it to 538 × 1197. Three more
+drop it to 448 × 998. Smaller overruns need two slow windows to trigger
+the first reduction. Five clean windows restore one step of detail.
+All three sizes use the same texture. The last moving frame fades into
+the native home scene over 100 ms.
 Lock and home render at native resolution. The animation clock continues
 behind apps, so returning home later won't replay an unlock.
 

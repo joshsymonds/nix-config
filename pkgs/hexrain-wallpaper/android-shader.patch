@@ -11,25 +11,24 @@
  esac
 --- a/quickshell/Shaders/frag/chrome_hexrain.frag
 +++ b/quickshell/Shaders/frag/chrome_hexrain.frag
-@@ -512,6 +512,17 @@
-     return mix(hue,vec3(1),0.20*smoothstep(0.45,1.0,core))*core;
+@@ -26,6 +26,7 @@
+ layout(std140, binding = 0) uniform buf {
+     mat4 qt_Matrix;
+     float qt_Opacity;
++    float turnPitch;
+     float hsStage;  // 0 black, 1 boot, 2 wall, 3 desktop
+     float iTime;
+     float intensity;
+@@ -220,7 +221,7 @@
+     float e2 = abs(dot(p, vec2(-0.5, 0.8660254)));
+     float extent = max(e0, max(e1, e2));
+     vec2 normal = (e0 >= e1 && e0 >= e2) ? vec2(1.0, 0.0) : vec2(0.5, 0.8660254);
+-    return edgeCoverage(a - extent, normal);
++    return edgeCoverage((a - extent) / max(1.0, ubuf.turnPitch), normal);
  }
- #ifdef HS_SCATTER
-+#ifdef HS_ANDROID
-+// Cover the whole kernel in 12 taps, then fill the gaps for bright
-+// highlights. Neighboring texels use complementary halves of the
-+// 48-point pattern. The bilinear resolve blends them in the same frame.
-+int scatterTap(int j) {
-+    ivec2 pixel = ivec2(gl_FragCoord.xy);
-+    int parity = (pixel.x + pixel.y) & 1;
-+    return 4 * (j % 12) + (j < 12 ? 0 : 2) + parity;
-+}
-+#endif
-+
- // Soft optical halo from nearby visible openings. Every tap follows a
- // camera ray to the back plane. No projection along the tile faces.
- float cameraGap(vec2 p,vec3 ro,float dx,float dy,float a){
-@@ -534,12 +545,29 @@
+
+ vec3 rotate(vec4 q, vec3 v) {
+@@ -534,12 +535,32 @@
      vec3 radiance=throughLight(px,ro,rd);
      if(max(radiance.r,max(radiance.g,radiance.b))<0.009)return vec3(0);
      float openSum=0.0;
@@ -39,54 +38,81 @@
 +    vec2 cell = nearestTile(px, dx, dy, local);
 +    if (hexExtent(local) + 19.0 < 0.5 * dx && sin(cellTexel(cell, 9.0).y) <= 0.13)
 +        return vec3(0);
-+    float peak = max(radiance.r, max(radiance.g, radiance.b));
-+    for (int s = 0; s < 24; s++) {
-+        if (s == 12 && peak < 0.25 && (openSum == 0.0 || peak < 0.05))
-+            return radiance * (0.88 / 12.0) * openSum;
-+        int j = scatterTap(s);
++    // A 2x3 block covers the 48-point spiral. Keep the interleave
++    // fixed in canvas space so the bilinear resolve is stable in time.
++    vec2 grid = mod(floor(gl_FragCoord.xy), vec2(2.0, 3.0));
++    float phase = grid.x + 2.0 * grid.y;
++    const int taps = 8;
++    for(int j=0;j<taps;j++){
++        float sampleIndex = 6.0 * float(j) + phase;
++        float angle=sampleIndex*2.39996323;
++        vec2 tap=px+vec2(cos(angle),sin(angle))*(0.65+sampleIndex*0.39);
++        openSum+=cameraGap(tap,ro,dx,dy,a);
++    }
++    return radiance*(0.88/float(taps))*openSum;
 +#else
      for(int j=0;j<48;j++){
-+#endif
          float angle=float(j)*2.39996323;
          vec2 tap=px+vec2(cos(angle),sin(angle))*(0.65+float(j)*0.39);
          openSum+=cameraGap(tap,ro,dx,dy,a);
      }
-+#ifdef HS_ANDROID
-+    return radiance*(0.88/24.0)*openSum;
-+#else
      return radiance*(0.88/48.0)*openSum;
 +#endif
  }
 
  float slitVisibility(Slab slab, vec3 lightRay, vec3 eyeRay) {
-@@ -600,7 +628,14 @@
+@@ -599,7 +620,11 @@
+         if(dist>COLUMN_RADIUS)continue;
          float sum=0.0;
          float offset=fract(52.982*fract(dot(px,vec2(0.06711056,0.00583715))));
-         const int N=48;
 +#ifdef HS_ANDROID
-+        for (int s = 0; s < 24; s++) {
-+            // Keep narrow slits near the core even if the first taps missed.
-+            if (s == 12 && sum == 0.0 && dist > -0.044 * sun.z) break;
-+            int j = scatterTap(s);
++        const int N=8;
 +#else
-         for(int j=0;j<N;j++){
+         const int N=48;
 +#endif
+         for(int j=0;j<N;j++){
              float f=(float(j)+0.30+0.40*offset)/float(N);
              float z=max(surface,0.0)+f*(900.0+f*700.0);
-             float q=(1.0-z/ro.z)/(1.0-z/sun.z);
-@@ -611,6 +646,11 @@
+@@ -611,6 +636,9 @@
              float visible=slit(p,sun,ro,dx,dy,a);
              sum+=visible*gate*(0.52+0.48*smoothstep(0.0,0.26,f))*(1.0-smoothstep(0.06,1.0,f));
          }
 +#ifdef HS_ANDROID
 +        if (sum == 0.0) continue;
-+        // Normalization below uses all N=48 taps, of which we took half.
-+        sum *= 2.0;
 +#endif
          vec3 col=risingSun(lightAt(sun.xy,0.0).rgb,lightAt(centre,1.0).rgb);
          outLight+=mix(col,vec3(1.0),0.15)*e.z*sum*(2.42/float(N))*(1.0-smoothstep(200.0,COLUMN_RADIUS,dist));
      }
-@@ -970,7 +1010,9 @@
+@@ -881,6 +909,19 @@
+     return mix(body, seam, pour * (1.0 - smoothstep(0.0, HALO_PX, distIn)));
+ }
+
++// During unlock the second face is either Satin or graphite.
++// Use the same Satin estimate as the desktop as each tile settles.
++vec3 edgeShade(Hit hit, vec3 ro, vec3 rd, float i, float apothem, float halfT) {
++    if (HS_STAGE >= 3.0 || hit.side > 0.0)
++        return standInScale(hit, ro, rd, i, apothem, halfT);
++    vec2 pos = ro.xy + rd.xy * hit.t;
++    vec4 light = lightAt(pos, 0.0);
++    float wash = dot(light.rgb, vec3(0.27, 0.62, 0.11));
++    float height = cellTexel(hit.cell, 9.0).x;
++    float raised = clamp(0.5 + height / max(2.0 * ubuf.heightRange, 0.001), 0.0, 1.0);
++    return vec3(0.046 + 0.111*raised + 0.065*wash + 0.20*light.a);
++}
++
+ // Reach of neighbour k into this cell (cell pass): k = 0..3 in r03, 4, 5
+ // in the zw of d45's texel.
+ float reachAt(vec4 r03, vec4 d45, int k) {
+@@ -924,7 +965,7 @@
+ // behind, or the underglow through the gap. That antialiases both sides
+ // of every outline, gaps and overlaps alike.
+ vec3 scaleField(vec2 px, float i, float pitchX, float pitchY) {
+-    const float AA_PX = 0.75;   // neighbourReach in the cell pass grows by the same
++    float AA_PX = 0.75 * max(1.0, ubuf.turnPitch);
+     float seamWidth = max(0.1, ubuf.hexBevel * i * 0.04);
+     float apothem = i - seamWidth;
+     float camDist = max(ubuf.cameraDistance, 100.0);
+@@ -970,7 +1011,9 @@
      vec3 fog=vec3(0.0);
  #ifndef HS_DESKTOP
      if (fract(HS_STAGE) != 0.0) {
@@ -97,30 +123,18 @@
          vec2 uv = px / (ceil(ubuf.iResolution.xy * 0.5) * 2.0);
  #else
          vec2 uv = (px - ubuf.windowGeom.xy) / (ceil(ubuf.windowGeom.zw * 0.5) * 2.0);
-@@ -1007,10 +1049,18 @@
-     vec3 color = shadeScale(main, ro, rd, i, pitchX, pitchY, apothem, depthOf(main.cell)) * mainCoverage;
+@@ -1008,9 +1051,7 @@
      if (mainCoverage >= 1.0)
          return color+fog;
--    if (otherCoverage > 0.0)
+     if (otherCoverage > 0.0)
 -        color += (HS_STAGE < 3.0
 -                  ? shadeScale(other, ro, rd, i, pitchX, pitchY, apothem, depthOf(other.cell))
 -                  : standInScale(other, ro, rd, i, apothem, depthOf(other.cell))) * otherCoverage;
-+    if (otherCoverage > 0.0) {
-+        // Resolve each shared edge as its tile settles. Switching every
-+        // secondary sample together on the first desktop frame flashes
-+        // highlights along otherwise stationary edges.
-+        float moving = HS_STAGE >= 3.0 ? 0.0 : HS_STAGE < 2.0 ? 1.0
-+            : smoothstep(0.0, 0.6, cellTexel(other.cell, 9.0).y);
-+        float depth = depthOf(other.cell);
-+        if (moving < 1.0)
-+            color += standInScale(other, ro, rd, i, apothem, depth) * ((1.0 - moving) * otherCoverage);
-+        if (moving > 0.0)
-+            color += shadeScale(other, ro, rd, i, pitchX, pitchY, apothem, depth) * (moving * otherCoverage);
-+    }
++        color += edgeShade(other, ro, rd, i, apothem, depthOf(other.cell)) * otherCoverage;
      float gap = 1.0 - coverage - behindCoverage;
      if (gap > 0.0)
          color += gapGlow(px, cellIdx, local, ro, rd, pitchY, halfT) * gap;
-@@ -1020,8 +1070,9 @@
+@@ -1020,8 +1061,9 @@
 
  #ifdef HS_SCATTER
  void main() {
@@ -132,3 +146,31 @@
      vec2 p = gl_FragCoord.xy * 2.0;
  #else
      vec2 p = ubuf.windowGeom.xy + qt_TexCoord0 * (ceil(ubuf.windowGeom.zw * 0.5) * 2.0);
+--- a/quickshell/Shaders/frag/chrome_hexrain_cells.frag
++++ b/quickshell/Shaders/frag/chrome_hexrain_cells.frag
+@@ -33,6 +33,7 @@
+ layout(std140, binding = 0) uniform buf {
+     mat4 qt_Matrix;
+     float qt_Opacity;
++    float turnPitch;
+     float hsStage;  // 0 black, 1 boot, 2 wall, 3 desktop
+     float iTime;
+     float cellSize;
+@@ -210,7 +211,7 @@
+ // The main pass casts its rays from the camera through each pixel's
+ // point on the canvas plane, so a scale can only be hit at pixels inside
+ // its silhouette projected from the camera onto that plane: the hull of
+-// its twelve slab corners (inradius grown by the main pass's AA_PX, 0.75)
++// its twelve slab corners (inradius grown by the main pass's AA_PX)
+ // projected there. Its reach is how far that hull extends past the
+ // shared edge, plus half a px for rounding.
+ float neighbourReach(vec2 center, float k, float pitchX, float pitchY, float i) {
+@@ -218,7 +219,7 @@
+     vec4 q = scaleOrientation(c);
+     vec3 lift = vec3(c, heightPx(c));
+     float seamWidth = max(0.1, ubuf.hexBevel * i * 0.04);
+-    float corner = (i - seamWidth + 0.75) * 1.1547005;   // inradius / cos 30°
++    float corner = (i - seamWidth + 0.75 * max(1.0, ubuf.turnPitch)) * 1.1547005;   // inradius / cos 30°
+     float halfT = halfDepth(c);
+     float camDist = max(ubuf.cameraDistance, 100.0);
+     vec2 eye = ubuf.iResolution.xy * 0.5;

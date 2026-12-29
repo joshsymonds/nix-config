@@ -46,8 +46,14 @@ final class Unlock {
         return state == State.WALL ? 2f : (float) (2 + Math.min(1, Math.max(0, now - start) / duration));
     }
 
+    // The first moving frame already overlaps keyguard dismissal. Start
+    // with one sample per 2x2 pixels, then adapt inside that allocation.
+    static int turnExtent(int size) {
+        return size / 2 + size % 2;
+    }
+
     enum TurnScale {
-        NATIVE(1, 1), REDUCED(4, 5), LOW(2, 3);
+        FULL(1, 1), REDUCED(4, 5), LOW(2, 3);
 
         private final int numerator;
         private final int denominator;
@@ -68,7 +74,7 @@ final class Unlock {
         private static final long INTERVAL_NS = 1_000_000_000L / 60;
         private static final long SLACK_NS = 2_000_000L;
         private static final long DETAIL_FADE_NS = 100_000_000L;
-        private long lastReducedNs = Long.MIN_VALUE;
+        private long lastTurnNs = Long.MIN_VALUE;
         private long nextNs = Long.MIN_VALUE;
         private long lastElapsedNs;
         private long windowStartNs = Long.MIN_VALUE;
@@ -76,7 +82,7 @@ final class Unlock {
         private int consecutiveMisses;
         private int intervals;
         private int streak;
-        private TurnScale scale = TurnScale.NATIVE;
+        private TurnScale scale = TurnScale.FULL;
 
         TurnScale turnScale() {
             return scale;
@@ -84,7 +90,7 @@ final class Unlock {
 
         void reset() {
             nextNs = Long.MIN_VALUE;
-            lastReducedNs = Long.MIN_VALUE;
+            lastTurnNs = Long.MIN_VALUE;
             resetQuality();
         }
 
@@ -94,33 +100,35 @@ final class Unlock {
             consecutiveMisses = 0;
             intervals = 0;
             streak = 0;
-            scale = TurnScale.NATIVE;
+            scale = TurnScale.FULL;
         }
 
         // Reuse the last reduced turn for the first few native home frames.
         // Use elapsed time so redraws agree and a delayed return expires the
         // blend. Never carry a snapshot across a lock or a surface change.
         float turnOpacity(float stage, long vsyncNs) {
-            if (reduceTransition(stage, vsyncNs)) {
-                lastReducedNs = lastElapsedNs;
+            reduceTransition(stage, vsyncNs);
+            if (stage > 2f && stage < 3f) {
+                lastTurnNs = lastElapsedNs;
                 return 1f;
             }
-            if (stage < 3f || lastReducedNs == Long.MIN_VALUE
-                    || lastElapsedNs - lastReducedNs >= DETAIL_FADE_NS) {
-                lastReducedNs = Long.MIN_VALUE;
+            if (stage < 3f || lastTurnNs == Long.MIN_VALUE
+                    || lastElapsedNs - lastTurnNs >= DETAIL_FADE_NS) {
+                lastTurnNs = Long.MIN_VALUE;
                 return 0f;
             }
-            float t = (float) (lastElapsedNs - lastReducedNs) / DETAIL_FADE_NS;
+            float t = (float) (lastElapsedNs - lastTurnNs) / DETAIL_FADE_NS;
             return 1f - t * t * (3f - 2f * t);
         }
 
+        // Track additional reductions relative to the turn target.
         boolean reduceTransition(float stage, long vsyncNs) {
             if (stage <= 2f || stage >= 3f) {
                 resetQuality();
                 return false;
             }
             if (vsyncNs == REDRAW) {
-                return scale != TurnScale.NATIVE;
+                return scale != TurnScale.FULL;
             }
             // Three consecutive draws at roughly 30 fps merit an early
             // reduction. A single hitch or uneven 90 Hz cadence does not.
@@ -134,7 +142,7 @@ final class Unlock {
             if (consecutiveMisses == 3) {
                 // Require a fresh streak at the reduced size before
                 // cutting further. Count only actual drawn intervals.
-                scale = scale == TurnScale.NATIVE ? TurnScale.REDUCED : TurnScale.LOW;
+                scale = scale == TurnScale.FULL ? TurnScale.REDUCED : TurnScale.LOW;
                 consecutiveMisses = 0;
                 windowStartNs = vsyncNs;
                 intervals = 0;
@@ -147,18 +155,18 @@ final class Unlock {
                 windowStartNs = vsyncNs;
             } else if (++intervals == 6) {
                 long overrun = vsyncNs - windowStartNs - intervals * INTERVAL_NS;
-                boolean reduced = scale != TurnScale.NATIVE;
+                boolean reduced = scale != TurnScale.FULL;
                 boolean change = reduced ? overrun <= 6_000_000L : overrun > 8_000_000L;
                 streak = change ? streak + 1 : 0;
                 if (streak == (reduced ? 5 : 2)) {
-                    scale = scale == TurnScale.REDUCED ? TurnScale.NATIVE : TurnScale.REDUCED;
+                    scale = scale == TurnScale.REDUCED ? TurnScale.FULL : TurnScale.REDUCED;
                     consecutiveMisses = 0;
                     streak = 0;
                 }
                 windowStartNs = vsyncNs;
                 intervals = 0;
             }
-            return scale != TurnScale.NATIVE;
+            return scale != TurnScale.FULL;
         }
 
         boolean due(long vsyncNs) {

@@ -23,6 +23,7 @@ public final class UnlockTest {
             assert frames == 180 : hz + " Hz drew " + frames;
             checkRecovery(hz);
         }
+        checkTurnBudget();
         checkTransitionQuality();
         checkRepeatedMisses();
         checkPersistentDrops();
@@ -59,6 +60,28 @@ public final class UnlockTest {
         assert turn.stage(116) == 2;
         turn.setLocked(false, 120);
         assert turn.stage(150) == 3; // Unlocked into an opaque app, then returned home.
+    }
+
+    private static void checkTurnBudget() {
+        Unlock.FrameClock clock = new Unlock.FrameClock();
+        int w = Unlock.turnExtent(1344);
+        int h = Unlock.turnExtent(2992);
+        assert w * h * 4 == 1344 * 2992;
+        assert Unlock.turnExtent(1) == 1;
+        assert Unlock.turnExtent(1081) == 541;
+        assert clock.turnOpacity(2f, 0) == 0f;
+        assert clock.turnOpacity(2.001f, Unlock.FrameClock.REDRAW) == 1f;
+        for (int i = 0; i <= 6; i++) {
+            assert clock.turnOpacity(2.5f, i * 33_333_333L) == 1f;
+            assert clock.turnScale().pixels(w) == (i < 3 ? 672 : i < 6 ? 538 : 448);
+            assert clock.turnScale().pixels(h) == (i < 3 ? 1496 : i < 6 ? 1197 : 998);
+        }
+        assert clock.turnOpacity(2f, 250_000_000L) == 0f;
+        // Fade also applies to a smooth turn with no additional reductions.
+        clock.seconds(1_000_000_000L, 0);
+        assert clock.turnOpacity(2.99f, 1_000_000_000L) == 1f;
+        clock.seconds(1_050_000_000L, 0);
+        assert clock.turnOpacity(3f, 1_050_000_000L) == 0.5f;
     }
 
     private static void checkKeyguardExit() {

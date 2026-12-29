@@ -46,17 +46,20 @@ that provides `programs.vada`, `vada-node` and `observability/vada-rules.yml`.
 Keep the previous generation and a verified backup until the fleet passes
 its checks. Home Manager installs the new names but does not move stored data.
 
-1. Drain sessions, holders and old gate jobs before stopping writers and
+1. Follow the matching release's `docs/delivery/vada-fleet.md` protocol 9
+   transition. Let switching sessions finish naturally. Drain remaining
+   holders and old gate jobs before stopping writers and
    backup timers. Keep older clients on their matching generation until
    their remote host supports `vada open --remote`. Do not run both sets of
    units against the same data or ports.
-2. Preserve each host's mutable configuration and state under the new
+2. Use the release's `scripts/migration/host/` procedure to preserve
+   each host's mutable configuration and state under the new
    `~/.config/vada` and `~/.local/state/vada` paths. Let Home Manager recreate
    its links. Update external class definitions to use `vada-fleet-class`,
    `vada-gate` and the `vada` SSH user. The shared S3 cache starts cold under
    the `vada/` prefix. Leave existing objects untouched.
-3. On ultraviolet, follow the matching app release's PostgreSQL cutover
-   procedure. The schema digest matters. Preserve the source cluster, WAL
+3. On ultraviolet, follow the matching release's one-time PostgreSQL
+   import from v0.107.0 before the first seal. The schema digest matters. Preserve the source cluster, WAL
    archive and evidence. Verify the migrated `pgdata`, database `vada`,
    roles `vada_owner`, `vada_writer`, `vada_reader`, peer mappings and private
    `<store path>.postgres` file against `$XDG_RUNTIME_DIR/vada-postgres`.
@@ -69,8 +72,9 @@ its checks. Home Manager installs the new names but does not move stored data.
    settings and check that Claude lists one managed `vada` MCP server.
 5. Verify the controller, nodes, gateway, notifications and both Prometheus
    jobs (`vadad` and `vada-serve`). Check a fresh backup and restore before
-   retiring the old generation. Roll back the fleet and its matching data
-   together if verification fails.
+   retiring the old generation. Hand back the original fleet and data
+   together only before the first seal while writes remain fenced. After a
+   seal or possible write, preserve all evidence and recover forward.
 
 ## Help
 

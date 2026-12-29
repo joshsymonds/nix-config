@@ -7,8 +7,8 @@
 }: let
   cfg = config.programs.claudeCode;
 
-  # Hosts that serve orrery's MCP tools: the orreryd --sessions host, and each
-  # agent running `orrery node`.
+  # Vada's MCP tools run on the controller (`vadad --sessions`) and each
+  # agent running `vada node`.
   orreryMcp = (config.services.orreryd.sessions or false) || (config.services.orreryNode.enable or false);
 
   # nixd for Claude Code's LSP tool, packaged as a one-plugin directory
@@ -95,7 +95,7 @@
       lib.recursiveUpdate settingsJsonWithMarketplaces overlay
     ));
 
-  # The gateway Claude Code talks to: orrery's gateway when this host runs it
+  # The gateway Claude Code talks to: Vada's gateway when this host runs it
   # (serveClaude, the controller) or uses the controller's over the tailnet
   # (viaController, an agent), else the local patchbay. `or false` keeps
   # hosts that never import home-manager/orrery/gateway.nix or
@@ -191,11 +191,11 @@
         }
         // lib.optionalAttrs (config.services.orreryGateway.viaController or false) {
           # An agent's Claude Code reaches Anthropic only through the
-          # controller's orrery gateway, whose forward seats replace the
+          # controller's Vada gateway, whose forward seats replace the
           # caller's credential with the stored account's token. Claude Code
           # still refuses to send any request while its own OAuth login has
           # expired, which a login it never refreshes eventually does: on
-          # 2026-12-03 vermissian's lapsed and every orrery step there died
+          # 2026-12-03 vermissian's lapsed and every Vada step there died
           # with "this login reached its time limit". A placeholder bearer
           # makes the client skip its OAuth login; the gateway discards it.
           # Only on viaController hosts: patchbay's forward seats pass the
@@ -203,7 +203,7 @@
           ANTHROPIC_AUTH_TOKEN = "orrery-gateway";
         }
         // lib.optionalAttrs orreryMcp {
-          # On hosts running orreryd --sessions or orrery node, Claude Code calls orrery's
+          # On the controller and agents, Claude Code calls Vada's
           # step tools over MCP. An interactive session moves an MCP call
           # still running after 120 seconds to the background unless this is
           # 0, and a step caller must wait in the foreground for its step.
@@ -262,7 +262,7 @@
         exit 1
       fi
 
-      # Merged only on hosts whose Claude Code uses a gateway, orrery's (here or
+      # Merged only on hosts whose Claude Code uses a gateway, Vada's (here or
       # the controller's) or patchbay's, whichever claudeBaseUrl points at: both
       # check X-Patchbay-Key from
       # the same secret. With no gateway the request goes straight to
@@ -779,7 +779,7 @@ in {
       }
       // lib.optionalAttrs orreryMcp {
         # The same value as the settings env below, where it reaches Claude
-        # Code on hosts with orrery MCP tools.
+        # Code on hosts with Vada MCP tools.
         CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS = "0";
       };
 
@@ -1056,15 +1056,15 @@ in {
       fi
     '';
 
-    # Orrery's MCP server (`orrery mcp`, default socket, no arguments) beside
-    # the other user-scope servers, on hosts running orreryd --sessions. Same
+    # Vada's MCP server (`vada mcp`, default socket, no arguments) beside
+    # the other user-scope servers, on the controller and agents. Same
     # merge discipline as shimmer and mentat, with two differences: a missing
     # .claude.json is created inside the umask-077 subshell so it is 0600 from
     # its first byte (the file carries OAuth state), and the rewrite uses the
     # codex cleanup's careful temp-file pattern (below).
     activation.claudeOrreryMcp = lib.mkIf orreryMcp (lib.hm.dag.entryAfter ["claudeDirectoryPermissions"] ''
       set -euo pipefail
-      ORRERY_MCP='{"type":"stdio","command":"${config.programs.orrery.package}/bin/orrery","args":["mcp"]}'
+      ORRERY_MCP='{"type":"stdio","command":"${config.programs.orrery.package}/bin/vada","args":["mcp"]}'
       prefs="$HOME/.claude.json"
       if [ ! -f "$prefs" ] || ! ${pkgs.jq}/bin/jq -e --argjson s "$ORRERY_MCP" \
           '.mcpServers.orrery == $s' "$prefs" >/dev/null 2>&1; then

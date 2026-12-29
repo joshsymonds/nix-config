@@ -1,6 +1,6 @@
-# Every 10 minutes, copy orreryd's evidence blobs to the NAS. Blob names are
+# Every 10 minutes, copy vadad's evidence blobs to the NAS. Blob names are
 # content hashes, so a name already on the NAS holds the same bytes and is left
-# alone; nothing on the NAS is deleted. orreryd's in-progress `.blob-*` temp
+# alone; nothing on the NAS is deleted. vadad's in-progress `.blob-*` temp
 # files are skipped.
 {pkgs, ...}: let
   orreryBackup = pkgs.writeShellApplication {
@@ -8,7 +8,7 @@
     runtimeInputs = with pkgs; [coreutils rsync util-linux];
     text = ''
       source="''${ORRERY_BACKUP_SRC:-$HOME/.local/state/orrery/evidence/blobs}"
-      # The pinned orrery may not have written a blob yet, so the directory can be
+      # Vada may not have written a blob yet, so the directory can be
       # absent; then there is nothing to copy.
       if [ ! -d "$source" ]; then
         echo "orrery-backup: no evidence blobs at $source; nothing to copy"
@@ -55,7 +55,7 @@ in {
 
   systemd.user.services.orrery-backup = {
     Unit = {
-      Description = "Copy orrery evidence blobs to the NAS";
+      Description = "Copy Vada evidence blobs to the NAS";
       After = ["network-online.target"];
     };
     Service = {
@@ -67,7 +67,7 @@ in {
   # The cutover creates the cluster explicitly. Never initialize a replacement
   # automatically in response to a missing mount or a bad data directory.
   systemd.user.services.orrery-postgres = {
-    Unit.Description = "Local PostgreSQL for the Orrery controller";
+    Unit.Description = "Local PostgreSQL for the Vada controller";
     Service = {
       Type = "simple";
       RuntimeDirectory = "orrery-postgres";
@@ -88,7 +88,7 @@ in {
   systemd.user.services.orrery-serve.Unit.After = ["orrery-postgres.service"];
   systemd.user.services.orrery-pg-backup = {
     Unit = {
-      Description = "Archive Orrery WAL and verified base backups to the NAS";
+      Description = "Archive Vada WAL and verified base backups to the NAS";
       After = ["orrery-postgres.service" "network-online.target"];
     };
     Service = {
@@ -106,7 +106,7 @@ in {
   };
 
   systemd.user.timers.orrery-backup = {
-    Unit.Description = "Copy orrery evidence blobs to the NAS every 10 minutes";
+    Unit.Description = "Copy Vada evidence blobs to the NAS every 10 minutes";
     Timer = {
       # No Persistent: systemd only honors it on OnCalendar= timers.
       OnBootSec = "2min";

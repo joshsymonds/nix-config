@@ -154,7 +154,7 @@
     "failing output. It counts as the continuation attempt, not a new one."
   ];
 
-  # Orrery dispatches its own work. All its profiles are leaves, even the
+  # Vada dispatches its own work. All its profiles are leaves, even the
   # one that delegates when called from an interactive Claude Code session.
   profileAgentParts = profile: let
     spec = roleProfiles.${profile};
@@ -196,8 +196,8 @@
       ++ [""]
     ));
 
-  # The Orrery controller selects the native harness and upstream model together.
-  # Codex has no Claude plugin tools and Orrery disables subagents at launch.
+  # The Vada controller selects the native harness and upstream model together.
+  # Codex has no Claude plugin tools and Vada disables subagents at launch.
   mkProfileRole = profile: let
     parts = profileAgentParts profile;
     native = lib.hasPrefix "chatgpt/" parts.model;
@@ -218,7 +218,7 @@
       else parts.deny;
   };
 
-  # Every profile agent as an Orrery role keyed by agent name.
+  # Every profile agent as a Vada role keyed by agent name.
   profileRoles = lib.genAttrs (lib.attrNames roleProfiles) mkProfileRole;
 
   # Every profile agent, as linkFarm entries.

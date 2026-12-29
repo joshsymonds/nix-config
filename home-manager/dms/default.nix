@@ -90,7 +90,7 @@ in {
     # notificationTimeoutCritical to 0, which it treats as "never auto-
     # dismiss" (NotificationService.qml:725 timer + _initWrapperPersistence),
     # so Critical popups otherwise sit on screen until manually cleared.
-    # Both the orrery desk popups for waiting notices (notify-send -u
+    # Both the Vada desk popups for waiting notices (notify-send -u
     # critical) and the T-2-min morgen-notifier meeting alert (also -u
     # critical) ride this. Low/normal already auto-dismiss at the 5 s
     # default. The notification still goes to the notification center;

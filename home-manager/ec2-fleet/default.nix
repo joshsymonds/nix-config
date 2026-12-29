@@ -9,8 +9,8 @@
     EC2_FLEET_TOFU_PASSPHRASE_FILE = config.age.secrets."ec2-fleet-tofu-passphrase".path;
   };
 
-  # The launch, retire and list commands of a launched class in orrery's
-  # classes.toml. orrery's node runs them with its own environment, not a login
+  # The launch, retire and list commands of a launched class in Vada's
+  # classes.toml. Vada's node runs them with its own environment, not a login
   # shell's, so this sets the secret paths ec2 reads. The paths name
   # ${XDG_RUNTIME_DIR}, which the user manager sets for the node.
   #   launch <class>: `ec2 up <class> --spot-only` (never on-demand); its output

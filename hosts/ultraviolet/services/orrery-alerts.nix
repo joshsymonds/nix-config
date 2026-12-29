@@ -1,6 +1,6 @@
-# Prometheus and Alertmanager on loopback. Prometheus scrapes orreryd and orrery
-# serve, evaluates orrery's alert rules, and sends firing alerts to the local
-# Alertmanager, which posts them to orreryd's /alerts intake.
+# Prometheus and Alertmanager on loopback. Prometheus scrapes vadad and
+# `vada serve`, evaluates Vada's alert rules, and sends firing alerts to the local
+# Alertmanager, which posts them to vadad's /alerts intake.
 {inputs, ...}: {
   services.prometheus = {
     enable = true;

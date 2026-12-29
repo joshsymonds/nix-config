@@ -109,7 +109,7 @@
         leaf = roles["haiku-medium"]
         tools = {"deny": ["Agent", "Task"]} if native else leaf["tools"]
         if role["prompt"] != leaf["prompt"] or role["tools"] != tools:
-            die(f"{profile} does not use the Orrery leaf brief and tools")
+            die(f"{profile} does not use the Vada leaf brief and tools")
         if profile != "opus-high" and (role["prompt"] != body.strip() or
                 leaf["tools"] != {"deny": fields["disallowedTools"].split(", ")}):
             die(f"{profile} does not match its leaf agent")
@@ -120,6 +120,6 @@ in
     nativeBuildInputs = [(pkgs.python3.withPackages (ps: [ps.pyyaml]))];
   } ''
     set -eu
-    ${home.programs.orrery.package}/bin/orrery roles --file ${homeFiles}/.config/orrery/role-definitions.toml > /dev/null
+    ${home.programs.orrery.package}/bin/vada roles --file ${homeFiles}/.config/orrery/role-definitions.toml > /dev/null
     python3 -I ${checker} ${homeFiles} > $out
   ''

@@ -69,8 +69,8 @@ let
   patchbayHostNames = ["gnomon" "ultraviolet" "vermissian" "stygianlibrary"];
   patchbayHosts = (map (n: hosts.${n}) patchbayHostNames) ++ allUserKeys;
 
-  # Hosts that share the orrery fleet secret: orreryd's relay (ultraviolet)
-  # and each `orrery node` (vermissian, gnomon). Single source of truth:
+  # Hosts that share the Vada fleet secret: vadad's relay (ultraviolet)
+  # and each `vada node` (vermissian, gnomon). Single source of truth:
   # hosts/common.nix imports orreryFleetHostNames for its age.secrets guard,
   # and orreryFleetHosts is derived from the same list.
   # When adding a host here, re-key secrets/shared/orrery-fleet-secret.age
@@ -108,7 +108,7 @@ in {
   # patchbayHostNames (bare hostnames) is used by hosts/common.nix's age.secrets guard.
   inherit patchbayHosts patchbayHostNames;
 
-  # Hosts that share the orrery fleet secret.
+  # Hosts that share the Vada fleet secret.
   # orreryFleetHosts (recipient keys) is used by secrets/shared/orrery-fleet-secret.age;
   # orreryFleetHostNames (bare hostnames) is used by hosts/common.nix's age.secrets guard.
   inherit orreryFleetHosts orreryFleetHostNames;

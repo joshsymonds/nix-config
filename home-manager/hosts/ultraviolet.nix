@@ -17,14 +17,14 @@ in {
     ../patchbay/singularity.nix
   ];
 
-  # The controller runs the orrery gateway for the fleet: Claude Code here, the
-  # agents over the tailnet (tailscale serve on port 4111), and orreryd's limit
+  # The controller runs the Vada gateway for the fleet: Claude Code here, the
+  # agents over the tailnet (tailscale serve on port 4111), and vadad's limit
   # probes all send their traffic through it, so it injects every credential and
   # records every request in the controller's ledger.
   services.orreryGateway.serveClaude = true;
 
-  # The controller is a host too: its own `orrery node`, in the controller form,
-  # runs its work beside orreryd.
+  # The controller is a host too: its own `vada node`, in the controller form,
+  # runs its work beside vadad.
   services.orreryNode.enable = true;
 
   # Per-host Anthropic API gateway. Mounts /mnt/claude, so it also ships its

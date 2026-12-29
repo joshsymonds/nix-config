@@ -1,4 +1,4 @@
-# orrery's gate box: orrery's scripts/gate-remote.sh runs `just check`, `just android-test` or `nix flake check` here
+# On Vada's gate host, scripts/gate-remote.sh runs `just check`, `just android-test` or `nix flake check`
 # as the orrery user, from a checkout under ~/gate, inside the repo's devenv shell.
 {pkgs, ...}: {
   users.users.orrery = {
@@ -8,7 +8,7 @@
     openssh.authorizedKeys.keys = import ../../../lib/ssh-keys.nix;
   };
 
-  # Mounted beside orrery's Go caches (~/.cache/orrery), never over them: the Go build cache renames and locks files,
+  # Mounted beside Vada's Go caches (~/.cache/orrery), never over them: the Go build cache renames and locks files,
   # which a Mountpoint mount does not serve.
   ec2Fleet.s3Cache = {
     prefix = "orrery/";
@@ -23,7 +23,7 @@
   # root, so the shell it spawns is not matched by pgrep -u orrery.
   ec2Fleet.busyCommand = "${pkgs.procps}/bin/pgrep -u orrery -f orrery-gate-run >/dev/null";
 
-  # nix with flakes comes from the base (modules/nix/defaults.nix). orrery's own tools come from its devenv shell;
+  # nix with flakes comes from the base (modules/nix/defaults.nix). Vada's own tools come from its devenv shell;
   # the box supplies what runs before that shell exists.
   environment.systemPackages = with pkgs; [devenv git just procps rsync tmux];
 }

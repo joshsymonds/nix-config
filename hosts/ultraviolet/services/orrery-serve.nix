@@ -1,4 +1,4 @@
-# The orrery HTTP service on loopback, exposed on the tailnet through
+# The Vada HTTP service on loopback, exposed on the tailnet through
 # `tailscale serve` at the controller's tailnet name, port 8490.
 {pkgs, ...}: {
   # shimmer-tailnet-serve runs `tailscale serve reset`, which wipes every serve
@@ -6,10 +6,10 @@
   # shimmer restart re-runs the reset, and this unit re-runs afterwards to add
   # its mapping back. The serve config is otherwise additive, so this unit adds
   # its mapping and leaves the mappings other units own untouched. It exposes
-  # nothing beyond the tailnet. The orrery listener is a user unit, so this
+  # nothing beyond the tailnet. The Vada listener is a user unit, so this
   # system unit cannot order on it; it waits for the loopback port instead.
   systemd.services.orrery-tailnet-serve = {
-    description = "Tailscale serve front for orrery";
+    description = "Tailscale serve front for Vada";
     after = [
       "tailscaled.service"
       "shimmer-tailnet-serve.service"

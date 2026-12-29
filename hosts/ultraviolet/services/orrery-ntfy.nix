@@ -1,6 +1,6 @@
-# ntfy-sh is orrery's push relay: loopback HTTP, exposed on the tailnet through
+# ntfy-sh is Vada's push relay: loopback HTTP, exposed on the tailnet through
 # `tailscale serve` at the controller's tailnet name, port 8491. The push host
-# that orreryd and orrery serve name is the controller's tailnet name, so the
+# that vadad and `vada serve` name is the controller's tailnet name, so the
 # relay runs on the controller.
 {
   config,

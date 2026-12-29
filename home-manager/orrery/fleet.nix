@@ -1,11 +1,11 @@
 {lib, ...}: {
-  # Fleet-wide orrery settings. default.nix feeds them to orrery's own
+  # Fleet-wide Vada settings. default.nix feeds them to Vada's own
   # programs.orrery.node and to the controller's hosts.toml and relay flags.
   options.services.orreryFleet = {
     controller = lib.mkOption {
       type = lib.types.str;
       default = "ultraviolet";
-      description = "Tailnet node name of the host that runs orrery's controller: orreryd --sessions, orrery serve, and the store. Every controller name reads this option.";
+      description = "Tailnet node name of the host that runs the Vada controller (`vadad --sessions`, `vada serve` and the store). Every controller name reads this option.";
     };
 
     domain = lib.mkOption {
@@ -33,13 +33,13 @@
     agentPort = lib.mkOption {
       type = lib.types.port;
       default = 7451;
-      description = "TCP port each agent's `orrery node` listens on.";
+      description = "TCP port each agent's `vada node` listens on.";
     };
 
     agents = lib.mkOption {
       type = lib.types.listOf lib.types.str;
       default = ["vermissian" "gnomon"];
-      description = "Tailnet node names of the hosts that run `orrery node` as agents of the controller.";
+      description = "Tailnet node names of the hosts that run `vada node` as agents of the controller.";
     };
 
     defaultHost = lib.mkOption {
@@ -61,5 +61,5 @@
     };
   };
 
-  options.services.orreryNode.enable = lib.mkEnableOption "running `orrery node` as an agent of the fleet's controller";
+  options.services.orreryNode.enable = lib.mkEnableOption "running `vada node` as an agent of the fleet's controller";
 }

@@ -1,4 +1,4 @@
-# The notification tick for the orrery desk popup path (see
+# The notification tick for the Vada desk popup path (see
 # home-manager/orrery/desk.nix): one light tap, played for every coding-agent
 # popup except a quiet one. Synthesised at build time by tick.py with Python's
 # standard library, so there is no fetched asset and nothing to license. The
@@ -12,7 +12,7 @@
 runCommand "claude-notify-sounds" {
   nativeBuildInputs = [python3];
   meta = {
-    description = "Synthesized notification tick for the orrery desk popup path";
+    description = "Synthesized notification tick for the Vada desk popup path";
     license = lib.licenses.cc0;
     platforms = lib.platforms.all;
   };

@@ -81,9 +81,9 @@
   ];
 
   play = [
-    # UnifiedPush distributor for the orrery app, which pushes via the
+    # UnifiedPush distributor for the Vada app, which pushes via the
     # controller's ntfy relay (the controller's tailnet name, port 8491).
-    # Not subscribed to orrery's ntfy topic: a subscription here would
+    # Not subscribed to Vada's ntfy topic: a subscription here would
     # deliver every push a second time.
     {
       id = "io.heckel.ntfy";

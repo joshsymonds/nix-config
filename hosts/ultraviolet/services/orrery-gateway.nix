@@ -1,4 +1,4 @@
-# The orrery gateway on loopback, exposed on the tailnet through `tailscale
+# The Vada gateway on loopback, exposed on the tailnet through `tailscale
 # serve` at the controller's tailnet name, port 4111. Every agent's Claude Code
 # sends its traffic there, so the controller injects the credentials and keeps
 # the usage ledger. The gateway still checks each caller's X-Patchbay-Key.
@@ -15,7 +15,7 @@ in {
   # does. The gateway is a user unit, so this system unit waits for its
   # loopback port instead of ordering on it.
   systemd.services.orrery-gateway-tailnet-serve = {
-    description = "Tailscale serve front for the orrery gateway";
+    description = "Tailscale serve front for the Vada gateway";
     after = [
       "tailscaled.service"
       "shimmer-tailnet-serve.service"

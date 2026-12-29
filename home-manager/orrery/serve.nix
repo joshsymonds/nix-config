@@ -4,7 +4,7 @@
   pkgs,
   ...
 }: let
-  # The one push host for orreryd and orrery serve on this machine: the
+  # The one push host for vadad and `vada serve` on this machine: the
   # controller's tailnet name, where its ntfy relay runs.
   pushHost = "${config.services.orreryFleet.controller}.${config.services.orreryFleet.domain}";
 in {
@@ -15,9 +15,9 @@ in {
 
   # Loopback listeners only. Any exposure is configured elsewhere, never here.
   systemd.user.services.orrery-serve = {
-    Unit.Description = "orrery serve";
+    Unit.Description = "Vada HTTP server";
     Service = {
-      ExecStart = "${config.programs.orrery.package}/bin/orrery serve --listen 127.0.0.1:8492 --allow-login josh@joshsymonds.com --push-host ${pushHost} --metrics-listen 127.0.0.1:9465 --fleet-secret ${config.services.orreryFleet.secretFile}";
+      ExecStart = "${config.programs.orrery.package}/bin/vada serve --listen 127.0.0.1:8492 --allow-login josh@joshsymonds.com --push-host ${pushHost} --metrics-listen 127.0.0.1:9465 --fleet-secret ${config.services.orreryFleet.secretFile}";
       Restart = "always";
       Environment = [
         "TMUX_TMPDIR=%t"

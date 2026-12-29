@@ -1,14 +1,14 @@
-# Claude Code Remote Sessions with orrery
+# Claude Code Remote Sessions with Vada
 
 Claude Code runs on vermissian, the work and dev server, inside tmux sessions.
-[orrery](https://github.com/joshsymonds/orrery) opens and tracks those sessions.
+[Vada](https://github.com/joshsymonds/vada) opens and tracks those sessions.
 Its launcher is `p`. From gnomon, ninuan, or shrike, `p` opens the sessions on
 vermissian over ssh. On vermissian, `p` runs the launcher locally.
 
 ## Opening a session
 
-From gnomon, ninuan, or shrike, `p` runs `orrery open --remote` on vermissian over
-ssh, and the arguments pass through unchanged:
+From gnomon, ninuan, or shrike, `p` connects to vermissian over SSH and
+passes the arguments through unchanged, just like `vada open --remote`.
 
 | Command | Effect |
 | --- | --- |
@@ -18,14 +18,14 @@ ssh, and the arguments pass through unchanged:
 | `p new NAME` | Create project directory `NAME` and a session for it (`--root DIR` sets the parent) |
 | `p WORDS...` | Open the picker with `WORDS` as the intent |
 
-On vermissian, `p` runs `orrery open` locally, so every form above works there,
+On vermissian, `p` works like `vada open` locally, so every form above works there,
 including `p .`.
 
 ## tmux
 
-The orrery tmux plugin is sourced from the home-manager module:
+Vada's Home Manager module loads the tmux plugin.
 
-- prefix `Space` opens the orrery tree in a popup.
+- prefix `Space` opens the Vada tree in a popup.
 - prefix `s` opens a shell popup for the current pane's directory.
 - The plugin appends its status segment to `status-right`.
 
@@ -34,8 +34,8 @@ Kitty tab titles name the session and window that produced the output.
 
 ## Kitty
 
-`kitty_mod+p` opens a tab that runs `p`. The binding lives in
-`home-manager/kitty/default.nix`, not in orrery.
+`kitty_mod+p` opens a tab that runs Vada's `p` launcher. The binding lives in
+`home-manager/kitty/default.nix`.
 
 ## Prompt
 
@@ -44,20 +44,18 @@ workspace, and the hostname everywhere else.
 
 ## Help
 
-`orrery help` prints the cheatsheet. vermissian serves the cheatsheet on the
-tailnet only, at https://vermissian.tail82223.ts.net:10003/.
+`vada help` prints the cheatsheet. ultraviolet serves the cheatsheet on the
+tailnet only, at https://ultraviolet.tail82223.ts.net:10003/.
 
 ## Notifications
 
-`orreryd` runs on vermissian, gnomon, and ultraviolet. On each `waiting` and
-`done` transition of a pane, it routes the notice to the desk stream, to Web
-Push, to both, or to neither (orrery `docs/contract.md`, "Notice routing"). With
-the desk at hand, the notice goes to the desk stream and reaches the phone only
-if it stays unseen for 5 minutes. With the desk away, it goes to both at once.
+On ultraviolet, `vadad` routes notices when a pane enters `waiting` or `done`.
+See [Vada's notice routing rules](https://github.com/joshsymonds/vada/blob/v0.107.0/docs/reference.md#notice-routing)
+for when a notice reaches the desk or phone.
 
-Each host's desk stream is read by `orrery notices`. On gnomon, the
-`orrery-desk` user unit (`home-manager/orrery/desk.nix`) reads gnomon's stream,
-and vermissian's and ultraviolet's over ssh, and shows each notice as a desktop
-popup. A `waiting` notice is a critical popup. Web Push is relayed through
-vermissian's ntfy relay, `https://vermissian.tail82223.ts.net:8491`, which
-vermissian's `--push-host` names.
+Each fleet host runs `vada node` and exposes the fleet's desk stream through
+`vada notices`. On gnomon, the `orrery-desk` user unit
+(`home-manager/orrery/desk.nix`) runs `vada desk` to read the local stream and
+the controller's stream over SSH. A `waiting` notice appears as a critical
+popup. Web Push uses ultraviolet's ntfy relay at
+`https://ultraviolet.tail82223.ts.net:8491`, configured with `--push-host`.

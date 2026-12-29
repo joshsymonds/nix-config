@@ -11,7 +11,7 @@
 # threshold and (where applicable) a PSI "some avg10" threshold — there is no
 # separate pressure card, PSI only feeds per-card coloring.
 #
-# `tmux-status --json` prints the same five readings as the JSON array orrery's
+# `tmux-status --json` prints the same five readings as the JSON array Vada's
 # host-status command reads. It measures on every call, keeps its own lock and
 # rate baselines (tmux-status.json.*), and leaves the status-bar cache, lock and
 # baselines alone.
@@ -375,7 +375,7 @@ accent_for() {
 }
 
 level_name() {
-  # $1 = severity (0/1/2) -> orrery host-status level.
+  # $1 = severity (0/1/2) -> Vada host-status level.
   case $1 in
     2) printf 'crit' ;;
     1) printf 'warn' ;;

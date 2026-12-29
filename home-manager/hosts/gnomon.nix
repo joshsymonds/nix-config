@@ -98,7 +98,7 @@
   programs.joshify.enable = true;
   programs.orrery.remoteHost = "vermissian";
 
-  # An agent of the fleet's controller: runs `orrery node` in place of orreryd.
+  # An agent of the fleet's controller: runs `vada node` in place of vadad.
   services.orreryNode.enable = true;
 
   home.packages = with pkgs; [

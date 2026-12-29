@@ -39,8 +39,8 @@ in {
         yank
       ];
 
-      # mkBefore keeps this ahead of orrery's `source-file`, which is set at
-      # default priority, so orrery's `set -ga status-right` appends after the
+      # mkBefore keeps this ahead of Vada's `source-file`, which is set at
+      # default priority, so Vada's `set -ga status-right` appends after the
       # system-monitor `set -g status-right` below instead of being replaced.
       extraConfig = mkBefore ''
         # Enable true color support

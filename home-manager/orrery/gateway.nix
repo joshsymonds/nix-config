@@ -16,7 +16,7 @@ in {
   options.services.orreryGateway.port = lib.mkOption {
     type = lib.types.port;
     default = 4110;
-    description = "Loopback port `orrery gateway` listens on.";
+    description = "Loopback port `vada gateway` listens on.";
   };
 
   options.services.orreryGateway.tailnetPort = lib.mkOption {
@@ -28,7 +28,7 @@ in {
   options.services.orreryGateway.serveClaude = lib.mkOption {
     type = lib.types.bool;
     default = false;
-    description = "When true, this host runs `orrery gateway`, and Claude Code's base URL on this host (the settings env ANTHROPIC_BASE_URL) and orreryd's gateway address point at it instead of patchbay. Only the controller sets it: the controller injects credentials and keeps the usage ledger for the fleet.";
+    description = "When true, this host runs `vada gateway`, and Claude Code's base URL on this host (the settings env ANTHROPIC_BASE_URL) and vadad's gateway address point at it instead of patchbay. Only the controller sets it: the controller injects credentials and keeps the usage ledger for the fleet.";
   };
 
   options.services.orreryGateway.viaController = lib.mkOption {
@@ -50,17 +50,17 @@ in {
       else if cfg.viaController
       then "https://${fleet.controller}.${fleet.domain}:${toString cfg.tailnetPort}"
       else null;
-    description = "Base URL of the orrery gateway Claude Code on this host uses, or null for none.";
+    description = "Base URL of the Vada gateway Claude Code on this host uses, or null for none.";
   };
 
   config.systemd.user.services.orrery-gateway = lib.mkIf cfg.serveClaude {
     Unit = {
-      Description = "orrery gateway";
+      Description = "Vada gateway";
       After = ["network-online.target"];
       Wants = ["network-online.target"];
     };
     Service = {
-      ExecStart = "${config.programs.orrery.package}/bin/orrery gateway --listen 127.0.0.1:${toString cfg.port}";
+      ExecStart = "${config.programs.orrery.package}/bin/vada gateway --listen 127.0.0.1:${toString cfg.port}";
       Restart = "on-failure";
       RestartSec = 5;
       Environment = patchbayKeyFileEnv;

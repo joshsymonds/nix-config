@@ -1,4 +1,4 @@
-# The orrery cheatsheet: `orrery help --html` built from the pinned orrery
+# The Vada cheatsheet: `vada help --html` built from the pinned Vada
 # package at nix build time, served as a static page on the tailnet only.
 {
   inputs,
@@ -7,7 +7,7 @@
 }: let
   orrery = inputs.orrery.packages.${pkgs.stdenv.hostPlatform.system}.default;
   page = pkgs.runCommand "orrery-cheatsheet.html" {} ''
-    ${orrery}/bin/orrery help --html > $out
+    ${orrery}/bin/vada help --html > $out
   '';
 in {
   # Tailnet-only static page at the controller's tailnet name, port 10003.
@@ -16,7 +16,7 @@ in {
   # re-adds its mapping whenever that unit re-runs. It exposes nothing beyond
   # the tailnet.
   systemd.services.orrery-cheatsheet-serve = {
-    description = "Tailscale serve front for the orrery cheatsheet";
+    description = "Tailscale serve front for the Vada cheatsheet";
     after = [
       "tailscaled.service"
       "shimmer-tailnet-serve.service"

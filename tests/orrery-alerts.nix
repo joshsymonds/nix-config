@@ -1,10 +1,10 @@
-# Behavioural check for orrery's metrics listeners and alerting stack on the
+# Behavioural check for Vada's metrics listeners and alerting stack on the
 # controller. The check reads the orreryd-start script that orreryd's ExecStart
-# names, and orrery serve's ExecStart as text. Each must pass --metrics-listen
+# names, and the orrery-serve unit's ExecStart as text. Each must pass --metrics-listen
 # with a loopback address. Prometheus's and Alertmanager's ExecStart and
 # ExecStartPre come from the controller's evaluated units; the config files
 # they name are checked with promtool and amtool, then read with yq and jq.
-# Nothing here runs orreryd, orrery serve, Prometheus, Alertmanager or systemd.
+# Nothing here runs vadad, vada serve, Prometheus, Alertmanager or systemd.
 {
   pkgs,
   controller,
@@ -48,15 +48,15 @@ in
     }
 
     # orreryd's ExecStart is the store path of the orreryd-start script, which
-    # holds the orreryd command line.
+    # holds the vadad command line.
     CASE=orreryd
     orreryd_addr=$(grep -oE -- '--metrics-listen [^[:space:]]+' "$orreryExecStart" | cut -d' ' -f2) || fail "orreryd-start has no --metrics-listen address"
     [ "$orreryd_addr" = '127.0.0.1:9464' ] || fail "orreryd-start listens on $orreryd_addr, not 127.0.0.1:9464"
 
     CASE=orrery-serve
     printf '%s\n' "$serveExecStart" > serve-exec-start.txt
-    serve_addr=$(grep -oE -- '--metrics-listen [^[:space:]]+' serve-exec-start.txt | cut -d' ' -f2) || fail "orrery serve has no --metrics-listen address"
-    [ "$serve_addr" = '127.0.0.1:9465' ] || fail "orrery serve listens on $serve_addr, not 127.0.0.1:9465"
+    serve_addr=$(grep -oE -- '--metrics-listen [^[:space:]]+' serve-exec-start.txt | cut -d' ' -f2) || fail "vada serve has no --metrics-listen address"
+    [ "$serve_addr" = '127.0.0.1:9465' ] || fail "vada serve listens on $serve_addr, not 127.0.0.1:9465"
 
     # Prometheus: loopback listener, the promtool-checked config it names, and
     # that config's scrape targets, rules and Alertmanager.
@@ -87,12 +87,12 @@ in
     # source's path and require observability/orrery-rules.yml inside a source.
     case "$(readlink -f "$rules_file")" in
       */observability/orrery-rules.yml) ;;
-      *) fail "Prometheus's rules file is not orrery's observability/orrery-rules.yml" ;;
+      *) fail "Prometheus's rules file is not Vada's observability/orrery-rules.yml" ;;
     esac
     yq -o json "$rules_file" > rules.json || fail "cannot read the rules file as YAML"
     jq -r '.groups[].rules[] | select(has("alert")) | .alert' rules.json | sort > alerts.txt
     printf '%s\n' OrreryCPUHigh OrreryHolderLost OrreryHostInboxBehind OrreryPromptHeavy OrreryPromptRefused OrreryPushFailing OrreryStartSlow OrreryWriterStalled | sort > expected-alerts.txt
-    cmp -s expected-alerts.txt alerts.txt || fail "the rules file does not hold orrery's eight alerts"
+    cmp -s expected-alerts.txt alerts.txt || fail "the rules file does not hold Vada's eight alerts"
 
     # Alertmanager: loopback listener, cluster port off, and the amtool-checked
     # config its ExecStartPre names.

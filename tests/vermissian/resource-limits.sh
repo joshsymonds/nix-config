@@ -22,7 +22,7 @@ expect() {
   fi
 }
 
-# app.slice holds the terminal and orrery scopes: 48G RAM cap, 12G swap, no MemoryHigh.
+# app.slice holds the terminal and Vada scopes: 48G RAM cap, 12G swap, no MemoryHigh.
 expect "app.slice memory cap" \
   'hm.xdg.configFile."systemd/user/app.slice.d/memory.conf".text or "MISSING"' \
   "$(printf '[Slice]\nMemoryMax=48G\nMemorySwapMax=12G')"

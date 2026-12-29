@@ -62,7 +62,7 @@ in
       || fail "destination holds [$(ls -A "$dst" | paste -sd, -)]"
 
     CASE=blob-sync-missing-source
-    # orreryd has written no blobs yet, so the source directory may not exist.
+    # vadad has written no blobs yet, so the source directory may not exist.
     HOME="$blobs/home" ORRERY_BACKUP_SRC="$blobs/absent" ORRERY_BACKUP_DIR="$blobs/absent-dst" \
       "$(cat exec-start-backup.txt)" >missing.log 2>&1 \
       || { cat missing.log >&2; fail "orrery-backup exited non-zero when the blob directory is missing"; }

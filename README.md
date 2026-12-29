@@ -122,10 +122,10 @@ To add a new package:
 
 ## Dev Contexts
 
-Long-lived shells run in tmux sessions managed by orrery. The `p` launcher attaches a session for a project directory, the tmux plugin adds the orrery tree and a shell popup, and orreryd routes Claude Code `waiting` and `done` notices to the desk stream and to Web Push. The full workflow is in [docs/devspaces.md](docs/devspaces.md).
+Long-lived shells run in tmux sessions managed by Vada. The `p` launcher attaches a session for a project directory, the tmux plugin adds the Vada tree and a shell popup, and `vadad` routes Claude Code `waiting` and `done` notices to the desk stream and to Web Push. The full workflow is in [docs/devspaces.md](docs/devspaces.md).
 
 ### Launching sessions
-`p` is orrery's launcher. On vermissian it runs `orrery open`, and these forms work there:
+`p` is Vada's launcher. On vermissian it works like `vada open` and accepts these forms.
 
 ```
 p                 attach the most recently active session, then open the tree
@@ -135,22 +135,22 @@ p new NAME        create project directory NAME and a session for it
 p WORDS...        open the picker with WORDS as the intent
 ```
 
-On gnomon, ninuan and shrike, `p` runs `orrery open --remote` on vermissian over ssh. Kitty's `kitty_mod+p` opens a tab running `p`.
+On gnomon, ninuan and shrike, `p` works like `vada open --remote` on vermissian over ssh. Kitty's `kitty_mod+p` opens a tab running `p`.
 
 ### tmux
-- prefix `Space` opens the orrery tree.
+- prefix `Space` opens the Vada tree.
 - prefix `s` opens a shell for the current pane's directory.
-- The plugin appends orrery's status segment to the status line.
+- The plugin appends Vada's status segment to the status line.
 - Window titles are `#S:#W` (session:window).
 
 ### Shell prompt
 Starship's context chip shows the Coder workspace name on Coder and the hostname everywhere else.
 
 ### Help
-`orrery help` prints the cheatsheet. vermissian serves it on the tailnet only, at https://vermissian.tail82223.ts.net:10003/.
+`vada help` prints the cheatsheet. ultraviolet serves it on the tailnet only, at https://ultraviolet.tail82223.ts.net:10003/.
 
 ### Notifications
-orreryd runs on vermissian, gnomon and ultraviolet. It routes each pane notice from `orrery hook` events to the desk stream, to Web Push, to both, or to neither. gnomon's `orrery-desk` unit reads the desk streams of gnomon, vermissian and ultraviolet (the last two over ssh, via `orrery notices`) and shows each notice as a desktop popup. Web Push reaches the phone through vermissian's ntfy relay, `https://vermissian.tail82223.ts.net:8491`.
+On ultraviolet, `vadad` routes `waiting` and `done` events from `vada hook`. On gnomon, the `orrery-desk` unit runs `vada desk` to show popups from the local and controller streams. Web Push reaches the phone through ultraviolet's ntfy relay at `https://ultraviolet.tail82223.ts.net:8491`.
 
 ## Remote Link Opening
 

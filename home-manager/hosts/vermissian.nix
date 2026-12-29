@@ -74,7 +74,7 @@
 
   programs.git.settings.user.signingkey = "0x7DD8F05131AEEC3A";
 
-  # An agent of the fleet's controller: runs `orrery node` in place of orreryd.
+  # An agent of the fleet's controller: runs `vada node` in place of vadad.
   services.orreryNode.enable = true;
 
   programs.claudeCode.hostContext = ''
@@ -107,14 +107,14 @@
     Wrapper and account mapping: home-manager/gws/default.nix.
   '';
 
-  # app.slice holds every user unit and scope on vermissian (orreryd, tmux
+  # app.slice holds every user unit and scope on vermissian (orrery-node, tmux
   # panes, kitty). These limits were set by hand with `systemctl --user
   # set-property` in Oct 2026; they live here now.
   #
   # There is no MemoryHigh. Above MemoryHigh the kernel throttles and reclaims
   # instead of killing, and a slice held there never reaches MemoryMax. On
   # 2026-11-12 one runaway filled all 47 GB of swap that way. On 2026-11-17,
-  # with swap capped, two orrery gate test runs (~21 GB each, under their
+  # with swap capped, two Vada gate test runs (~21 GB each, under their
   # per-scope caps) held the slice at MemoryHigh=50G; reclaim thrashed the
   # page cache at 80% IO pressure and the host hung, while memory pressure
   # stayed near 9% so systemd-oomd never fired. With only MemoryMax the
@@ -128,7 +128,7 @@
   #
   # systemd-oomd does not watch the slice. At 80% memory pressure it killed a
   # whole cgroup, and in its two kills here (2026-11-17, 2026-11-22) it took a
-  # bystander each time: a whole tmux pane of 189 processes, then orreryd
+  # bystander each time: a whole tmux pane of 189 processes, then the Vada daemon
   # itself at 34 MB.
   xdg.configFile."systemd/user/app.slice.d/memory.conf".text = ''
     [Slice]

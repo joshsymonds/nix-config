@@ -342,7 +342,7 @@ in
         pkg-config
         openssl
         openssl.dev
-        # Match the agy ACP build used for Orrery's trial. Drop this override
+        # Match the agy ACP build used for Vada's trial. Drop this override
         # when the main nixpkgs pin includes 1.5.21 or newer.
         (
           if lib.versionAtLeast antigravity-cli.version "1.5.21"

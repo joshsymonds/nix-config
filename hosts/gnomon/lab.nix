@@ -12,6 +12,10 @@
   labPatch = inputs.halmasuit.lib.labPatches.nvidiaCrcVblankWait;
   driver = config.hardware.gpu-nvidia.package;
 in {
+  # Preserve the conventional greeter and framebuffer on the baseline image.
+  desktop.dms-niri.greeter.enable = true;
+  boot.kernelParams = ["fbcon=nodefer"];
+
   halmasuit.lab = {
     crcSampler.enable = true;
     probe = {

@@ -65,7 +65,7 @@ in
       users = ["joshsymonds"];
     };
 
-    # ── YubiKey auth: sudo / polkit / greetd login / DMS lock ──────────
+    # ── YubiKey auth: sudo / polkit / desktop login / DMS lock ──────────
     # Touch the key plugged into the monitor's left-bezel Quick Access
     # USB-A to authenticate. Password remains as fallback. See
     # modules/services/yubikey-auth.nix for enrollment instructions.
@@ -384,21 +384,11 @@ in
     # ── Desktop session (niri + DMS, see modules/desktop/dms-niri.nix) ──
     desktop.dms-niri.enable = true;
 
-    # ── Display manager: DankGreeter via greetd ─────────────────────────
-    # The greetd-based DMS greeter. halmasuit (the system compositor that
-    # owns DRM master initramfs→shutdown to eliminate boot flashes) is
-    # being validated on the stygianlibrary test rig; until that work
-    # lands, gnomon boots the conventional greetd greeter so it isn't
-    # pinned behind in-progress halmasuit debugging. Re-enable halmasuit
-    # by re-importing modules/desktop/halmasuit.nix and setting
-    # desktop.halmasuit.enable = true (and flipping greeter.enable off).
-    desktop.dms-niri.greeter.enable = true;
-
     # ── Keyboard: Caps Lock → Escape ────────────────────────────────────
     # Handled by keyd at the evdev layer (modules/services/keyd.nix,
     # capslock = esc in [main]), not xkb — keyd rewrites the key event
     # itself so the remap reaches scancode-reading games, which an
-    # xkb-level caps:escape silently misses. keyd starts before greetd
+    # xkb-level caps:escape silently misses. keyd starts before the greeter
     # (multi-user vs graphical target), so caps→esc covers the greeter,
     # Wayland, TTYs, and games.
     console.useXkbConfig = true;
@@ -619,36 +609,10 @@ in
       "amd_pstate=active"
       "mitigations=auto"
       "acpi_enforce_resources=lax"
-      # Quiet boot (Epic #42 Layer A) removed 2026-08-14: the suppressed
-      # console made the stygianlibrary boot-hang triage impossible —
-      # boot messages stay visible on both hosts now.
-      # Epic #42 R6: previously this set `loglevel=1` here, but NixOS
-      # appends `loglevel=${toString boot.consoleLogLevel}` AFTER the
-      # explicit kernelParams, and consoleLogLevel defaults to 4. The
-      # later occurrence wins (the kernel takes the last `loglevel=N`
-      # token), so the explicit `loglevel=1` had no effect on gen-404
-      # and the RDSEED32 ERR-level message (level 3) reached the
-      # console because 3 < 4. The fix is to set `boot.consoleLogLevel`
-      # directly (below), which becomes the only `loglevel=` token in
-      # the cmdline and makes the suppression actually take effect.
-      # Initramfs udev quiet (the gen-399 t+6.6s `nvidia: loading
-      # out-of-tree module ...` line) and post-pivot udev quiet.
-      "fbcon=nodefer"
-      # ── Boot at panel native (Layer B) ────────────────────────────────
-      # Hint the kernel to set the simpledrm framebuffer at the monitor's
-      # native mode (2560x1440 — both DP-2 and DP-3 are connected at
-      # this resolution). When firmware GOP honors the hint, the
-      # subsequent simpledrm → nvidia-drm modeset is a no-op (same
-      # pixel clock, same timings, no monitor re-sync blank). If the
-      # firmware GOP can't satisfy it, this param is a no-op — falls
-      # back to whatever mode firmware actually exposed; no harm done.
+      # Native resolution hint for both Dell panels. Link training still
+      # depends on the GPU driver and the firmware's negotiated link.
       "video=2560x1440"
     ];
-
-    # consoleLogLevel left at the NixOS default (4): boot diagnostics
-    # visible on console (2026-08-14, same change as dropping quiet
-    # above). The Epic #42 R6 `loglevel=1` suppression is retired; the
-    # RDSEED32 firmware nag returns to the console, which is fine.
 
     # ── it87 fan tach / PWM (out-of-tree) ───────────────────────────────
     # Mainline it87 doesn't recognize the IT8689E/IT8696E chip IDs on

@@ -263,11 +263,9 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
-    # halmasuit — the Linux system compositor that replaces greetd on
-    # gnomon (Phase B from-initrd deployment; eliminates kernel-handoff,
-    # greeter→session, and shutdown flashes). Consumed via
-    # nixosModules.halmasuit + overlays.default; the gnomon-shaped
-    # wiring lives in modules/desktop/halmasuit.nix.
+    # Halmasuit owns Gnomon's display from its first Linux frame.
+    # hosts/gnomon/continuity.nix selects the desktop profile and
+    # modules/desktop/halmasuit.nix supplies the hardware and PAM policy.
     #
     # GitHub-tracked (not `path:`): a path: input hashes the entire
     # directory tree including target/ (~4 GiB), .cargo-home, and
@@ -866,7 +864,15 @@
         };
 
         nixosConfigurations =
-          lib.mapAttrs mkNixosHost nixosHostDefinitions
+          lib.mapAttrs mkNixosHost (nixosHostDefinitions
+            // {
+              # Lab images choose their own display manager below.
+              gnomon =
+                nixosHostDefinitions.gnomon
+                // {
+                  modules = nixosHostDefinitions.gnomon.modules ++ [./hosts/gnomon/continuity.nix];
+                };
+            })
           // {
             ec2-base = mkEc2Host "ec2-base" [];
           }

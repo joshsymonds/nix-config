@@ -1976,11 +1976,11 @@
         "rust-overlay": "rust-overlay_2"
       },
       "locked": {
-        "lastModified": 1798561607,
-        "narHash": "sha256-rGOQC4711QTjo5chyKzoiWSMEFa9lFJuYYoBkwl81M4=",
+        "lastModified": 1798563756,
+        "narHash": "sha256-/lNcG/amdc+fzvTBOaQt/kT4QOrLWDdMi4/u2baniy8=",
         "owner": "joshsymonds",
         "repo": "halmasuit",
-        "rev": "bbba2a39d470cbb3b77d37202751cce97623ca98",
+        "rev": "983390b68dc55cdfda039dd94d3ef03aecb4ff00",
         "type": "github"
       },
       "original": {

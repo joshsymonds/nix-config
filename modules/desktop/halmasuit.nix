@@ -40,10 +40,8 @@
   # the same look the post-login session has.
   cacheDir = "/var/lib/halmasuit-greeter";
 
-  # DMS-supplied packages (the same flake input nix-config consumes
-  # for the post-login DMS experience). Reached directly rather than
-  # through halmasuit's own dms input — both pin the same branch.
-  dmsShell = inputs.dms.packages.${pkgs.stdenv.hostPlatform.system}.dms-shell;
+  # Use the embedded greeter adapted for halmasuit.
+  dmsShell = inputs.halmasuit.packages.${pkgs.stdenv.hostPlatform.system}.dms-hosted;
   # Quickshell is nixpkgs', the DMS module's default for the shell too.
   dmsQuickshell = pkgs.quickshell;
 
@@ -89,6 +87,7 @@
     export QT_QPA_PLATFORM=wayland
     export QT_WAYLAND_DISABLE_WINDOWDECORATION=1
     export HOME=${cacheDir}
+    export DMS_GREET_CFG_DIR=${cacheDir}
     export XDG_CACHE_HOME=$HOME/.cache
     export DMS_RUN_GREETER=1
     ${rememberLastUserExport}mkdir -p "$XDG_CACHE_HOME/dms-greeter"
@@ -465,15 +464,15 @@ in {
         # never to the user's actual ~/.config/dms —
         # post-login DMS retains its own dim Rectangle (it's the
         # right look there).
+        # Offer the security key when DMS detects pam_u2f in halmasuit.
         if [ -f settings.json ]; then
           mv settings.json settings.greeter-input.json
-          jq '. + {"greeterTransparentBackground": true}' \
+          jq '. + {"greeterTransparentBackground": true, "greeterEnableU2f": true}' \
             settings.greeter-input.json > settings.json
           rm -f settings.greeter-input.json
         else
-          # No user settings.json copied — seed a minimal one that
-          # still carries the transparent-background flag.
-          echo '{"greeterTransparentBackground": true}' > settings.json
+          # Seed both greeter settings even without a user configuration.
+          echo '{"greeterTransparentBackground": true, "greeterEnableU2f": true}' > settings.json
         fi
 
         # Hand ownership to the greeter user.

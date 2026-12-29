@@ -53,8 +53,8 @@ its checks. Home Manager installs the new names but does not move stored data.
 2. Preserve each host's mutable configuration and state under the new
    `~/.config/vada` and `~/.local/state/vada` paths. Let Home Manager recreate
    its links. Update external class definitions to use `vada-fleet-class`,
-   `vada-gate` and the `vada` SSH user. The shared S3 cache keeps its existing
-   object prefix until a separate migration.
+   `vada-gate` and the `vada` SSH user. The shared S3 cache starts cold under
+   the `vada/` prefix. Leave existing objects untouched.
 3. On ultraviolet, follow the matching app release's PostgreSQL cutover
    procedure. The schema digest matters. Preserve the source cluster, WAL
    archive and evidence. Verify the migrated `pgdata`, database `vada`,

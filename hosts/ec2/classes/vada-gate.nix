@@ -11,8 +11,8 @@
   # Mounted beside Vada's Go caches (~/.cache/vada), never over them: the Go build cache renames and locks files,
   # which a Mountpoint mount does not serve.
   ec2Fleet.s3Cache = {
-    # Existing S3 object keys. Change only when the shared cache is migrated.
-    prefix = "orrery/";
+    # Start cold under the new prefix. Older cache objects stay untouched.
+    prefix = "vada/";
     path = "/home/vada/.cache/fleet";
     user = "vada";
   };

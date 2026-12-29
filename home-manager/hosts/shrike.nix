@@ -37,7 +37,7 @@ in {
     ../starship
     ../tmux
     ../zsh
-    inputs.orrery.homeManagerModules.default
+    inputs.vada.homeManagerModules.default
   ];
 
   home = {
@@ -86,7 +86,7 @@ in {
   };
 
   programs.helix.enable = true;
-  programs.orrery = {
+  programs.vada = {
     enable = true;
     remoteHost = "vermissian";
   };

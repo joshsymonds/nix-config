@@ -124,6 +124,11 @@ the Vada tree and prefix `s` to a directory shell, and tmux titles are
 tailnet-only at https://ultraviolet.tail82223.ts.net:10003/. `ssh <host>`
 works fleet-wide with the phone's own key.
 
+The Vada Android app (`io.github.joshsymonds.vada`) is a separate install.
+With adb connected, run `just android-install` in the Vada checkout.
+Keep the previous app and its data until the new app connects to the
+controller and receives a test notification through ntfy.
+
 Inbound sshd exists but is started BY HAND when wanted:
 
 ```bash

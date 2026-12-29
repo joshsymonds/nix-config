@@ -2053,7 +2053,7 @@
     "home-manager_3": {
       "inputs": {
         "nixpkgs": [
-          "orrery",
+          "vada",
           "nixpkgs"
         ]
       },
@@ -3302,7 +3302,7 @@
         "type": "github"
       }
     },
-    "orrery": {
+    "vada": {
       "inputs": {
         "home-manager": "home-manager_3",
         "nixpkgs": [
@@ -3565,7 +3565,7 @@
         "nixpkgs-inference": "nixpkgs-inference",
         "nixpkgs-open-webui": "nixpkgs-open-webui",
         "openai-plugins": "openai-plugins",
-        "orrery": "orrery",
+        "vada": "vada",
         "parlor": "parlor",
         "patchbay": "patchbay",
         "redlib-fork": "redlib-fork",

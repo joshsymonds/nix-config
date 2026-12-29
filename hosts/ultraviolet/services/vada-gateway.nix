@@ -7,14 +7,14 @@
   pkgs,
   ...
 }: let
-  gateway = config.home-manager.users.joshsymonds.services.orreryGateway;
+  gateway = config.home-manager.users.joshsymonds.services.vadaGateway;
 in {
   # shimmer-tailnet-serve runs `tailscale serve reset`, which wipes every serve
   # mapping on this node. So this unit orders after it and is partOf it, and
-  # re-adds its mapping whenever that unit re-runs, as orrery-tailnet-serve
+  # re-adds its mapping whenever that unit re-runs, as vada-tailnet-serve
   # does. The gateway is a user unit, so this system unit waits for its
   # loopback port instead of ordering on it.
-  systemd.services.orrery-gateway-tailnet-serve = {
+  systemd.services.vada-gateway-tailnet-serve = {
     description = "Tailscale serve front for the Vada gateway";
     after = [
       "tailscaled.service"
@@ -43,7 +43,7 @@ in {
         fi
         sleep 2
       done
-      echo "orrery-gateway-tailnet-serve: tailscale serve kept failing" >&2
+      echo "vada-gateway-tailnet-serve: tailscale serve kept failing" >&2
       exit 1
     '';
   };

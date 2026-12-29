@@ -16,10 +16,9 @@
 #               on-device. `update` only reports these missing.
 #   play      — Play Store only; no programmatic path exists. `update`
 #               reports these missing. This list IS the rebuild checklist.
-#   sideload  — built from this repo by a script (`rebuild`), installed by
-#               hand over adb; the APK is not committed. `update` reports
-#               these missing with the rebuild command. `upstream` is the
-#               tailscale-android PR this build carries.
+#   sideload  — installed over adb. `update` reports the project's install
+#               instructions or the local rebuild command for missing APKs.
+#               `upstream` identifies a PR carried by a custom build.
 {
   local = [
     # DMS's hexrain wallpaper as a live wallpaper (home + lock) — see
@@ -92,6 +91,11 @@
   ];
 
   sideload = [
+    {
+      id = "io.github.joshsymonds.vada";
+      label = "Vada";
+      install = "run just android-install in the Vada checkout with adb connected";
+    }
     # Our tailscale-android build with PR 901 applied (pkgs/tailscale-android-shrike).
     {
       id = "com.tailscale.ipn";

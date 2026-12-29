@@ -1,6 +1,6 @@
 # PostgreSQL calls this once per completed WAL segment or history file.
 umask 077
-dest=$HOME/.local/state/orrery/pg-archive
+dest=$HOME/.local/state/vada/pg-archive
 mkdir -p "$dest"
 if [[ -e "$dest/$2.zst" ]]; then
   zstd -dc "$dest/$2.zst" | cmp - "$1"

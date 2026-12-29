@@ -21,7 +21,7 @@
     module = ./classes/commonframe-gate.nix;
   };
 
-  orrery-gate = {
+  vada-gate = {
     # 64 real AMD cores in each type, all offered together in each spot request;
     # EC2 Fleet picks the pool with the deepest capacity for its price. c8a.16xlarge
     # spot was reclaimed a median 11 minutes after launch in December 2026. The box
@@ -33,7 +33,7 @@
     cache = true;
     idleMinutes = 10;
     maxHours = 24;
-    module = ./classes/orrery-gate.nix;
+    module = ./classes/vada-gate.nix;
   };
 
   halmasuit-lab = {

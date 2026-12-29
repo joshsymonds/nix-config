@@ -3,8 +3,8 @@
   lib,
   ...
 }: let
-  cfg = config.services.orreryGateway;
-  fleet = config.services.orreryFleet;
+  cfg = config.services.vadaGateway;
+  fleet = config.services.vadaFleet;
   # The gateway reads route seats' *_env_file variables, so it needs patchbay's
   # key-file variables. They are filtered out of patchbay's own unit so the
   # paths stay patchbay's, never copied.
@@ -13,35 +13,35 @@
     (entry: lib.hasSuffix "_FILE" (lib.head (lib.splitString "=" entry)))
     config.systemd.user.services.patchbay.Service.Environment;
 in {
-  options.services.orreryGateway.port = lib.mkOption {
+  options.services.vadaGateway.port = lib.mkOption {
     type = lib.types.port;
     default = 4110;
     description = "Loopback port `vada gateway` listens on.";
   };
 
-  options.services.orreryGateway.tailnetPort = lib.mkOption {
+  options.services.vadaGateway.tailnetPort = lib.mkOption {
     type = lib.types.port;
     default = 4111;
     description = "Port the controller's `tailscale serve` fronts the gateway on, at the controller's tailnet name. Agents send their Claude traffic there.";
   };
 
-  options.services.orreryGateway.serveClaude = lib.mkOption {
+  options.services.vadaGateway.serveClaude = lib.mkOption {
     type = lib.types.bool;
     default = false;
     description = "When true, this host runs `vada gateway`, and Claude Code's base URL on this host (the settings env ANTHROPIC_BASE_URL) and vadad's gateway address point at it instead of patchbay. Only the controller sets it: the controller injects credentials and keeps the usage ledger for the fleet.";
   };
 
-  options.services.orreryGateway.viaController = lib.mkOption {
+  options.services.vadaGateway.viaController = lib.mkOption {
     type = lib.types.bool;
     readOnly = true;
-    default = config.services.orreryNode.enable && !cfg.serveClaude;
+    default = config.services.vadaNode.enable && !cfg.serveClaude;
     description = "When true, Claude Code's base URLs on this host point at the controller's gateway over the tailnet, so its credentials are injected and its usage is recorded there.";
   };
 
   # The base URL Claude Code on this host sends its traffic to: the local
   # gateway on the controller, the controller's tailnet front on an agent, and
   # null where neither applies, which leaves patchbay or the vendor endpoint.
-  options.services.orreryGateway.baseUrl = lib.mkOption {
+  options.services.vadaGateway.baseUrl = lib.mkOption {
     type = lib.types.nullOr lib.types.str;
     readOnly = true;
     default =
@@ -53,14 +53,14 @@ in {
     description = "Base URL of the Vada gateway Claude Code on this host uses, or null for none.";
   };
 
-  config.systemd.user.services.orrery-gateway = lib.mkIf cfg.serveClaude {
+  config.systemd.user.services.vada-gateway = lib.mkIf cfg.serveClaude {
     Unit = {
       Description = "Vada gateway";
       After = ["network-online.target"];
       Wants = ["network-online.target"];
     };
     Service = {
-      ExecStart = "${config.programs.orrery.package}/bin/vada gateway --listen 127.0.0.1:${toString cfg.port}";
+      ExecStart = "${config.programs.vada.package}/bin/vada gateway --listen 127.0.0.1:${toString cfg.port}";
       Restart = "on-failure";
       RestartSec = 5;
       Environment = patchbayKeyFileEnv;

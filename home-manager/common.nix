@@ -27,11 +27,11 @@
     ./starship
     ./statusline-aliases
     ./steward
-    inputs.orrery.homeManagerModules.default
+    inputs.vada.homeManagerModules.default
   ];
 
   config = {
-    programs.orrery.enable = true;
+    programs.vada.enable = true;
 
     home = {
       enableNixpkgsReleaseCheck = false;

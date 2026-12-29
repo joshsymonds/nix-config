@@ -1,7 +1,7 @@
 {lib, ...}: {
   # Fleet-wide Vada settings. default.nix feeds them to Vada's own
-  # programs.orrery.node and to the controller's hosts.toml and relay flags.
-  options.services.orreryFleet = {
+  # programs.vada.node and to the controller's hosts.toml and relay flags.
+  options.services.vadaFleet = {
     controller = lib.mkOption {
       type = lib.types.str;
       default = "ultraviolet";
@@ -56,10 +56,10 @@
 
     secretFile = lib.mkOption {
       type = lib.types.str;
-      default = "/run/agenix/orrery-fleet-secret";
+      default = "/run/agenix/vada-fleet-secret";
       description = "Path to the fleet secret file on each host, decrypted by agenix.";
     };
   };
 
-  options.services.orreryNode.enable = lib.mkEnableOption "running `vada node` as an agent of the fleet's controller";
+  options.services.vadaNode.enable = lib.mkEnableOption "running `vada node` as an agent of the fleet's controller";
 }

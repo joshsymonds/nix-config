@@ -189,9 +189,8 @@
     steward.url = "github:joshsymonds/steward/54aeb1c561a998d1a014170b2c1da2745edc1fee";
     steward.inputs.nixpkgs.follows = "nixpkgs";
 
-    # Vada uses the existing orrery input name for the fleet release tools.
-    orrery.url = "github:joshsymonds/vada/v0.107.0";
-    orrery.inputs.nixpkgs.follows = "nixpkgs";
+    vada.url = "github:joshsymonds/vada/v0.107.0";
+    vada.inputs.nixpkgs.follows = "nixpkgs";
 
     # dms-claudecode — DMS plugin showing Claude Code subscription usage
     # (5h/7d rate windows, token burn, cost estimates) in the bar. Personal
@@ -302,7 +301,7 @@
     };
 
     # The voice preflight and its disabled rollback generation require
-    # the exact 2.1.354 package. Pin just its source independently of Orrery.
+    # the exact 2.1.354 package. Pin just its source independently of Vada.
     mentat-claude = {
       url = "github:joshsymonds/nix-config/9ed2ff738905c09966a90c63dc32baf0f28adde0";
       flake = false;
@@ -723,9 +722,9 @@
           };
           gemini-web = import ./tests/gemini-web.nix {pkgs = checkPkgs;};
           transcript-sync = import ./tests/transcript-sync.nix {pkgs = checkPkgs;};
-          orrery-store-backup = import ./tests/orrery-store-backup.nix {pkgs = checkPkgs;};
+          vada-store-backup = import ./tests/vada-store-backup.nix {pkgs = checkPkgs;};
           attic-push-filter = import ./tests/attic-push-filter.nix {pkgs = checkPkgs;};
-          orrery-alerts = import ./tests/orrery-alerts.nix {
+          vada-alerts = import ./tests/vada-alerts.nix {
             pkgs = checkPkgs;
             controller = self.nixosConfigurations.ultraviolet.config;
           };
@@ -773,11 +772,11 @@
           role-agents = import ./tests/role-agents.nix {
             pkgs = checkPkgs;
           };
-          orrery-fleet-routing = import ./tests/orrery-fleet-routing.nix {
+          vada-fleet-routing = import ./tests/vada-fleet-routing.nix {
             pkgs = checkPkgs;
             home = host: self.nixosConfigurations.${host}.config.home-manager.users.joshsymonds;
           };
-          orrery-role-agents = import ./tests/orrery-role-agents.nix {
+          vada-role-agents = import ./tests/vada-role-agents.nix {
             pkgs = checkPkgs;
             home = self.nixosConfigurations.ultraviolet.config.home-manager.users.joshsymonds;
           };

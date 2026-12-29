@@ -27,9 +27,9 @@ expect "app.slice memory cap" \
   'hm.xdg.configFile."systemd/user/app.slice.d/memory.conf".text or "MISSING"' \
   "$(printf '[Slice]\nMemoryMax=48G\nMemorySwapMax=12G')"
 
-# orrery-node keeps its place in app.slice and gets a floor plus CPU and IO priority.
-expect "orrery-node resources" \
-  'hm.xdg.configFile."systemd/user/orrery-node.service.d/resources.conf".text or "MISSING"' \
+# vada-node keeps its place in app.slice and gets a floor plus CPU and IO priority.
+expect "vada-node resources" \
+  'hm.xdg.configFile."systemd/user/vada-node.service.d/resources.conf".text or "MISSING"' \
   "$(printf '[Service]\nMemoryLow=1G\nCPUWeight=200\nIOWeight=200')"
 
 # user-1000.slice: user jobs stay off the system's CPU pairs and yield IO. NixOS

@@ -21,8 +21,8 @@
   #   Older clients still use retire <name> and launch <class> while draining.
   #   list <class>: the names of the class's pending and running boxes, one a
   #     line. It fails when `ec2 ls` fails, so a failed list is never empty.
-  orreryFleetClass = pkgs.writeShellApplication {
-    name = "orrery-fleet-class";
+  vadaFleetClass = pkgs.writeShellApplication {
+    name = "vada-fleet-class";
     runtimeInputs = [pkgs.ec2 pkgs.gawk pkgs.gnused pkgs.coreutils];
     text = ''
       export EC2_FLEET_AWS_ENV_FILE="${secretEnv.EC2_FLEET_AWS_ENV_FILE}"
@@ -30,7 +30,7 @@
       export EC2_FLEET_TOFU_PASSPHRASE_FILE="${secretEnv.EC2_FLEET_TOFU_PASSPHRASE_FILE}"
 
       usage() {
-        echo "usage: orrery-fleet-class launch <class> [op] | retire <name> [op region instance] | operation <op> | list <class>" >&2
+        echo "usage: vada-fleet-class launch <class> [op] | retire <name> [op region instance] | operation <op> | list <class>" >&2
         exit 2
       }
 
@@ -48,7 +48,7 @@
           ec2 up "$2" --spot-only "''${args[@]}" 2>&1 | tee "$out" >&2
           name=$(sed -n "s/^\($2-[a-z0-9]*\) ready$/\1/p" "$out" | tail -n 1)
           if [ -z "$name" ]; then
-            echo "orrery-fleet-class: ec2 up printed no ready line for class $2" >&2
+            echo "vada-fleet-class: ec2 up printed no ready line for class $2" >&2
             exit 1
           fi
           printf '%s\n' "$name"
@@ -87,7 +87,7 @@ in {
   };
 
   home = {
-    packages = [pkgs.ec2 orreryFleetClass];
+    packages = [pkgs.ec2 vadaFleetClass];
 
     sessionVariables = secretEnv;
   };

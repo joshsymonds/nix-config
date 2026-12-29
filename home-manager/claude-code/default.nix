@@ -9,7 +9,7 @@
 
   # Vada's MCP tools run on the controller (`vadad --sessions`) and each
   # agent running `vada node`.
-  orreryMcp = (config.services.orreryd.sessions or false) || (config.services.orreryNode.enable or false);
+  vadaMcp = (config.services.vadad.sessions or false) || (config.services.vadaNode.enable or false);
 
   # nixd for Claude Code's LSP tool, packaged as a one-plugin directory
   # marketplace. Claude Code answers nixd's
@@ -67,7 +67,7 @@
 
   # Fleet agents get the same model selectors through the controller without
   # needing their own Codex listener or OAuth credentials.
-  codexProfiles = (config.services.orreryGateway.viaController or false) || (config.services.patchbay.codexUpstream.enable or false);
+  codexProfiles = (config.services.vadaGateway.viaController or false) || (config.services.patchbay.codexUpstream.enable or false);
 
   # Generate settings.json with the local marketplaces' entries injected at
   # build time, pointing at their Nix store paths. Keeps a single source of
@@ -98,14 +98,14 @@
   # The gateway Claude Code talks to: Vada's gateway when this host runs it
   # (serveClaude, the controller) or uses the controller's over the tailnet
   # (viaController, an agent), else the local patchbay. `or false` keeps
-  # hosts that never import home-manager/orrery/gateway.nix or
+  # hosts that never import home-manager/vada/gateway.nix or
   # home-manager/patchbay — darwin (ninuan), echelon — evaluating, and null
   # there means "no local gateway", leaving the vendor endpoint in place.
   #
   # The prefix-less base URL selects the personal context on either gateway.
   claudeBaseUrl =
-    if (config.services.orreryGateway.baseUrl or null) != null
-    then config.services.orreryGateway.baseUrl
+    if (config.services.vadaGateway.baseUrl or null) != null
+    then config.services.vadaGateway.baseUrl
     else if (config.services.patchbay.enable or false)
     then "http://127.0.0.1:${toString config.services.patchbay.port}"
     else null;
@@ -189,7 +189,7 @@
           # anthropic forward Seat relays the body and header unchanged.
           CLAUDE_CODE_TETHER_LIVE = "1";
         }
-        // lib.optionalAttrs (config.services.orreryGateway.viaController or false) {
+        // lib.optionalAttrs (config.services.vadaGateway.viaController or false) {
           # An agent's Claude Code reaches Anthropic only through the
           # controller's Vada gateway, whose forward seats replace the
           # caller's credential with the stored account's token. Claude Code
@@ -200,9 +200,9 @@
           # makes the client skip its OAuth login; the gateway discards it.
           # Only on viaController hosts: patchbay's forward seats pass the
           # caller's credential through, so there it must stay real.
-          ANTHROPIC_AUTH_TOKEN = "orrery-gateway";
+          ANTHROPIC_AUTH_TOKEN = "vada-gateway";
         }
-        // lib.optionalAttrs orreryMcp {
+        // lib.optionalAttrs vadaMcp {
           # On the controller and agents, Claude Code calls Vada's
           # step tools over MCP. An interactive session moves an MCP call
           # still running after 120 seconds to the background unless this is
@@ -777,7 +777,7 @@ in {
         # is bypassed by autoUpdatesProtectedForNative for native installMethod.
         DISABLE_AUTOUPDATER = "1";
       }
-      // lib.optionalAttrs orreryMcp {
+      // lib.optionalAttrs vadaMcp {
         # The same value as the settings env below, where it reaches Claude
         # Code on hosts with Vada MCP tools.
         CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS = "0";
@@ -1062,23 +1062,30 @@ in {
     # .claude.json is created inside the umask-077 subshell so it is 0600 from
     # its first byte (the file carries OAuth state), and the rewrite uses the
     # codex cleanup's careful temp-file pattern (below).
-    activation.claudeOrreryMcp = lib.mkIf orreryMcp (lib.hm.dag.entryAfter ["claudeDirectoryPermissions"] ''
+    activation.claudeVadaMcp = lib.mkIf vadaMcp (lib.hm.dag.entryAfter ["claudeDirectoryPermissions"] ''
       set -euo pipefail
-      ORRERY_MCP='{"type":"stdio","command":"${config.programs.orrery.package}/bin/vada","args":["mcp"]}'
+      VADA_MCP='{"type":"stdio","command":"${config.programs.vada.package}/bin/vada","args":["mcp"]}'
+      # Earlier activations merged a server into these mutable preferences.
+      # Retire only the generated entry, including the first Vada build.
+      mergeVada='
+        .mcpServers.orrery as $old
+        | if (($old | type) == "object" and ($old.command | type) == "string"
+              and $old == {type:"stdio", command:$old.command, args:["mcp"]}
+              and ($old.command | test("^/nix/store/[^/]+/bin/(orrery|vada)$")))
+          then del(.mcpServers.orrery) else . end
+        | .mcpServers.vada = $s'
       prefs="$HOME/.claude.json"
-      if [ ! -f "$prefs" ] || ! ${pkgs.jq}/bin/jq -e --argjson s "$ORRERY_MCP" \
-          '.mcpServers.orrery == $s' "$prefs" >/dev/null 2>&1; then
+      if [ ! -f "$prefs" ] || ! ${pkgs.jq}/bin/jq -e --argjson s "$VADA_MCP" \
+          "($mergeVada) == ." "$prefs" >/dev/null 2>&1; then
         (
-          tmp="$prefs.orrery-mcp.$$"
+          tmp="$prefs.vada-mcp.$$"
           trap '${pkgs.coreutils}/bin/rm -f "$tmp"' EXIT
           (
             umask 077
             if [ -f "$prefs" ]; then
-              ${pkgs.jq}/bin/jq --argjson s "$ORRERY_MCP" \
-                '.mcpServers = ((.mcpServers // {}) + {orrery: $s})' "$prefs"
+              ${pkgs.jq}/bin/jq -e --argjson s "$VADA_MCP" "$mergeVada" "$prefs"
             else
-              echo '{}' | ${pkgs.jq}/bin/jq --argjson s "$ORRERY_MCP" \
-                '.mcpServers = ((.mcpServers // {}) + {orrery: $s})'
+              ${pkgs.jq}/bin/jq -ne --argjson s "$VADA_MCP" "$mergeVada"
             fi > "$tmp"
           )
           if [ -f "$prefs" ]; then

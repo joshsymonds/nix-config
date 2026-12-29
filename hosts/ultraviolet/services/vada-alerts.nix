@@ -7,17 +7,17 @@
     listenAddress = "127.0.0.1";
     port = 9090;
 
-    ruleFiles = [(inputs.orrery + "/observability/orrery-rules.yml")];
+    ruleFiles = [(inputs.vada + "/observability/vada-rules.yml")];
 
-    # The --metrics-listen addresses set in home-manager/orrery/default.nix and
-    # home-manager/orrery/serve.nix.
+    # The --metrics-listen addresses set in home-manager/vada/default.nix and
+    # home-manager/vada/serve.nix.
     scrapeConfigs = [
       {
-        job_name = "orreryd";
+        job_name = "vadad";
         static_configs = [{targets = ["127.0.0.1:9464"];}];
       }
       {
-        job_name = "orrery-serve";
+        job_name = "vada-serve";
         static_configs = [{targets = ["127.0.0.1:9465"];}];
       }
     ];
@@ -36,13 +36,13 @@
       extraFlags = ["--cluster.listen-address="];
       configuration = {
         route = {
-          receiver = "orreryd";
+          receiver = "vadad";
           group_by = ["alertname"];
           repeat_interval = "4h";
         };
         receivers = [
           {
-            name = "orreryd";
+            name = "vadad";
             webhook_configs = [{url = "http://127.0.0.1:9464/alerts";}];
           }
         ];

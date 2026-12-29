@@ -5,7 +5,8 @@
   home,
 }: let
   homeFiles = home.home-files;
-  checker = pkgs.writeText "orrery-role-agents.py" ''
+  mcpEntry = pkgs.writeText "claude-vada-mcp.sh" home.home.activation.claudeVadaMcp.data;
+  checker = pkgs.writeText "vada-role-agents.py" ''
     import json
     import re
     import sys
@@ -17,9 +18,9 @@
     home = Path(sys.argv[1])
 
     def die(message):
-        sys.exit(f"orrery-role-agents: {message}")
+        sys.exit(f"vada-role-agents: {message}")
 
-    config = home / ".config/orrery"
+    config = home / ".config/vada"
     if (config / "roles.toml").exists():
         die("the retired roles.toml is still installed")
     with (config / "role-definitions.toml").open("rb") as f:
@@ -116,10 +117,33 @@
         print(f"{profile} -> {resolved}")
   '';
 in
-  pkgs.runCommand "orrery-role-agents-check" {
-    nativeBuildInputs = [(pkgs.python3.withPackages (ps: [ps.pyyaml]))];
+  pkgs.runCommand "vada-role-agents-check" {
+    nativeBuildInputs = [pkgs.bash pkgs.jq (pkgs.python3.withPackages (ps: [ps.pyyaml]))];
   } ''
     set -eu
-    ${home.programs.orrery.package}/bin/vada roles --file ${homeFiles}/.config/orrery/role-definitions.toml > /dev/null
+    # Exercise the user-scope MCP migration with scratch preferences only.
+    export HOME="$PWD/home"
+    mkdir "$HOME"
+    prefs="$HOME/.claude.json"
+    bash ${mcpEntry}
+    test "$(stat -c %a "$prefs")" = 600
+    jq -e --arg cmd "${home.programs.vada.package}/bin/vada" '
+      . == {mcpServers: {vada: {type:"stdio", command:$cmd, args:["mcp"]}}}
+    ' "$prefs"
+    for binary in orrery vada; do
+      jq -n --arg cmd "/nix/store/previous/bin/$binary" '{
+        numStartups: 7,
+        mcpServers: {other: {type:"http"}, orrery: {type:"stdio", command:$cmd, args:["mcp"]}}
+      }' > "$prefs"
+      bash ${mcpEntry}
+      jq -e --arg cmd "${home.programs.vada.package}/bin/vada" '
+        . == {numStartups:7, mcpServers: {other: {type:"http"}, vada: {type:"stdio", command:$cmd, args:["mcp"]}}}
+      ' "$prefs"
+      inode=$(stat -c %i "$prefs")
+      bash ${mcpEntry}
+      test "$inode" = "$(stat -c %i "$prefs")"
+    done
+
+    ${home.programs.vada.package}/bin/vada roles --file ${homeFiles}/.config/vada/role-definitions.toml > /dev/null
     python3 -I ${checker} ${homeFiles} > $out
   ''

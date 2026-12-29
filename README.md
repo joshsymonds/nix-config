@@ -150,7 +150,7 @@ Starship's context chip shows the Coder workspace name on Coder and the hostname
 `vada help` prints the cheatsheet. ultraviolet serves it on the tailnet only, at https://ultraviolet.tail82223.ts.net:10003/.
 
 ### Notifications
-On ultraviolet, `vadad` routes `waiting` and `done` events from `vada hook`. On gnomon, the `orrery-desk` unit runs `vada desk` to show popups from the local and controller streams. Web Push reaches the phone through ultraviolet's ntfy relay at `https://ultraviolet.tail82223.ts.net:8491`.
+On ultraviolet, `vadad` routes `waiting` and `done` events from `vada hook`. On gnomon, the `vada-desk` unit runs `vada desk` to show popups from the local and controller streams. Web Push reaches the phone through ultraviolet's ntfy relay at `https://ultraviolet.tail82223.ts.net:8491`.
 
 ## Remote Link Opening
 

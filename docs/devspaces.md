@@ -3,7 +3,7 @@
 Long-lived shells run in tmux sessions managed by Vada. You start or attach a session with the `p` launcher, move around with the tmux bindings, and get Claude Code hook notices through `vadad`.
 
 ## Components
-1. **Vada** (installed by `programs.orrery` from Vada's Home Manager module)
+1. **Vada** (installed by `programs.vada` from Vada's Home Manager module)
    - `vada open` attaches or starts a project session
    - `vada tree` shows the Vada tree of panes
    - `vada help` prints the cheatsheet
@@ -11,7 +11,7 @@ Long-lived shells run in tmux sessions managed by Vada. You start or attach a se
 2. **`vadad`** (controller on ultraviolet)
    - `vada node` runs on vermissian, gnomon and ultraviolet
    - The controller routes `waiting` and `done` notices from `vada hook` to the desk stream and Web Push
-   - On gnomon, the `orrery-desk` unit shows desktop popups. Web Push reaches the phone through the relay named by `--push-host`
+   - On gnomon, the `vada-desk` unit shows desktop popups. Web Push reaches the phone through the relay named by `--push-host`
 3. **`p` launcher**
    - On vermissian it works like `vada open`
    - On gnomon, ninuan and shrike it connects to vermissian over SSH
@@ -39,7 +39,38 @@ p WORDS...        open the picker with WORDS as the intent
 
 On gnomon, ninuan and shrike, `p` works like `vada open --remote` on vermissian over ssh.
 
-The pinned Home Manager module still uses the `orrery` alias internally so `p` also works with older remote hosts.
+## Moving an existing fleet to Vada
+
+Plan one coordinated cutover. The `vada` input must first point to a release
+that provides `programs.vada`, `vada-node` and `observability/vada-rules.yml`.
+Keep the previous generation and a verified backup until the fleet passes
+its checks. Home Manager installs the new names but does not move stored data.
+
+1. Drain sessions, holders and old gate jobs before stopping writers and
+   backup timers. Keep older clients on their matching generation until
+   their remote host supports `vada open --remote`. Do not run both sets of
+   units against the same data or ports.
+2. Preserve each host's mutable configuration and state under the new
+   `~/.config/vada` and `~/.local/state/vada` paths. Let Home Manager recreate
+   its links. Update external class definitions to use `vada-fleet-class`,
+   `vada-gate` and the `vada` SSH user. The shared S3 cache keeps its existing
+   object prefix until a separate migration.
+3. On ultraviolet, follow the matching app release's PostgreSQL cutover
+   procedure. The schema digest matters. Preserve the source cluster, WAL
+   archive and evidence. Verify the migrated `pgdata`, database `vada`,
+   roles `vada_owner`, `vada_writer`, `vada_reader`, peer mappings and private
+   `<store path>.postgres` file against `$XDG_RUNTIME_DIR/vada-postgres`.
+   Keep historical NAS backups under their original cluster IDs. Check the
+   new `vada-postgres` and `vada-evidence-blobs` destinations under
+   `/mnt/claude/<hostname>/` before resuming timers.
+4. Preserve tmux pane metadata under `@vada_*`, including `@vada_id`, and
+   session directories under `@vada_dir` before reconnecting active panes.
+   Reload the matching plugin. Restart clients with the new `VADA_*`
+   settings and check that Claude lists one managed `vada` MCP server.
+5. Verify the controller, nodes, gateway, notifications and both Prometheus
+   jobs (`vadad` and `vada-serve`). Check a fresh backup and restore before
+   retiring the old generation. Roll back the fleet and its matching data
+   together if verification fails.
 
 ## Help
 

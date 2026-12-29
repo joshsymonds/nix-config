@@ -8,7 +8,7 @@
   # its mapping and leaves the mappings other units own untouched. It exposes
   # nothing beyond the tailnet. The Vada listener is a user unit, so this
   # system unit cannot order on it; it waits for the loopback port instead.
-  systemd.services.orrery-tailnet-serve = {
+  systemd.services.vada-tailnet-serve = {
     description = "Tailscale serve front for Vada";
     after = [
       "tailscaled.service"
@@ -37,7 +37,7 @@
         fi
         sleep 2
       done
-      echo "orrery-tailnet-serve: tailscale serve kept failing" >&2
+      echo "vada-tailnet-serve: tailscale serve kept failing" >&2
       exit 1
     '';
   };

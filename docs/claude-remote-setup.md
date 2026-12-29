@@ -54,8 +54,8 @@ See [Vada's notice routing rules](https://github.com/joshsymonds/vada/blob/v0.10
 for when a notice reaches the desk or phone.
 
 Each fleet host runs `vada node` and exposes the fleet's desk stream through
-`vada notices`. On gnomon, the `orrery-desk` user unit
-(`home-manager/orrery/desk.nix`) runs `vada desk` to read the local stream and
+`vada notices`. On gnomon, the `vada-desk` user unit
+(`home-manager/vada/desk.nix`) runs `vada desk` to read the local stream and
 the controller's stream over SSH. A `waiting` notice appears as a critical
 popup. Web Push uses ultraviolet's ntfy relay at
 `https://ultraviolet.tail82223.ts.net:8491`, configured with `--push-host`.

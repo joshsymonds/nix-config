@@ -7,7 +7,7 @@
     ../claude-code/transcript-sync.nix
     ../ec2-fleet
     ../go
-    ../orrery
+    ../vada
     ../parlor
     ../patchbay
     ../patchbay/singularity.nix
@@ -54,7 +54,7 @@
   };
   services.parlor-backup.enable = true;
 
-  programs.orrery.roots = [
+  programs.vada.roots = [
     {
       path = "Work";
       depth = 2;
@@ -75,7 +75,7 @@
   programs.git.settings.user.signingkey = "0x7DD8F05131AEEC3A";
 
   # An agent of the fleet's controller: runs `vada node` in place of vadad.
-  services.orreryNode.enable = true;
+  services.vadaNode.enable = true;
 
   programs.claudeCode.hostContext = ''
     # Host: vermissian (Linux NixOS, x86_64)
@@ -107,7 +107,7 @@
     Wrapper and account mapping: home-manager/gws/default.nix.
   '';
 
-  # app.slice holds every user unit and scope on vermissian (orrery-node, tmux
+  # app.slice holds every user unit and scope on vermissian (vada-node, tmux
   # panes, kitty). These limits were set by hand with `systemctl --user
   # set-property` in Oct 2026; they live here now.
   #
@@ -136,10 +136,10 @@
     MemorySwapMax=12G
   '';
 
-  # orrery-node runs in app.slice, and its devenv children reached ~13G at
+  # vada-node runs in app.slice, and its devenv children reached ~13G at
   # peak. It gets a memory floor and CPU/IO priority, and no cap of its own.
   # The drop-in only adds these settings; the unit's ExecStart is unchanged.
-  xdg.configFile."systemd/user/orrery-node.service.d/resources.conf".text = ''
+  xdg.configFile."systemd/user/vada-node.service.d/resources.conf".text = ''
     [Service]
     MemoryLow=1G
     CPUWeight=200

@@ -1,6 +1,6 @@
 # Behavioural check for Vada's metrics listeners and alerting stack on the
-# controller. The check reads the orreryd-start script that orreryd's ExecStart
-# names, and the orrery-serve unit's ExecStart as text. Each must pass --metrics-listen
+# controller. The check reads the vadad-start script that vadad's ExecStart
+# names, and the vada-serve unit's ExecStart as text. Each must pass --metrics-listen
 # with a loopback address. Prometheus's and Alertmanager's ExecStart and
 # ExecStartPre come from the controller's evaluated units; the config files
 # they name are checked with promtool and amtool, then read with yq and jq.
@@ -13,18 +13,18 @@
   promService = controller.systemd.services.prometheus.serviceConfig;
   amService = controller.systemd.services.alertmanager.serviceConfig;
 in
-  pkgs.runCommand "orrery-alerts-check" {
+  pkgs.runCommand "vada-alerts-check" {
     nativeBuildInputs = with pkgs;
       [bash coreutils gnugrep jq yq-go]
       ++ [
         controller.services.prometheus.package.cli
         controller.services.prometheus.alertmanager.package
       ];
-    # ExecStart is a list of words. orreryd's words are its start script path,
+    # ExecStart is a list of words. vadad's words are its start script path,
     # which keeps its context so the script is built into the sandbox. Serve's
     # words are only read as text, so its closure stays out of the build.
-    orreryExecStart = builtins.concatStringsSep " " services.orreryd.Service.ExecStart;
-    serveExecStart = builtins.unsafeDiscardStringContext (builtins.concatStringsSep " " services.orrery-serve.Service.ExecStart);
+    vadaExecStart = builtins.concatStringsSep " " services.vadad.Service.ExecStart;
+    serveExecStart = builtins.unsafeDiscardStringContext (builtins.concatStringsSep " " services.vada-serve.Service.ExecStart);
     # Prometheus's ExecStart keeps its context: it names the promtool-checked
     # prometheus.yml, and that build carries the rule files into the sandbox.
     # Alertmanager's ExecStartPre keeps its context for the same reason: it
@@ -38,7 +38,7 @@ in
 
     CASE=setup
     fail() {
-      echo "orrery-alerts check [$CASE]: $1" >&2
+      echo "vada-alerts check [$CASE]: $1" >&2
       exit 1
     }
 
@@ -47,13 +47,13 @@ in
       grep -Eq -- "(^|[[:space:]])$1([[:space:]]|$)" "$2"
     }
 
-    # orreryd's ExecStart is the store path of the orreryd-start script, which
+    # vadad's ExecStart is the store path of the vadad-start script, which
     # holds the vadad command line.
-    CASE=orreryd
-    orreryd_addr=$(grep -oE -- '--metrics-listen [^[:space:]]+' "$orreryExecStart" | cut -d' ' -f2) || fail "orreryd-start has no --metrics-listen address"
-    [ "$orreryd_addr" = '127.0.0.1:9464' ] || fail "orreryd-start listens on $orreryd_addr, not 127.0.0.1:9464"
+    CASE=vadad
+    vadad_addr=$(grep -oE -- '--metrics-listen [^[:space:]]+' "$vadaExecStart" | cut -d' ' -f2) || fail "vadad-start has no --metrics-listen address"
+    [ "$vadad_addr" = '127.0.0.1:9464' ] || fail "vadad-start listens on $vadad_addr, not 127.0.0.1:9464"
 
-    CASE=orrery-serve
+    CASE=vada-serve
     printf '%s\n' "$serveExecStart" > serve-exec-start.txt
     serve_addr=$(grep -oE -- '--metrics-listen [^[:space:]]+' serve-exec-start.txt | cut -d' ' -f2) || fail "vada serve has no --metrics-listen address"
     [ "$serve_addr" = '127.0.0.1:9465' ] || fail "vada serve listens on $serve_addr, not 127.0.0.1:9465"
@@ -71,7 +71,7 @@ in
     yq -o json "$prom_config" > prometheus.json || fail "cannot read Prometheus's config as YAML"
 
     CASE=scrape-targets
-    printf '%s\n' "orreryd $orreryd_addr" "orrery-serve $serve_addr" | sort > expected-targets.txt
+    printf '%s\n' "vadad $vadad_addr" "vada-serve $serve_addr" | sort > expected-targets.txt
     jq -r '.scrape_configs[] | "\(.job_name) \(.static_configs[].targets[])"' prometheus.json | sort > scrape-targets.txt
     cmp -s expected-targets.txt scrape-targets.txt || fail "scrape targets are not the two --metrics-listen addresses, one per job"
 
@@ -84,14 +84,14 @@ in
     [ "$(jq -r '.rule_files | length' prometheus.json)" = 1 ] || fail "Prometheus does not load exactly one rules file"
     rules_file=$(jq -r '.rule_files[0]' prometheus.json) || fail "cannot read Prometheus's rule file"
     # The rule file is a checked symlink to the source file; resolve it to the
-    # source's path and require observability/orrery-rules.yml inside a source.
+    # source's path and require observability/vada-rules.yml inside a source.
     case "$(readlink -f "$rules_file")" in
-      */observability/orrery-rules.yml) ;;
-      *) fail "Prometheus's rules file is not Vada's observability/orrery-rules.yml" ;;
+      */observability/vada-rules.yml) ;;
+      *) fail "Prometheus's rules file is not Vada's observability/vada-rules.yml" ;;
     esac
     yq -o json "$rules_file" > rules.json || fail "cannot read the rules file as YAML"
     jq -r '.groups[].rules[] | select(has("alert")) | .alert' rules.json | sort > alerts.txt
-    printf '%s\n' OrreryCPUHigh OrreryHolderLost OrreryHostInboxBehind OrreryPromptHeavy OrreryPromptRefused OrreryPushFailing OrreryStartSlow OrreryWriterStalled | sort > expected-alerts.txt
+    printf '%s\n' VadaCPUHigh VadaHolderLost VadaHostInboxBehind VadaPromptHeavy VadaPromptRefused VadaPushFailing VadaStartSlow VadaWriterStalled | sort > expected-alerts.txt
     cmp -s expected-alerts.txt alerts.txt || fail "the rules file does not hold Vada's eight alerts"
 
     # Alertmanager: loopback listener, cluster port off, and the amtool-checked
@@ -109,6 +109,7 @@ in
     yq -o json "$am_config" > alertmanager.json || fail "cannot read Alertmanager's config as YAML"
     jq -e '.route.group_by == ["alertname"]' alertmanager.json > /dev/null || fail "Alertmanager does not group by alertname"
     jq -e '.route.repeat_interval == "4h"' alertmanager.json > /dev/null || fail "Alertmanager does not repeat every 4h"
+    jq -e '.route.receiver == "vadad"' alertmanager.json > /dev/null || fail "the default receiver is not vadad"
     jq -e '.route.receiver as $r | (.receivers | length) == 1 and ([.receivers[] | select(.name == $r) | .webhook_configs[].url] == ["http://127.0.0.1:9464/alerts"])' alertmanager.json > /dev/null || fail "the one receiver does not post to http://127.0.0.1:9464/alerts"
 
     touch $out

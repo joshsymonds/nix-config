@@ -71,12 +71,12 @@ let
 
   # Hosts that share the Vada fleet secret: vadad's relay (ultraviolet)
   # and each `vada node` (vermissian, gnomon). Single source of truth:
-  # hosts/common.nix imports orreryFleetHostNames for its age.secrets guard,
-  # and orreryFleetHosts is derived from the same list.
-  # When adding a host here, re-key secrets/shared/orrery-fleet-secret.age
+  # hosts/common.nix imports vadaFleetHostNames for its age.secrets guard,
+  # and vadaFleetHosts is derived from the same list.
+  # When adding a host here, re-key secrets/shared/vada-fleet-secret.age
   # (do not bulk re-key — see CLAUDE.md).
-  orreryFleetHostNames = ["ultraviolet" "vermissian" "gnomon"];
-  orreryFleetHosts = (map (n: hosts.${n}) orreryFleetHostNames) ++ allUserKeys;
+  vadaFleetHostNames = ["ultraviolet" "vermissian" "gnomon"];
+  vadaFleetHosts = (map (n: hosts.${n}) vadaFleetHostNames) ++ allUserKeys;
 
   # Hosts whose vpn-exit runs on ProtonVPN and share the account login
   # gluetun's server-list updater signs in with.
@@ -109,9 +109,9 @@ in {
   inherit patchbayHosts patchbayHostNames;
 
   # Hosts that share the Vada fleet secret.
-  # orreryFleetHosts (recipient keys) is used by secrets/shared/orrery-fleet-secret.age;
-  # orreryFleetHostNames (bare hostnames) is used by hosts/common.nix's age.secrets guard.
-  inherit orreryFleetHosts orreryFleetHostNames;
+  # vadaFleetHosts (recipient keys) is used by secrets/shared/vada-fleet-secret.age;
+  # vadaFleetHostNames (bare hostnames) is used by hosts/common.nix's age.secrets guard.
+  inherit vadaFleetHosts vadaFleetHostNames;
 
   # Hosts on ProtonVPN (secrets/shared/protonvpn-updater-*.age).
   inherit protonvpnHosts protonvpnHostNames;

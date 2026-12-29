@@ -10,9 +10,9 @@ in {
     ../headless-x86_64-linux.nix
     ../claude-code/transcripts.nix
     ../claude-code/transcript-sync.nix
-    ../orrery
-    ../orrery/serve.nix
-    ../orrery/backup.nix
+    ../vada
+    ../vada/serve.nix
+    ../vada/backup.nix
     ../patchbay
     ../patchbay/singularity.nix
   ];
@@ -21,11 +21,11 @@ in {
   # agents over the tailnet (tailscale serve on port 4111), and vadad's limit
   # probes all send their traffic through it, so it injects every credential and
   # records every request in the controller's ledger.
-  services.orreryGateway.serveClaude = true;
+  services.vadaGateway.serveClaude = true;
 
   # The controller is a host too: its own `vada node`, in the controller form,
   # runs its work beside vadad.
-  services.orreryNode.enable = true;
+  services.vadaNode.enable = true;
 
   # Per-host Anthropic API gateway. Mounts /mnt/claude, so it also ships its
   # request ledger to the NAS bucket.
@@ -46,12 +46,12 @@ in {
     inetutils
   ];
 
-  xdg.configFile."orrery/routing.toml".source = (pkgs.formats.toml {}).generate "orrery-routing.toml" {
+  xdg.configFile."vada/routing.toml".source = (pkgs.formats.toml {}).generate "vada-routing.toml" {
     conversation = {inherit (profileRoles.astra-high) harness model effort;};
     models = lib.mapAttrs (_: route: route.model) (import ../patchbay/chatgpt-models.nix);
   };
 
-  programs.orrery.roles = profileRoles;
+  programs.vada.roles = profileRoles;
 
   programs.git.settings.user.signingkey = "0x374165B74CF6A70C";
 

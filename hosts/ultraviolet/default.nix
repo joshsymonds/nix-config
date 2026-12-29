@@ -65,11 +65,11 @@ in
       ./services/home-audio.nix
       ./services/playroom.nix
       ./services/savecraft-egress.nix
-      ./services/orrery-serve.nix
-      ./services/orrery-gateway.nix
-      ./services/orrery-alerts.nix
-      ./services/orrery-cheatsheet.nix
-      ./services/orrery-ntfy.nix
+      ./services/vada-serve.nix
+      ./services/vada-gateway.nix
+      ./services/vada-alerts.nix
+      ./services/vada-cheatsheet.nix
+      ./services/vada-ntfy.nix
 
       # LUKS + btrfs impermanence on the P310 NVMe
       ./disko.nix

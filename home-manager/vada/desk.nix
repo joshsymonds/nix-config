@@ -8,22 +8,22 @@
   pkgs,
   ...
 }: let
-  orrery = config.programs.orrery.package;
+  vada = config.programs.vada.package;
   sounds = pkgs.claude-notify-sounds;
 in {
-  systemd.user.services.orrery-desk = {
+  systemd.user.services.vada-desk = {
     Unit = {
       Description = "Vada desktop notifications and chime for coding agents";
       After = ["graphical-session.target"];
       PartOf = ["graphical-session.target"];
     };
     Service = {
-      ExecStart = "${orrery}/bin/vada desk --sound ${sounds}/tick.wav --host ${config.services.orreryFleet.controller}";
+      ExecStart = "${vada}/bin/vada desk --sound ${sounds}/tick.wav --host ${config.services.vadaFleet.controller}";
       Restart = "always";
       RestartSec = 5;
       Environment = [
         "TMUX_TMPDIR=%t"
-        "PATH=${lib.makeBinPath [pkgs.libnotify pkgs.pipewire pkgs.openssh pkgs.tmux orrery]}"
+        "PATH=${lib.makeBinPath [pkgs.libnotify pkgs.pipewire pkgs.openssh pkgs.tmux vada]}"
       ];
     };
     Install.WantedBy = ["graphical-session.target"];

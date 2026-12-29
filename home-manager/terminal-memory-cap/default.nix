@@ -5,7 +5,7 @@
 # every window in kitty-<pid>-<n>.scope, both under the user manager's
 # app.slice. A coding agent and everything it spawns share one such scope.
 # vadad started with --holder-scope runs each session's holder (agents and
-# gates) in a transient orrery-hold-<session>.scope under app.slice.
+# gates) in a transient vada-hold-<session>.scope under app.slice.
 # Nothing limited those scopes, so one runaway child could take the whole
 # host: on 2026-11-09 a zsh glob over 5.3M directories grew to 100 GB on
 # vermissian (52 GB resident, 47 GB swap) and stalled it for 12 minutes.
@@ -39,8 +39,8 @@
     name = "systemd/user/${prefix}-.scope.d/memory-cap.conf";
     value.text = cap;
   };
-  orreryWeight = {
-    name = "systemd/user/orrery-hold-.scope.d/cpu-weight.conf";
+  vadaWeight = {
+    name = "systemd/user/vada-hold-.scope.d/cpu-weight.conf";
     value.text = ''
       [Scope]
       CPUWeight=20
@@ -48,6 +48,6 @@
   };
 in {
   xdg.configFile = lib.mkIf pkgs.stdenv.hostPlatform.isLinux (
-    builtins.listToAttrs (map dropIn ["tmux-spawn" "kitty" "orrery-hold"] ++ [orreryWeight])
+    builtins.listToAttrs (map dropIn ["tmux-spawn" "kitty" "vada-hold"] ++ [vadaWeight])
   );
 }

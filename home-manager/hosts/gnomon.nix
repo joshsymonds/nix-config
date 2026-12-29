@@ -16,8 +16,8 @@
     ../claude-code/transcript-sync.nix
     ../claude-code/aggregator.nix
     ../ec2-fleet
-    ../orrery
-    ../orrery/desk.nix
+    ../vada
+    ../vada/desk.nix
     ../savecraftd
     ../patchbay
     ../parlor
@@ -48,7 +48,7 @@
 
     // Keep the wallpaper visible through translucent Vada panes in fullscreen.
     window-rule {
-        match app-id=r#"^io\.github\.joshsymonds\.Orrery$"#
+        match app-id=r#"^io\.github\.joshsymonds\.Vada$"#
         clip-fullscreen-backdrop-to-window true
         background-effect {
             blur true
@@ -57,7 +57,7 @@
     }
   '';
 
-  # Option+V focuses Vada. Keep the installed app ID so existing windows still match.
+  # Option+V focuses Vada or starts it through its desktop entry.
   programs.niri.settings.binds = {
     "Super+P" = lib.mkForce {
       hotkey-overlay.title = "Toggle Clipboard Manager";
@@ -65,7 +65,7 @@
     };
     "Super+V" = lib.mkForce {
       hotkey-overlay.title = "Focus or Launch Vada";
-      action.spawn = ["focus-or-spawn" "--desktop" "io.github.joshsymonds.Orrery"];
+      action.spawn = ["focus-or-spawn" "--desktop" "io.github.joshsymonds.Vada"];
     };
     "Super+Shift+P" = {
       hotkey-overlay.title = "Toggle Notepad";
@@ -96,10 +96,10 @@
   services.parlor.enable = true;
   programs.parlor-score.enable = true;
   programs.joshify.enable = true;
-  programs.orrery.remoteHost = "vermissian";
+  programs.vada.remoteHost = "vermissian";
 
   # An agent of the fleet's controller: runs `vada node` in place of vadad.
-  services.orreryNode.enable = true;
+  services.vadaNode.enable = true;
 
   home.packages = with pkgs; [
     # Gaming auxiliaries (Steam itself is system-level via programs.steam)

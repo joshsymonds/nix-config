@@ -1,14 +1,14 @@
 umask 077
-export PGHOST="${XDG_RUNTIME_DIR:?}/orrery-postgres"
-export PGDATABASE=orrery
-export PGUSER=orrery_owner
-source=$HOME/.local/state/orrery/pg-archive
-if [[ -n "${ORRERY_PG_BACKUP_DIR:-}" ]]; then
-  dest=$ORRERY_PG_BACKUP_DIR
+export PGHOST="${XDG_RUNTIME_DIR:?}/vada-postgres"
+export PGDATABASE=vada
+export PGUSER=vada_owner
+source=$HOME/.local/state/vada/pg-archive
+if [[ -n "${VADA_PG_BACKUP_DIR:-}" ]]; then
+  dest=$VADA_PG_BACKUP_DIR
 else
   ls /mnt/claude >/dev/null 2>&1 || true
   findmnt -n -t nfs,nfs4 /mnt/claude >/dev/null
-  dest="/mnt/claude/$(uname -n)/orrery-postgres"
+  dest="/mnt/claude/$(uname -n)/vada-postgres"
 fi
 # Never intermingle segments from different clusters.
 id=$(psql -XAtq -v ON_ERROR_STOP=1 -c 'SELECT system_identifier FROM pg_control_system()')

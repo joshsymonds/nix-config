@@ -7,7 +7,7 @@
   pkgs,
   ...
 }: let
-  fleet = config.home-manager.users.joshsymonds.services.orreryFleet;
+  fleet = config.home-manager.users.joshsymonds.services.vadaFleet;
 in {
   services.ntfy-sh = {
     enable = true;

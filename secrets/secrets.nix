@@ -15,7 +15,7 @@ in {
   "secrets/shared/atticd-push-token.age".publicKeys = keys.publisherHosts;
   "secrets/shared/patchbay-openrouter-key.age".publicKeys = keys.patchbayHosts;
   "secrets/shared/patchbay-caller-key.age".publicKeys = keys.patchbayHosts;
-  "secrets/shared/orrery-fleet-secret.age".publicKeys = keys.orreryFleetHosts;
+  "secrets/shared/vada-fleet-secret.age".publicKeys = keys.vadaFleetHosts;
   "secrets/shared/protonvpn-updater-email.age".publicKeys = keys.protonvpnHosts;
   "secrets/shared/protonvpn-updater-password.age".publicKeys = keys.protonvpnHosts;
 

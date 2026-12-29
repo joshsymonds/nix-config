@@ -5,9 +5,9 @@
   pkgs,
   ...
 }: let
-  orrery = inputs.orrery.packages.${pkgs.stdenv.hostPlatform.system}.default;
-  page = pkgs.runCommand "orrery-cheatsheet.html" {} ''
-    ${orrery}/bin/vada help --html > $out
+  vada = inputs.vada.packages.${pkgs.stdenv.hostPlatform.system}.default;
+  page = pkgs.runCommand "vada-cheatsheet.html" {} ''
+    ${vada}/bin/vada help --html > $out
   '';
 in {
   # Tailnet-only static page at the controller's tailnet name, port 10003.
@@ -15,7 +15,7 @@ in {
   # mapping on this node. So this unit orders after it and is partOf it, and
   # re-adds its mapping whenever that unit re-runs. It exposes nothing beyond
   # the tailnet.
-  systemd.services.orrery-cheatsheet-serve = {
+  systemd.services.vada-cheatsheet-serve = {
     description = "Tailscale serve front for the Vada cheatsheet";
     after = [
       "tailscaled.service"
@@ -38,7 +38,7 @@ in {
         fi
         sleep 2
       done
-      echo "orrery-cheatsheet-serve: tailscale serve kept failing" >&2
+      echo "vada-cheatsheet-serve: tailscale serve kept failing" >&2
       exit 1
     '';
   };

@@ -46,7 +46,7 @@
         variable-refresh-rate "fullscreen-only"
     }
 
-    // Keep the wallpaper visible through translucent Orrery panes in fullscreen.
+    // Keep the wallpaper visible through translucent Vada panes in fullscreen.
     window-rule {
         match app-id=r#"^io\.github\.joshsymonds\.Orrery$"#
         clip-fullscreen-backdrop-to-window true
@@ -57,10 +57,14 @@
     }
   '';
 
-  # Option+P for Planets. Keep the shared Notepad action on Shift+P here.
+  # Option+V focuses Vada. Keep the installed app ID so existing windows still match.
   programs.niri.settings.binds = {
     "Super+P" = lib.mkForce {
-      hotkey-overlay.title = "Focus or Launch Orrery";
+      hotkey-overlay.title = "Toggle Clipboard Manager";
+      action.spawn = ["dms" "ipc" "call" "clipboard" "toggle"];
+    };
+    "Super+V" = lib.mkForce {
+      hotkey-overlay.title = "Focus or Launch Vada";
       action.spawn = ["focus-or-spawn" "--desktop" "io.github.joshsymonds.Orrery"];
     };
     "Super+Shift+P" = {

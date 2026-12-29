@@ -3715,11 +3715,11 @@
         "nixpkgs": "nixpkgs_14"
       },
       "locked": {
-        "lastModified": 1798243746,
-        "narHash": "sha256-Zc8vpMPVATU2ywtqmOL5VLo8UQPrSDdNurs5c3ukHuA=",
-        "ref": "release/companion-intelligence",
-        "rev": "96134e5e24989dcc78d1c0532d83da623708594c",
-        "revCount": 3689,
+        "lastModified": 1798515598,
+        "narHash": "sha256-HOr/4+4NIV2FhSzlDVRJyufoRh3Go+O7WehRlDU1OH4=",
+        "ref": "refs/heads/main",
+        "rev": "4a23a7fdfa8a2dbc51ab8efae520f70e4cabcdf0",
+        "revCount": 3798,
         "type": "git",
         "url": "ssh://git@github.com/joshsymonds/savecraft.git"
       },

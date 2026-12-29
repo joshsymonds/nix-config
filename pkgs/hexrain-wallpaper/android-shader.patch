@@ -1,0 +1,124 @@
+diff --git a/quickshell/Shaders/compile-hexrain b/quickshell/Shaders/compile-hexrain
+index 0919928c1..cdf2cacb4 100755
+--- a/quickshell/Shaders/compile-hexrain
++++ b/quickshell/Shaders/compile-hexrain
+@@ -8,7 +8,7 @@ tmp=$(mktemp -d)
+ trap 'rm -rf "$tmp"' EXIT
+ case "$1" in
+     qt) flags=(--qt6) ;;
+-    android) flags=(--glsl "300 es") ;;
++    android) flags=(--glsl "300 es" -D HS_ANDROID) ;;
+     halmasuit) flags=(--glsl "300 es" -D HS_CANVAS) ;;
+     *) echo "usage: build-hexrain qt|android|halmasuit output-dir" >&2; exit 2 ;;
+ esac
+diff --git a/quickshell/Shaders/frag/chrome_hexrain.frag b/quickshell/Shaders/frag/chrome_hexrain.frag
+index 4f09b2ae8..7191348b9 100644
+--- a/quickshell/Shaders/frag/chrome_hexrain.frag
++++ b/quickshell/Shaders/frag/chrome_hexrain.frag
+@@ -512,6 +512,14 @@ vec3 throughLight(vec2 px,vec3 ro,vec3 rd) {
+     return mix(hue,vec3(1),0.20*smoothstep(0.45,1.0,core))*core;
+ }
+ #ifdef HS_SCATTER
++#ifdef HS_ANDROID
++// Visit the middle tap of every triple first, then the two flanks.
++// The first 16 cover the full kernel and refinement reuses all of them.
++int scatterTap(int j) {
++    return 3 * (j % 16) + (j < 16 ? 1 : (j < 32 ? 0 : 2));
++}
++#endif
++
+ // Soft optical halo from nearby visible openings. Every tap follows a
+ // camera ray to the back plane. No projection along the tile faces.
+ float cameraGap(vec2 p,vec3 ro,float dx,float dy,float a){
+@@ -534,7 +542,20 @@ vec3 haloLight(vec2 px,vec3 ro,vec3 rd,float dx,float dy,float a){
+     vec3 radiance=throughLight(px,ro,rd);
+     if(max(radiance.r,max(radiance.g,radiance.b))<0.009)return vec3(0);
+     float openSum=0.0;
++#ifdef HS_ANDROID
++    // Only reject a closed tile if the whole spiral fits inside it.
++    vec2 local;
++    vec2 cell = nearestTile(px, dx, dy, local);
++    if (hexExtent(local) + 19.0 < 0.5 * dx && sin(cellTexel(cell, 9.0).y) <= 0.13)
++        return vec3(0);
++    float peak = max(radiance.r, max(radiance.g, radiance.b));
++    for (int s = 0; s < 48; s++) {
++        if (s == 16 && peak < 0.25 && (openSum == 0.0 || peak < 0.05))
++            return radiance * (0.88 / 16.0) * openSum;
++        int j = scatterTap(s);
++#else
+     for(int j=0;j<48;j++){
++#endif
+         float angle=float(j)*2.39996323;
+         vec2 tap=px+vec2(cos(angle),sin(angle))*(0.65+float(j)*0.39);
+         openSum+=cameraGap(tap,ro,dx,dy,a);
+@@ -600,7 +621,14 @@ vec3 columnLight(vec2 px, vec3 ro, vec3 rd, float surface,float dx,float dy,floa
+         float sum=0.0;
+         float offset=fract(52.982*fract(dot(px,vec2(0.06711056,0.00583715))));
+         const int N=48;
++#ifdef HS_ANDROID
++        for (int s = 0; s < N; s++) {
++            // Keep narrow slits near the core even if the first taps missed.
++            if (s == 16 && sum == 0.0 && dist > -0.044 * sun.z) break;
++            int j = scatterTap(s);
++#else
+         for(int j=0;j<N;j++){
++#endif
+             float f=(float(j)+0.30+0.40*offset)/float(N);
+             float z=max(surface,0.0)+f*(900.0+f*700.0);
+             float q=(1.0-z/ro.z)/(1.0-z/sun.z);
+@@ -611,6 +639,9 @@ vec3 columnLight(vec2 px, vec3 ro, vec3 rd, float surface,float dx,float dy,floa
+             float visible=slit(p,sun,ro,dx,dy,a);
+             sum+=visible*gate*(0.52+0.48*smoothstep(0.0,0.26,f))*(1.0-smoothstep(0.06,1.0,f));
+         }
++#ifdef HS_ANDROID
++        if (sum == 0.0) continue;
++#endif
+         vec3 col=risingSun(lightAt(sun.xy,0.0).rgb,lightAt(centre,1.0).rgb);
+         outLight+=mix(col,vec3(1.0),0.15)*e.z*sum*(2.42/float(N))*(1.0-smoothstep(200.0,COLUMN_RADIUS,dist));
+     }
+@@ -970,7 +1001,9 @@ vec3 scaleField(vec2 px, float i, float pitchX, float pitchY) {
+     vec3 fog=vec3(0.0);
+ #ifndef HS_DESKTOP
+     if (fract(HS_STAGE) != 0.0) {
+-#ifdef HS_CANVAS
++#ifdef HS_ANDROID
++        vec2 uv = (px - ubuf.windowGeom.xy) / (ceil(ubuf.windowGeom.zw * 0.25) * 4.0);
++#elif defined(HS_CANVAS)
+         vec2 uv = px / (ceil(ubuf.iResolution.xy * 0.5) * 2.0);
+ #else
+         vec2 uv = (px - ubuf.windowGeom.xy) / (ceil(ubuf.windowGeom.zw * 0.5) * 2.0);
+@@ -1007,10 +1040,18 @@ vec3 scaleField(vec2 px, float i, float pitchX, float pitchY) {
+     vec3 color = shadeScale(main, ro, rd, i, pitchX, pitchY, apothem, depthOf(main.cell)) * mainCoverage;
+     if (mainCoverage >= 1.0)
+         return color+fog;
+-    if (otherCoverage > 0.0)
+-        color += (HS_STAGE < 3.0
+-                  ? shadeScale(other, ro, rd, i, pitchX, pitchY, apothem, depthOf(other.cell))
+-                  : standInScale(other, ro, rd, i, apothem, depthOf(other.cell))) * otherCoverage;
++    if (otherCoverage > 0.0) {
++        // Resolve each shared edge as its tile settles. Switching every
++        // secondary sample together on the first desktop frame flashes
++        // highlights along otherwise stationary edges.
++        float moving = HS_STAGE >= 3.0 ? 0.0 : HS_STAGE < 2.0 ? 1.0
++            : smoothstep(0.0, 0.6, cellTexel(other.cell, 9.0).y);
++        float depth = depthOf(other.cell);
++        if (moving < 1.0)
++            color += standInScale(other, ro, rd, i, apothem, depth) * ((1.0 - moving) * otherCoverage);
++        if (moving > 0.0)
++            color += shadeScale(other, ro, rd, i, pitchX, pitchY, apothem, depth) * (moving * otherCoverage);
++    }
+     float gap = 1.0 - coverage - behindCoverage;
+     if (gap > 0.0)
+         color += gapGlow(px, cellIdx, local, ro, rd, pitchY, halfT) * gap;
+@@ -1020,8 +1061,9 @@ vec3 scaleField(vec2 px, float i, float pitchX, float pitchY) {
+
+ #ifdef HS_SCATTER
+ void main() {
+-    // One light sample per 2x2 block of the virtual canvas.
+-#ifdef HS_CANVAS
++#ifdef HS_ANDROID
++    vec2 p = ubuf.windowGeom.xy + gl_FragCoord.xy * 4.0;
++#elif defined(HS_CANVAS)
+     vec2 p = gl_FragCoord.xy * 2.0;
+ #else
+     vec2 p = ubuf.windowGeom.xy + qt_TexCoord0 * (ceil(ubuf.windowGeom.zw * 0.5) * 2.0);

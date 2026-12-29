@@ -14,6 +14,14 @@ final class Renderer {
     // runs top-down as in a Qt item.
     private static final String TEXTURE_VERTEX = vertex("p.y");
     private static final String SCREEN_VERTEX = vertex("1.0 - p.y");
+    // The reduced turn is already in screen orientation. Use the same
+    // bilinear reconstruction during the turn and the handoff to home.
+    private static final String TURN_FRAGMENT = "#version 300 es\n"
+        + "precision highp float;\n"
+        + "in vec2 qt_TexCoord0;\n"
+        + "uniform highp sampler2D turnTex;\n"
+        + "out vec4 color;\n"
+        + "void main() { color = texture(turnTex, qt_TexCoord0); }\n";
 
     private static String vertex(String y) {
         return "#version 300 es\n"
@@ -30,6 +38,7 @@ final class Renderer {
     private final Pass main;
     private final Pass desktop;
     private final Pass scatter;
+    private final Pass presentTurn;
     private final int vertexArray;
     // The cell data (heights, orientations, reach) wants full float; half
     // float is the fallback where float32 isn't colour-renderable.
@@ -44,6 +53,7 @@ final class Renderer {
     private Target cellTarget;
     private Target lightTarget;
     private Target scatterTarget;
+    private Target turnTarget;
 
     Renderer(AssetManager assets) throws IOException {
         cells = new Pass(TEXTURE_VERTEX, read(assets, "chrome_hexrain_cells.frag"));
@@ -51,6 +61,8 @@ final class Renderer {
         main = new Pass(SCREEN_VERTEX, read(assets, "chrome_hexrain.frag"));
         desktop = new Pass(SCREEN_VERTEX, read(assets, "chrome_hexrain_desktop.frag"));
         scatter = new Pass(TEXTURE_VERTEX, read(assets, "chrome_hexrain_scatter.frag"));
+        presentTurn = new Pass(TEXTURE_VERTEX, TURN_FRAGMENT);
+        presentTurn.sampler("turnTex", 0);
         int[] ids = new int[1];
         GLES30.glGenVertexArrays(1, ids, 0);
         vertexArray = ids[0];
@@ -80,16 +92,19 @@ final class Renderer {
             cellTarget.release();
             lightTarget.release();
             scatterTarget.release();
+            turnTarget.release();
         }
         cellTarget = new Target(grid.cols * HexrainGrid.CELL_TEXELS, grid.rows, cellFormat, GLES30.GL_NEAREST);
         lightTarget = new Target(grid.lightCols * HexrainGrid.LIGHT_BLOCKS, grid.lightRows,
                                  GLES30.GL_RGBA16F, GLES30.GL_LINEAR);
-        scatterTarget = new Target((width + 1) / 2, (height + 1) / 2,
+        scatterTarget = new Target((width + 3) / 4, (height + 3) / 4,
                                    GLES30.GL_RGBA16F, GLES30.GL_LINEAR);
+        turnTarget = new Target((4 * width + 4) / 5, (4 * height + 4) / 5,
+                                GLES30.GL_RGBA8, GLES30.GL_LINEAR);
     }
 
     /** Draws the frame at scene time `t` (seconds) into the current surface. */
-    void draw(double t, float stage) {
+    void draw(double t, float stage, float turnOpacity) {
         frame.update(t, stage);
         GLES30.glDisable(GLES30.GL_BLEND);
         GLES30.glDisable(GLES30.GL_DEPTH_TEST);
@@ -123,12 +138,29 @@ final class Renderer {
             desktop.run();
             desktopDrawn = true;
         }
-        GLES30.glViewport(0, 0, width, height);
-        if (stage >= 3f) {
-            desktop.run();
-            desktopDrawn = true;
-        } else {
+        if (stage < 3f && turnOpacity > 0f) {
+            turnTarget.bind();
             main.run();
+            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0);
+        } else {
+            GLES30.glViewport(0, 0, width, height);
+            if (stage >= 3f) {
+                desktop.run();
+                desktopDrawn = true;
+            } else {
+                main.run();
+            }
+        }
+        if (turnOpacity > 0f) {
+            GLES30.glViewport(0, 0, width, height);
+            GLES30.glActiveTexture(GLES30.GL_TEXTURE0);
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, turnTarget.texture);
+            if (turnOpacity < 1f) {
+                GLES30.glEnable(GLES30.GL_BLEND);
+                GLES30.glBlendColor(0f, 0f, 0f, turnOpacity);
+                GLES30.glBlendFunc(GLES30.GL_CONSTANT_ALPHA, GLES30.GL_ONE_MINUS_CONSTANT_ALPHA);
+            }
+            presentTurn.run();
         }
     }
 

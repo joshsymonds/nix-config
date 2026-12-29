@@ -151,8 +151,22 @@ second while visible and stops drawing when hidden.
 
 Set Hexrain for both home and lock. The lock screen shows graphite tiles.
 Unlocking turns them over to reveal the everyday palette over three seconds.
-Only the turn needs the half-resolution light pass. The animation clock
-continues behind apps, so returning home later won't replay an unlock.
+On systems that send Android's `android.wallpaper.keyguardgoingaway` command,
+the turn starts as the lock screen leaves. Otherwise it starts when Android
+reports the unlock. Waking the screen alone leaves the graphite wall up.
+During the turn, bloom and shafts use a quarter of the screen width and
+height. Bright highlights get more samples. If the renderer falls behind,
+the turn temporarily renders at 80% of each dimension. If it finishes at
+that size, the last frame fades into the native home scene over 100 ms.
+Lock and home render at native resolution. The animation clock continues
+behind apps, so returning home later won't replay an unlock.
+
+To check timing, run
+`adb shell dumpsys activity service com.joshsymonds.hexrain/.HexrainWallpaper`
+and look for `Hexrain last dismissal lead (ms)`. This measures the interval
+from the start of the turn to the first unlocked state observed by the
+wallpaper. Zero means no head start and -1 means no completed unlock yet.
+It does not measure when the display first showed the animation.
 
 `update` offers it whenever `hosts/shrike/hexrain-wallpaper.apk` changed
 since the last install it saw through: it opens the APK's

@@ -12,6 +12,7 @@ import android.opengl.EGLContext;
 import android.opengl.EGLDisplay;
 import android.opengl.EGLExt;
 import android.opengl.EGLSurface;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.SystemClock;
@@ -20,8 +21,10 @@ import android.util.Log;
 import android.view.Choreographer;
 import android.view.SurfaceHolder;
 import java.io.ByteArrayOutputStream;
+import java.io.FileDescriptor;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.PrintWriter;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Iterator;
@@ -79,6 +82,8 @@ public final class HexrainWallpaper extends WallpaperService {
         private Handler handler;
 
         private final KeyguardManager keyguard = getSystemService(KeyguardManager.class);
+        private final Handler main = new Handler(getMainLooper());
+        private final Runnable reconcile = () -> postLock(keyguard.isKeyguardLocked());
         private final BroadcastReceiver screenEvents = new BroadcastReceiver() {
             @Override
             public void onReceive(Context context, Intent intent) {
@@ -96,13 +101,46 @@ public final class HexrainWallpaper extends WallpaperService {
         };
 
         private void postLock(boolean locked) {
+            main.removeCallbacks(reconcile);
             double now = SystemClock.elapsedRealtimeNanos() / 1e9;
             handler.post(() -> unlock.setLocked(locked, now));
         }
 
         private void refreshLock() {
             if (!isPreview()) {
-                postLock(keyguard.isKeyguardLocked());
+                boolean locked = keyguard.isKeyguardLocked();
+                if (!locked) {
+                    main.removeCallbacks(reconcile);
+                }
+                double now = SystemClock.elapsedRealtimeNanos() / 1e9;
+                handler.post(() -> unlock.refreshLocked(locked, now));
+            }
+        }
+
+        @Override
+        public Bundle onCommand(String action, int x, int y, int z, Bundle extras, boolean resultRequested) {
+            // AOSP WallpaperManager's keyguard commands have no public SDK
+            // constants. Treat them as visual hints. USER_PRESENT and the
+            // normal visibility checks still work on builds without them.
+            if (!isPreview() && "android.wallpaper.keyguardgoingaway".equals(action)) {
+                double now = SystemClock.elapsedRealtimeNanos() / 1e9;
+                handler.post(() -> unlock.beginDismissal(now));
+                // If dismissal was cancelled silently, check once at the end
+                // of the turn. No per-frame queries or extra rendering.
+                if (!main.hasCallbacks(reconcile)) {
+                    main.postDelayed(reconcile, Math.round(scene.get("flipDuration") * 1000));
+                }
+            } else if (!isPreview() && "android.wallpaper.keyguardappearing".equals(action)) {
+                postLock(true);
+            }
+            return super.onCommand(action, x, y, z, extras, resultRequested);
+        }
+
+        @Override
+        protected void dump(String prefix, FileDescriptor fd, PrintWriter out, String[] args) {
+            super.dump(prefix, fd, out, args);
+            if (unlock != null) {
+                out.println(prefix + "Hexrain last dismissal lead (ms): " + unlock.lastLeadMillis());
             }
         }
 
@@ -156,10 +194,11 @@ public final class HexrainWallpaper extends WallpaperService {
         public void onSurfaceChanged(SurfaceHolder holder, int format, int width, int height) {
             super.onSurfaceChanged(holder, format, width, height);
             runAndWait(() -> {
+                clock.reset();
                 float density = getResources().getDisplayMetrics().density;
                 renderer.resize(scene.forScreen(width, height, density), width, height);
                 surfaceReady = true;
-                drawFrame();
+                drawFrame(Unlock.FrameClock.REDRAW);
                 requestFrame();
             });
         }
@@ -167,7 +206,7 @@ public final class HexrainWallpaper extends WallpaperService {
         @Override
         public void onSurfaceRedrawNeeded(SurfaceHolder holder) {
             super.onSurfaceRedrawNeeded(holder);
-            runAndWait(this::drawFrame);
+            runAndWait(() -> drawFrame(Unlock.FrameClock.REDRAW));
         }
 
         @Override
@@ -192,6 +231,7 @@ public final class HexrainWallpaper extends WallpaperService {
 
         @Override
         public void onDestroy() {
+            main.removeCallbacks(reconcile);
             if (!isPreview()) {
                 unregisterReceiver(screenEvents);
             }
@@ -207,9 +247,7 @@ public final class HexrainWallpaper extends WallpaperService {
                 return;
             }
             if (clock.due(frameTimeNanos)) {
-                // Choreographer uses nanoTime. Subtract callback latency from
-                // the boot clock, which also includes time spent asleep.
-                drawFrame(System.nanoTime() - frameTimeNanos);
+                drawFrame(frameTimeNanos);
             }
             requestFrame();
         }
@@ -264,18 +302,16 @@ public final class HexrainWallpaper extends WallpaperService {
             }
         }
 
-        private void drawFrame() {
-            drawFrame(0);
-        }
-
-        private void drawFrame(long callbackDelayNs) {
-            if (!surfaceReady) {
+        private void drawFrame(long vsyncNs) {
+            if (!visible || !surfaceReady) {
                 return;
             }
-            // Scene time runs on the clock since boot, so the field carries on
-            // where it was whenever the wallpaper is recreated or shown again.
+            // Choreographer uses nanoTime. Subtract callback latency from
+            // the boot clock, which also includes time spent asleep.
+            long callbackDelayNs = vsyncNs == Unlock.FrameClock.REDRAW ? 0 : System.nanoTime() - vsyncNs;
             double now = clock.seconds(SystemClock.elapsedRealtimeNanos(), callbackDelayNs);
-            renderer.draw(now * scene.timeScale, unlock.stage(now));
+            float stage = unlock.stage(now);
+            renderer.draw(now * scene.timeScale, stage, clock.turnOpacity(stage, vsyncNs));
             if (!EGL14.eglSwapBuffers(display, surface)) {
                 Log.w(TAG, "eglSwapBuffers: 0x" + Integer.toHexString(EGL14.eglGetError()));
             }

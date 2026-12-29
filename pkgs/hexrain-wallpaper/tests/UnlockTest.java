@@ -11,6 +11,7 @@ public final class UnlockTest {
             for (int tick = 0; tick < hz * 3; tick++) {
                 long vsync = tick * 1_000_000_000L / hz;
                 if (pacing.due(vsync)) {
+                    assert !pacing.reduceTransition(2.5f, vsync) : hz + " Hz false slowdown";
                     if (previous >= 0) {
                         int gap = tick - previous;
                         assert gap >= hz / 60 && gap <= (hz + 59) / 60 : hz + " Hz gap " + gap;
@@ -20,7 +21,11 @@ public final class UnlockTest {
                 }
             }
             assert frames == 180 : hz + " Hz drew " + frames;
+            checkRecovery(hz);
         }
+        checkTransitionQuality();
+        checkDetailHandoff();
+        checkKeyguardExit();
         Unlock.FrameClock clock = new Unlock.FrameClock();
         assert clock.due(0);
         assert !clock.due(8_333_333);
@@ -52,5 +57,98 @@ public final class UnlockTest {
         assert turn.stage(116) == 2;
         turn.setLocked(false, 120);
         assert turn.stage(150) == 3; // Unlocked into an opaque app, then returned home.
+    }
+
+    private static void checkKeyguardExit() {
+        Unlock turn = new Unlock(3);
+        turn.setLocked(true, 0);
+        turn.beginDismissal(1);
+        turn.refreshLocked(true, 1.05); // Surface became visible before keyguard disappeared.
+        turn.beginDismissal(1.1); // Duplicate wallpaper command.
+        assert turn.stage(1.15) == 2.05f;
+        turn.setLocked(false, 1.25); // USER_PRESENT confirms the original start.
+        assert turn.lastLeadMillis() == 250;
+        turn.beginDismissal(1.4); // Late command cannot replay the turn.
+        assert turn.stage(2.5) == 2.5f;
+        assert turn.stage(4) == 3f;
+
+        turn.setLocked(true, 5);
+        turn.beginDismissal(6);
+        turn.setLocked(true, 6.1); // Screen off, keyguard reappeared or dismissal cancelled.
+        assert turn.stage(7) == 2f;
+        turn.refreshLocked(false, 8); // No command on this unlock.
+        assert turn.stage(9.5) == 2.5f;
+        assert turn.lastLeadMillis() == 0;
+    }
+
+    private static long slowTurn(Unlock.FrameClock clock) {
+        long now = 0;
+        for (int i = 0; i <= 12; i++) {
+            assert clock.reduceTransition(2.5f, now) == (i == 12);
+            now += 25_000_000L;
+        }
+        return now;
+    }
+
+    private static void checkRecovery(int hz) {
+        Unlock.FrameClock clock = new Unlock.FrameClock();
+        long start = slowTurn(clock);
+        int frames = 0;
+        boolean reduced = true;
+        for (int tick = 0; tick < hz; tick++) {
+            long vsync = start + tick * 1_000_000_000L / hz;
+            if (clock.due(vsync)) {
+                reduced = clock.reduceTransition(2.5f, vsync);
+                if (++frames < 30) assert reduced : "recovered too soon";
+            }
+        }
+        assert !reduced : hz + " Hz failed to recover";
+    }
+
+    private static void checkDetailHandoff() {
+        Unlock.FrameClock clock = new Unlock.FrameClock();
+        long now = slowTurn(clock);
+        clock.seconds(now, 0);
+        assert clock.turnOpacity(2.99f, now) == 1f;
+        clock.seconds(now + 20_000_000L, 0);
+        float start = clock.turnOpacity(3f, now + 20_000_000L);
+        assert start < 1f && start > 0.5f;
+        clock.seconds(now + 50_000_000L, 0);
+        assert clock.turnOpacity(3f, Unlock.FrameClock.REDRAW) == 0.5f;
+        clock.seconds(now + 100_000_000L, 0);
+        assert clock.turnOpacity(3f, now + 100_000_000L) == 0f;
+
+        for (boolean relock : new boolean[] {false, true}) {
+            clock.reset();
+            slowTurn(clock);
+            assert clock.turnOpacity(2.99f, now) == 1f;
+            if (relock) {
+                assert clock.turnOpacity(2f, Unlock.FrameClock.REDRAW) == 0f;
+            } else {
+                clock.reset();
+            }
+            assert clock.turnOpacity(3f, Unlock.FrameClock.REDRAW) == 0f;
+        }
+    }
+
+    private static void checkTransitionQuality() {
+        Unlock.FrameClock clock = new Unlock.FrameClock();
+        for (int i = 0; i < 30; i++) {
+            long vsync = i * 16_666_667L + (i < 4 ? 0 : 100_000_000L);
+            assert !clock.reduceTransition(2.5f, vsync) : "one stall";
+        }
+        clock.reset();
+        long now = slowTurn(clock);
+        for (int i = 0; i < 60; i++) {
+            assert clock.reduceTransition(2.6f, Unlock.FrameClock.REDRAW);
+            assert clock.reduceTransition(2.6f, now) : "borderline cadence";
+            now += 17_800_000L;
+        }
+        assert !clock.reduceTransition(3f, now) : "first desktop frame";
+        slowTurn(clock);
+        assert !clock.reduceTransition(2f, Unlock.FrameClock.REDRAW) : "relocked";
+        slowTurn(clock);
+        clock.reset();
+        assert !clock.reduceTransition(2.7f, now + 1_000_000_000L) : "resume";
     }
 }

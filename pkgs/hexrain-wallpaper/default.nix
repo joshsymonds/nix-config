@@ -13,12 +13,20 @@
 {
   lib,
   stdenvNoCC,
+  applyPatches,
   androidenv,
   jdk17_headless,
   qt6,
   zip,
   dms,
 }: let
+  # Drop the local patch once the DMS pin includes the Android scatter and edge fixes.
+  shaders = applyPatches {
+    name = "hexrain-android-shaders";
+    src = "${dms}/quickshell/Shaders";
+    patches = [./android-shader.patch];
+    patchFlags = ["-p3" "--fuzz=0"];
+  };
   buildToolsVersion = "35.0.0";
   platformVersion = "35";
   sdk =
@@ -54,7 +62,7 @@ in
       runHook preBuild
       mkdir -p build/assets build/classes build/dex
 
-      bash ${dms}/quickshell/Shaders/compile-hexrain android build/assets
+      bash ${shaders}/compile-hexrain android build/assets
 
       javac --release 11 -Xlint:all -Werror -d build/tests \
         java/com/joshsymonds/hexrain/Unlock.java tests/UnlockTest.java

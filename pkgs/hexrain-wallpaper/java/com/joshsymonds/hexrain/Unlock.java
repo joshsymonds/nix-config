@@ -46,6 +46,22 @@ final class Unlock {
         return state == State.WALL ? 2f : (float) (2 + Math.min(1, Math.max(0, now - start) / duration));
     }
 
+    enum TurnScale {
+        NATIVE(1, 1), REDUCED(4, 5), LOW(2, 3);
+
+        private final int numerator;
+        private final int denominator;
+
+        TurnScale(int numerator, int denominator) {
+            this.numerator = numerator;
+            this.denominator = denominator;
+        }
+
+        int pixels(int size) {
+            return (size * numerator + denominator - 1) / denominator;
+        }
+    }
+
     /** Pace the scene and unlock together on the display's vsync timeline. */
     static final class FrameClock {
         static final long REDRAW = Long.MIN_VALUE;
@@ -56,9 +72,15 @@ final class Unlock {
         private long nextNs = Long.MIN_VALUE;
         private long lastElapsedNs;
         private long windowStartNs = Long.MIN_VALUE;
+        private long previousDrawNs = Long.MIN_VALUE;
+        private int consecutiveMisses;
         private int intervals;
         private int streak;
-        private boolean reduced;
+        private TurnScale scale = TurnScale.NATIVE;
+
+        TurnScale turnScale() {
+            return scale;
+        }
 
         void reset() {
             nextNs = Long.MIN_VALUE;
@@ -68,9 +90,11 @@ final class Unlock {
 
         private void resetQuality() {
             windowStartNs = Long.MIN_VALUE;
+            previousDrawNs = Long.MIN_VALUE;
+            consecutiveMisses = 0;
             intervals = 0;
             streak = 0;
-            reduced = false;
+            scale = TurnScale.NATIVE;
         }
 
         // Reuse the last reduced turn for the first few native home frames.
@@ -96,7 +120,26 @@ final class Unlock {
                 return false;
             }
             if (vsyncNs == REDRAW) {
-                return reduced;
+                return scale != TurnScale.NATIVE;
+            }
+            // Three consecutive draws at roughly 30 fps merit an early
+            // reduction. A single hitch or uneven 90 Hz cadence does not.
+            if (scale != TurnScale.LOW && previousDrawNs != Long.MIN_VALUE
+                    && vsyncNs - previousDrawNs >= 2 * INTERVAL_NS - SLACK_NS) {
+                consecutiveMisses++;
+            } else {
+                consecutiveMisses = 0;
+            }
+            previousDrawNs = vsyncNs;
+            if (consecutiveMisses == 3) {
+                // Require a fresh streak at the reduced size before
+                // cutting further. Count only actual drawn intervals.
+                scale = scale == TurnScale.NATIVE ? TurnScale.REDUCED : TurnScale.LOW;
+                consecutiveMisses = 0;
+                windowStartNs = vsyncNs;
+                intervals = 0;
+                streak = 0;
+                return true;
             }
             // Measure six drawn intervals together to absorb uneven vsync
             // spacing. Require two slow windows to drop and five clean to recover.
@@ -104,16 +147,18 @@ final class Unlock {
                 windowStartNs = vsyncNs;
             } else if (++intervals == 6) {
                 long overrun = vsyncNs - windowStartNs - intervals * INTERVAL_NS;
+                boolean reduced = scale != TurnScale.NATIVE;
                 boolean change = reduced ? overrun <= 6_000_000L : overrun > 8_000_000L;
                 streak = change ? streak + 1 : 0;
                 if (streak == (reduced ? 5 : 2)) {
-                    reduced = !reduced;
+                    scale = scale == TurnScale.REDUCED ? TurnScale.NATIVE : TurnScale.REDUCED;
+                    consecutiveMisses = 0;
                     streak = 0;
                 }
                 windowStartNs = vsyncNs;
                 intervals = 0;
             }
-            return reduced;
+            return scale != TurnScale.NATIVE;
         }
 
         boolean due(long vsyncNs) {

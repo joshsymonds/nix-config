@@ -24,6 +24,8 @@ public final class UnlockTest {
             checkRecovery(hz);
         }
         checkTransitionQuality();
+        checkRepeatedMisses();
+        checkPersistentDrops();
         checkDetailHandoff();
         checkKeyguardExit();
         Unlock.FrameClock clock = new Unlock.FrameClock();
@@ -129,6 +131,60 @@ public final class UnlockTest {
             }
             assert clock.turnOpacity(3f, Unlock.FrameClock.REDRAW) == 0f;
         }
+    }
+
+    private static void checkRepeatedMisses() {
+        Unlock.FrameClock clock = new Unlock.FrameClock();
+        long now = 0;
+        // A 30 fps plateau repeatedly misses the 60 fps budget. Avoid
+        // spending the first 400 ms drawing every tile at native size.
+        for (int i = 0; i < 3; i++) {
+            assert !clock.reduceTransition(2.25f, now);
+            now += 33_333_333L;
+        }
+        assert clock.reduceTransition(2.25f, now) : "three consecutive misses";
+        assert clock.reduceTransition(2.25f, Unlock.FrameClock.REDRAW);
+        assert !clock.reduceTransition(2f, now) : "lock must be native";
+        assert !clock.reduceTransition(2.1f, now + 500_000_000L) : "new turn";
+
+        clock.reset();
+        // Neither redraws nor an isolated hitch count toward a streak.
+        assert !clock.reduceTransition(2.5f, 0);
+        assert !clock.reduceTransition(2.5f, 33_333_333L);
+        assert !clock.reduceTransition(2.5f, Unlock.FrameClock.REDRAW);
+        assert !clock.reduceTransition(2.5f, 66_666_666L);
+        assert !clock.reduceTransition(2.5f, 83_333_333L);
+        assert !clock.reduceTransition(2.5f, 116_666_666L);
+        clock.reset();
+        assert !clock.reduceTransition(2.5f, 200_000_000L);
+    }
+
+    private static void checkPersistentDrops() {
+        Unlock.FrameClock clock = new Unlock.FrameClock();
+        long now = 0;
+        for (int i = 0; i <= 6; i++) {
+            clock.turnOpacity(2.5f, now);
+            int expected = i < 3 ? 1344 : i < 6 ? 1076 : 896;
+            assert clock.turnScale().pixels(1344) == expected : "resolution after " + i + " slow intervals";
+            now += 33_333_333L;
+        }
+        clock.turnOpacity(2.5f, Unlock.FrameClock.REDRAW);
+        assert clock.turnScale().pixels(2992) == 1995;
+        assert clock.turnScale().pixels(1) == 1;
+        now -= 33_333_333L;
+        for (int i = 1; i <= 60; i++) {
+            now += 16_666_667L;
+            clock.turnOpacity(2.5f, now);
+            int expected = i < 30 ? 896 : i < 60 ? 1076 : 1344;
+            assert clock.turnScale().pixels(1344) == expected : "recovery after " + i + " clean intervals";
+        }
+        for (int i = 0; i < 6; i++) {
+            now += 33_333_333L;
+            clock.turnOpacity(2.5f, now);
+        }
+        assert clock.turnScale().pixels(1344) == 896;
+        assert clock.turnOpacity(2f, now) == 0f;
+        assert clock.turnScale().pixels(1344) == 1344;
     }
 
     private static void checkTransitionQuality() {

@@ -20,8 +20,14 @@ final class Renderer {
         + "precision highp float;\n"
         + "in vec2 qt_TexCoord0;\n"
         + "uniform highp sampler2D turnTex;\n"
+        + "uniform vec2 drawnSize;\n"
         + "out vec4 color;\n"
-        + "void main() { color = texture(turnTex, qt_TexCoord0); }\n";
+        + "void main() {\n"
+        // Clamp to the last drawn texel centre so filtering never reaches
+        // stale pixels outside the smaller viewport.
+        + "    vec2 p = min(qt_TexCoord0 * drawnSize, drawnSize - 0.5);\n"
+        + "    color = texture(turnTex, p / vec2(textureSize(turnTex, 0)));\n"
+        + "}\n";
 
     private static String vertex(String y) {
         return "#version 300 es\n"
@@ -39,6 +45,7 @@ final class Renderer {
     private final Pass desktop;
     private final Pass scatter;
     private final Pass presentTurn;
+    private final int drawnSize;
     private final int vertexArray;
     // The cell data (heights, orientations, reach) wants full float; half
     // float is the fallback where float32 isn't colour-renderable.
@@ -63,6 +70,7 @@ final class Renderer {
         scatter = new Pass(TEXTURE_VERTEX, read(assets, "chrome_hexrain_scatter.frag"));
         presentTurn = new Pass(TEXTURE_VERTEX, TURN_FRAGMENT);
         presentTurn.sampler("turnTex", 0);
+        drawnSize = GLES30.glGetUniformLocation(presentTurn.program, "drawnSize");
         int[] ids = new int[1];
         GLES30.glGenVertexArrays(1, ids, 0);
         vertexArray = ids[0];
@@ -99,12 +107,12 @@ final class Renderer {
                                  GLES30.GL_RGBA16F, GLES30.GL_LINEAR);
         scatterTarget = new Target((width + 3) / 4, (height + 3) / 4,
                                    GLES30.GL_RGBA16F, GLES30.GL_LINEAR);
-        turnTarget = new Target((4 * width + 4) / 5, (4 * height + 4) / 5,
+        turnTarget = new Target(Unlock.TurnScale.REDUCED.pixels(width), Unlock.TurnScale.REDUCED.pixels(height),
                                 GLES30.GL_RGBA8, GLES30.GL_LINEAR);
     }
 
     /** Draws the frame at scene time `t` (seconds) into the current surface. */
-    void draw(double t, float stage, float turnOpacity) {
+    void draw(double t, float stage, float turnOpacity, Unlock.TurnScale scale) {
         frame.update(t, stage);
         GLES30.glDisable(GLES30.GL_BLEND);
         GLES30.glDisable(GLES30.GL_DEPTH_TEST);
@@ -139,8 +147,15 @@ final class Renderer {
             desktopDrawn = true;
         }
         if (stage < 3f && turnOpacity > 0f) {
+            // Both scales share one allocation. The presentation program
+            // retains the last viewport size through the fade to native home.
             turnTarget.bind();
+            int w = scale.pixels(width);
+            int h = scale.pixels(height);
+            GLES30.glViewport(0, 0, w, h);
             main.run();
+            presentTurn.use();
+            GLES30.glUniform2f(drawnSize, w, h);
             GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0);
         } else {
             GLES30.glViewport(0, 0, width, height);

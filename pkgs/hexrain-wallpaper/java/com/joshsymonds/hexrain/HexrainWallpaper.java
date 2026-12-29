@@ -311,7 +311,8 @@ public final class HexrainWallpaper extends WallpaperService {
             long callbackDelayNs = vsyncNs == Unlock.FrameClock.REDRAW ? 0 : System.nanoTime() - vsyncNs;
             double now = clock.seconds(SystemClock.elapsedRealtimeNanos(), callbackDelayNs);
             float stage = unlock.stage(now);
-            renderer.draw(now * scene.timeScale, stage, clock.turnOpacity(stage, vsyncNs));
+            float opacity = clock.turnOpacity(stage, vsyncNs);
+            renderer.draw(now * scene.timeScale, stage, opacity, clock.turnScale());
             if (!EGL14.eglSwapBuffers(display, surface)) {
                 Log.w(TAG, "eglSwapBuffers: 0x" + Integer.toHexString(EGL14.eglGetError()));
             }

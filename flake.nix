@@ -189,8 +189,8 @@
     steward.url = "github:joshsymonds/steward/54aeb1c561a998d1a014170b2c1da2745edc1fee";
     steward.inputs.nixpkgs.follows = "nixpkgs";
 
-    # Orrery - Claude Code and Codex session launcher, pinned to a signed release tag.
-    orrery.url = "github:joshsymonds/orrery/v0.106.3";
+    # Vada uses the existing orrery input name for the fleet release tools.
+    orrery.url = "github:joshsymonds/vada/v0.107.0";
     orrery.inputs.nixpkgs.follows = "nixpkgs";
 
     # dms-claudecode — DMS plugin showing Claude Code subscription usage

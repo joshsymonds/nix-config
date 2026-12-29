@@ -43,7 +43,10 @@ in {
     fastUserSwitching = false;
     wallpaper = lib.mkForce {
       type = "hexrain";
-      source = inputs.halmasuit.lib.mkHexrain {dmsSource = inputs.dms;};
+      source = inputs.halmasuit.lib.mkHexrain {
+        dmsSource = inputs.dms;
+        nativeTurns = true;
+      };
     };
   };
   systemd.user.services.dms = {

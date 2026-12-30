@@ -121,7 +121,7 @@ in
     nativeBuildInputs = [pkgs.bash pkgs.jq (pkgs.python3.withPackages (ps: [ps.pyyaml]))];
   } ''
     set -eu
-    # Exercise the user-scope MCP migration with scratch preferences only.
+    # Exercise the user-scope MCP activation with scratch preferences only.
     export HOME="$PWD/home"
     mkdir "$HOME"
     prefs="$HOME/.claude.json"
@@ -130,19 +130,23 @@ in
     jq -e --arg cmd "${home.programs.vada.package}/bin/vada" '
       . == {mcpServers: {vada: {type:"stdio", command:$cmd, args:["mcp"]}}}
     ' "$prefs"
-    for binary in orrery vada; do
-      jq -n --arg cmd "/nix/store/previous/bin/$binary" '{
-        numStartups: 7,
-        mcpServers: {other: {type:"http"}, orrery: {type:"stdio", command:$cmd, args:["mcp"]}}
-      }' > "$prefs"
-      bash ${mcpEntry}
-      jq -e --arg cmd "${home.programs.vada.package}/bin/vada" '
-        . == {numStartups:7, mcpServers: {other: {type:"http"}, vada: {type:"stdio", command:$cmd, args:["mcp"]}}}
-      ' "$prefs"
-      inode=$(stat -c %i "$prefs")
-      bash ${mcpEntry}
-      test "$inode" = "$(stat -c %i "$prefs")"
-    done
+    # Update an old package path without rewriting unrelated preferences.
+    jq -n '{
+      numStartups: 7,
+      mcpServers: {
+        other: {type:"http"},
+        vada: {type:"stdio", command:"/nix/store/previous/bin/vada", args:["mcp"]}
+      }
+    }' > "$prefs"
+    chmod 640 "$prefs"
+    bash ${mcpEntry}
+    test "$(stat -c %a "$prefs")" = 640
+    jq -e --arg cmd "${home.programs.vada.package}/bin/vada" '
+      . == {numStartups:7, mcpServers: {other: {type:"http"}, vada: {type:"stdio", command:$cmd, args:["mcp"]}}}
+    ' "$prefs"
+    inode=$(stat -c %i "$prefs")
+    bash ${mcpEntry}
+    test "$inode" = "$(stat -c %i "$prefs")"
 
     ${home.programs.vada.package}/bin/vada roles --file ${homeFiles}/.config/vada/role-definitions.toml > /dev/null
     python3 -I ${checker} ${homeFiles} > $out

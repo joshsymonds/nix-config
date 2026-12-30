@@ -1045,7 +1045,11 @@ in {
     # authenticated MCP front off-host and the local daemon on Ultraviolet.
     activation.claudeMentatMcp = lib.hm.dag.entryAfter ["claudeShimmerMcp"] ''
       set -euo pipefail
-      MENTAT_MCP='{"type":"http","url":"${if hostname == "ultraviolet" then "http://127.0.0.1:8484/mcp" else "https://mentat.husbuddies.gay/mcp"}"}'
+      MENTAT_MCP='{"type":"http","url":"${
+        if hostname == "ultraviolet"
+        then "http://127.0.0.1:8484/mcp"
+        else "https://mentat.husbuddies.gay/mcp"
+      }"}'
       prefs="$HOME/.claude.json"
       [ -f "$prefs" ] || echo '{}' > "$prefs"
       if ! ${pkgs.jq}/bin/jq -e --argjson s "$MENTAT_MCP" \
@@ -1065,15 +1069,7 @@ in {
     activation.claudeVadaMcp = lib.mkIf vadaMcp (lib.hm.dag.entryAfter ["claudeDirectoryPermissions"] ''
       set -euo pipefail
       VADA_MCP='{"type":"stdio","command":"${config.programs.vada.package}/bin/vada","args":["mcp"]}'
-      # Earlier activations merged a server into these mutable preferences.
-      # Retire only the generated entry, including the first Vada build.
-      mergeVada='
-        .mcpServers.orrery as $old
-        | if (($old | type) == "object" and ($old.command | type) == "string"
-              and $old == {type:"stdio", command:$old.command, args:["mcp"]}
-              and ($old.command | test("^/nix/store/[^/]+/bin/(orrery|vada)$")))
-          then del(.mcpServers.orrery) else . end
-        | .mcpServers.vada = $s'
+      mergeVada='.mcpServers.vada = $s'
       prefs="$HOME/.claude.json"
       if [ ! -f "$prefs" ] || ! ${pkgs.jq}/bin/jq -e --argjson s "$VADA_MCP" \
           "($mergeVada) == ." "$prefs" >/dev/null 2>&1; then

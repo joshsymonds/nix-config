@@ -143,6 +143,12 @@ On gnomon, ninuan and shrike, `p` works like `vada open --remote` on vermissian 
 - The plugin appends Vada's status segment to the status line.
 - Window titles are `#S:#W` (session:window).
 
+### Finding tools in agent sessions
+
+Use `command -v magick` to check the project environment. If the tool is missing, add it to the project's development shell and reload direnv. Piping a store-wide glob to `head` can still exhaust memory because the shell expands the whole pattern before starting the command.
+
+On hosts using `hosts/common.nix`, the managed zsh refuses to expand wildcards in the root of `/nix/store` when `VADA_SESSION`, `CODEX_THREAD_ID`, or `CLAUDECODE` is set. Quoted strings and globs within a known package still work. Other shells and programs that enumerate the store themselves are outside this guard.
+
 ### Shell prompt
 Starship's context chip shows the Coder workspace name on Coder and the hostname everywhere else.
 

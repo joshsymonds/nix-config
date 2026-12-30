@@ -80,9 +80,10 @@ in {
   i18n.defaultLocale = "en_US.UTF-8";
 
   # Shell and user setup
-  users.defaultUserShell = pkgs.zsh;
+  users.defaultUserShell = config.programs.zsh.package;
+  home-manager.users.joshsymonds.programs.zsh.package = config.programs.zsh.package;
   users.users.joshsymonds = {
-    shell = pkgs.zsh;
+    shell = config.programs.zsh.package;
     home = "/home/joshsymonds";
     isNormalUser = true;
     extraGroups = ["wheel" config.users.groups.keys.name];
@@ -134,7 +135,14 @@ in {
 
   # Programs
   programs = {
-    zsh.enable = true;
+    # Guard the login shell and Home Manager's PATH (including tmux).
+    # Keep stock zsh as a build dependency for unrelated packages.
+    zsh = {
+      enable = true;
+      package = pkgs.zsh.overrideAttrs (old: {
+        patches = (old.patches or []) ++ [../pkgs/zsh/agent-store-glob.patch];
+      });
+    };
     ssh.startAgent = true;
   };
 

@@ -706,6 +706,10 @@
           };
         in {
           formatting = config.checks.treefmt;
+          zsh-store-glob = import ./tests/zsh-store-glob.nix {
+            pkgs = checkPkgs;
+            vermissian = self.nixosConfigurations.vermissian.config;
+          };
           codex-agent-roster = import ./tests/codex-agent-roster.nix {
             pkgs = checkPkgs;
           };

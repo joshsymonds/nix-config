@@ -1,0 +1,24 @@
+--- a/Src/glob.c
++++ b/Src/glob.c
+@@ -587,6 +587,21 @@
+ 
+ 	if (lock == NULL)
+ 	    return;
++	/* A store-wide glob can exhaust memory collecting subdirs before
++	 * even the first result reaches the command. Check the open directory
++	 * so relative paths and symlinks get the same protection. */
++	if (getenv("VADA_SESSION") || getenv("CODEX_THREAD_ID") ||
++	    getenv("CLAUDECODE")) {
++	    struct stat dir, store;
++
++	    if (!fstat(dirfd(lock), &dir) && !stat("/nix/store", &store) &&
++		dir.st_dev == store.st_dev && dir.st_ino == store.st_ino) {
++		closedir(lock);
++		zerr("agent glob over /nix/store blocked to prevent memory exhaustion. "
++		     "Use command -v or add the tool to the project's devenv/direnv.");
++		return;
++	    }
++	}
+ 	while ((fn = zreaddir(lock, 1)) && !errflag) {
+ 	    /* prefix and suffix are zle trickery */
+ 	    if (!dirs && !colonmod &&

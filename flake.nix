@@ -189,7 +189,7 @@
     steward.url = "github:joshsymonds/steward/54aeb1c561a998d1a014170b2c1da2745edc1fee";
     steward.inputs.nixpkgs.follows = "nixpkgs";
 
-    vada.url = "github:joshsymonds/vada/v0.110.1";
+    vada.url = "github:joshsymonds/vada/v0.110.2";
     vada.inputs.nixpkgs.follows = "nixpkgs";
 
     # dms-claudecode — DMS plugin showing Claude Code subscription usage

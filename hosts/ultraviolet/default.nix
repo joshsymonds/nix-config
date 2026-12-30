@@ -73,6 +73,7 @@ in
 
       # LUKS + btrfs impermanence on the P310 NVMe
       ./disko.nix
+      ../../modules/services/vada-shipping.nix
       ./hardware-configuration.nix
       inputs.lanzaboote.nixosModules.lanzaboote
 

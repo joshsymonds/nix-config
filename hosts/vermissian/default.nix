@@ -17,6 +17,7 @@ in
       ../../modules/services/private-store.nix
       ../../modules/services/cloudflare-tunnel.nix
       ./disko.nix
+      ../../modules/services/vada-shipping.nix
       ./hardware-configuration.nix
       ./vpn-exit.nix
       inputs.lanzaboote.nixosModules.lanzaboote

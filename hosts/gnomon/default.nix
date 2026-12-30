@@ -13,6 +13,7 @@ in
     imports = [
       ./airplay-receiver.nix
       ./disko.nix
+      ../../modules/services/vada-shipping.nix
       ./vpn-exit.nix
       ./qbittorrent-vpn.nix
       ../../modules/desktop/dms-niri.nix

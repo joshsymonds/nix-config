@@ -1,5 +1,4 @@
-# hexrain-wallpaper — DMS's hexrain wallpaper as an Android live wallpaper
-# for shrike. DMS supplies the scene and the same GLES passes as Halmasuit.
+# Shrike's live wallpaper uses the Android bundle from Halmasuit.
 #
 # This builds the UNSIGNED, aligned APK, reproducibly and without Gradle:
 # aapt2 (resources + manifest), javac + d8 (code), zipalign. The signed APK
@@ -13,20 +12,11 @@
 {
   lib,
   stdenvNoCC,
-  applyPatches,
   androidenv,
   jdk17_headless,
-  qt6,
   zip,
-  dms,
+  shaders,
 }: let
-  # Drop the local patch once the DMS pin includes the Android scatter and edge fixes.
-  shaders = applyPatches {
-    name = "hexrain-android-shaders";
-    src = "${dms}/quickshell/Shaders";
-    patches = [./android-shader.patch];
-    patchFlags = ["-p3" "--fuzz=0"];
-  };
   buildToolsVersion = "35.0.0";
   platformVersion = "35";
   sdk =
@@ -52,17 +42,12 @@ in
       fileset = lib.fileset.unions [./AndroidManifest.xml ./res ./java ./tests];
     };
 
-    nativeBuildInputs = [jdk17_headless qt6.qtshadertools zip];
-    # qsb wants a UTF-8 locale.
-    LANG = "C.UTF-8";
-    # qsb is a build tool here; nothing to wrap.
-    dontWrapQtApps = true;
-
+    nativeBuildInputs = [jdk17_headless zip];
     buildPhase = ''
       runHook preBuild
       mkdir -p build/assets build/classes build/dex
 
-      bash ${shaders}/compile-hexrain android build/assets
+      cp ${shaders}/* build/assets/
 
       javac --release 11 -Xlint:all -Werror -d build/tests \
         java/com/joshsymonds/hexrain/Unlock.java tests/UnlockTest.java

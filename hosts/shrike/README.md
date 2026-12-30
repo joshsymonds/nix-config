@@ -147,10 +147,10 @@ inherent, and fine for a debug session.
 
 ## Wallpaper: hexrain
 
-The wallpaper is our own app, **Hexrain** (`com.joshsymonds.hexrain`,
-source in `pkgs/hexrain-wallpaper`): DMS's hexrain wallpaper as an
-Android live wallpaper. DMS supplies the Satin shaders, compiler and
-`wallpaper.json` shared with Halmasuit. The scene scales tile sizes in dp
+Our Android live wallpaper **Hexrain** (`com.joshsymonds.hexrain`) lives in
+`pkgs/hexrain-wallpaper`. The pinned [Halmasuit source](https://github.com/joshsymonds/halmasuit/tree/main/hexrain)
+supplies the Satin shaders and scene through its `hexrain-android` package.
+The scene scales tile sizes in dp
 and fits the perspective to the screen. Hexrain renders at 60 frames a
 second while visible and stops drawing when hidden.
 
@@ -187,9 +187,9 @@ the install (the first time, allow the browser to install apps). Then: system wa
 set for home + lock screen. Battery: Settings → Battery → Battery usage
 lists it as Hexrain.
 
-The APK is committed signed. After a DMS bump (`nix flake update dms`)
-or an app change, `checks.hexrain-wallpaper-sync` fails until it's
-re-signed: on a machine holding the user age key,
+The APK is committed signed. After a Halmasuit update or an app change,
+run `nix build --no-link .#checks.x86_64-linux.hexrain-wallpaper-sync`.
+If the contents changed, rebuild and sign the APK. On a machine holding the user age key,
 `nix run .#hexrain-wallpaper-release` rebuilds, bumps
 `pkgs/hexrain-wallpaper/version`, signs with the keystore from
 `secrets/user/hexrain-wallpaper-keystore.age` (in a temp dir, never the

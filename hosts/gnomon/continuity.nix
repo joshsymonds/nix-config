@@ -44,7 +44,6 @@ in {
     wallpaper = lib.mkForce {
       type = "hexrain";
       source = inputs.halmasuit.lib.mkHexrain {
-        dmsSource = inputs.dms;
         nativeTurns = true;
       };
     };

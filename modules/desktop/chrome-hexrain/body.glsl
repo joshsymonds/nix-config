@@ -1,7 +1,7 @@
-// chrome_hexrain — single-pass body of DMS's hexrain wallpaper
-// (quickshell/Shaders/frag/chrome_hexrain*.frag in the DMS fork) for
-// renderers that run one fragment shader and nothing else: halmasuit's
-// wallpaper engine. DMS computes the per-cell
+// Historical single-pass adaptation of Josh Symonds’ Hexrain.
+// See halmasuit/hexrain/frag for the shared multi-pass implementation.
+// This version targets renderers that run one fragment shader and
+// nothing else. The original shell computes the per-cell
 // data (cell pass), the sun field (light pass) and the sun placements
 // (SunField.js) once per frame; here every fragment derives the ones it
 // needs. Valid GLSL ES 100 and 300 es; the host declares the

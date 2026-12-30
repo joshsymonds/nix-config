@@ -33,7 +33,7 @@ import java.util.concurrent.CountDownLatch;
 import org.json.JSONException;
 import org.json.JSONObject;
 
-/** DMS's hexrain wallpaper as an Android live wallpaper. */
+/** Android live wallpaper using Halmasuit’s Hexrain bundle. */
 public final class HexrainWallpaper extends WallpaperService {
     private static final String TAG = "hexrain";
 
@@ -42,7 +42,7 @@ public final class HexrainWallpaper extends WallpaperService {
         return new HexrainEngine();
     }
 
-    /** DMS's wallpaper.json, baked into the APK at build time. */
+    /** Halmasuit’s wallpaper.json, baked into the APK at build time. */
     private Scene loadScene() throws IOException, JSONException {
         String text;
         try (InputStream in = getAssets().open("scene.json")) {

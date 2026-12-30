@@ -7,7 +7,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 
-/** DMS Satin passes. All calls require a current GLES 3 context. */
+/** Hexrain Satin passes. All calls require a current GLES 3 context. */
 final class Renderer {
     // Full-screen triangle. Into the pre-pass textures, qt_TexCoord0 row 0 is
     // texture row 0 (what the main pass samples); on screen, qt_TexCoord0
@@ -192,7 +192,7 @@ final class Renderer {
         }
     }
 
-    /** A linked program and its active uniforms (qsb names the members of DMS's uniform block ubuf.*). */
+    /** A linked program and its active uniforms (qsb names the members of the Hexrain uniform block ubuf.*). */
     private static final class Pass {
         final int program;
         final String[] keys;

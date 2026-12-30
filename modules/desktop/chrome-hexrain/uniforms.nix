@@ -1,7 +1,6 @@
-# chrome_hexrain wallpaper parameters for halmasuit (gnomon's greeter),
-# which feeds them to body.glsl as runtime uniforms. Synced
-# from the live DMS scene (quickshell/Shaders/scenes/wallpaper.json in
-# the DMS fork); floats only (GLSL ES uniform floats), vec4s as
+# Legacy single-pass parameters derived from Josh’s original Hexrain scene.
+# The maintained preset is halmasuit/hexrain/scenes/wallpaper.json.
+# Values here are GLSL uniform floats and vec4s represented as
 # 4-element lists. Scene keys body.glsl doesn't read are left out: the
 # palette-flip set (flip*, color*Next) and rimGlow, which only show
 # while a scale turns over; barZoneScreens, a Quickshell-side filter.

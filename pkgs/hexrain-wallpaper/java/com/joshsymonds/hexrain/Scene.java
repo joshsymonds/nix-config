@@ -4,10 +4,10 @@ import java.util.HashMap;
 import java.util.Map;
 
 /**
- * The wallpaper's uniform values: DMS's live scene (wallpaper.json, baked in
+ * The wallpaper's uniform values: Halmasuit’s Hexrain scene (wallpaper.json, baked in
  * at build time) fitted to a phone screen.
  *
- * <p>DMS's values were tuned on gnomon: a 5120 px wide canvas at 1x scale.
+ * <p>The scene was tuned on Gnomon for a 5120 px wide canvas at 1x scale.
  * Lengths that size the scales themselves (cell size, heights, thickness,
  * dome) are taken as dp, so the scales come out the size they are on the
  * desktop rather than a few phone pixels; lengths that set the perspective
@@ -27,10 +27,10 @@ final class Scene {
     };
 
     private final Map<String, float[]> values;
-    /** DMS's harness.speed: scene seconds per real second. */
+    /** The harness.speed setting gives scene seconds per real second. */
     final double timeScale;
 
-    /** `values` holds the scene's uniforms as DMS tuned them (floats, colours as rgba). */
+    /** `values` holds the scene's uniforms as stored in the scene (floats, colours as rgba). */
     Scene(Map<String, float[]> values, double timeScale) {
         this.values = values;
         this.timeScale = timeScale;

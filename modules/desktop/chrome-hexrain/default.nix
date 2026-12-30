@@ -1,16 +1,7 @@
-# chrome_hexrain — DMS's hexrain wallpaper as a single fragment shader, for
-# halmasuit's wallpaper engine (gnomon's greeter).
-#
-# body.glsl is the shader body (mainImage + helpers): DMS's multi-pass
-# chrome_hexrain wallpaper as a single pass. uniforms.nix is the
-# parameter set, synced from the live DMS scene. halmasuitSource is the
-# GLSL ES 100 fragment source halmasuit compiles: each parameter a runtime
-# `uniform`, fed from services.halmasuit.wallpaper.uniforms, with
-# halmasuit's own preamble (iTime/iResolution/etc).
-#
-# Edit body.glsl or uniforms.nix and gnomon picks it up on its next
-# `update`. shrike renders the same wallpaper through its own app
-# (pkgs/hexrain-wallpaper), which runs DMS's shaders directly.
+# Historical single-pass Hexrain for the shader wallpaper backend and
+# comparison benchmarks. The desktop and Android bundles are maintained
+# in the Halmasuit repository under hexrain/. This snapshot predates them.
+# halmasuitSource emits GLSL ES 100 with runtime uniforms from uniforms.nix.
 {lib}: rec {
   uniforms = import ./uniforms.nix;
 

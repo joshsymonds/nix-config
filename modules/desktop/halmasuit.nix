@@ -95,13 +95,8 @@
       -p ${dmsShell}/share/quickshell/dms
   '';
 
-  # Wallpaper uniforms — values live in chrome-hexrain/uniforms.nix,
-  # synced from the user's
-  # live DMS chrome_hexrain scene at
-  # ~/Personal/DankMaterialShell/quickshell/Shaders/scenes/wallpaper.json
-  # (the canonical source-of-truth edited via DMS's scene editor) so
-  # the Phase B greeter wallpaper matches the post-login DMS.
-  #
+  # Legacy single-pass greeter snapshot. The current scene lives in
+  # halmasuit/hexrain/scenes/wallpaper.json.
   # Coercions applied:
   #   - DMS uses "#RRGGBB" hex; halmasuit takes [ r g b a ] floats.
   #     Each color row carries the source hex as a trailing comment.
@@ -220,7 +215,7 @@ in {
       # client of halmasuit (no nested niri compositor).
       greeterCommand = "${greeterCmd}";
 
-      # Hexrain shader wallpaper — ported from DMS for visual
+      # Legacy single-pass Hexrain wallpaper for visual
       # continuity between greeter and post-login. Uniforms below
       # match the post-login DMS bar config so the colour palette
       # is consistent.

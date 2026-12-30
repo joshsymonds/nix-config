@@ -677,7 +677,7 @@
             # is hosts/shrike/hexrain-wallpaper.apk, signed from this by
             # `nix run .#hexrain-wallpaper-release` (pkgs/hexrain-wallpaper).
             hexrain-wallpaper-unsigned = pkgs.callPackage ./pkgs/hexrain-wallpaper {
-              inherit (inputs) dms;
+              shaders = inputs.halmasuit.packages.${system}.hexrain-android;
             };
             installerIso = self.nixosConfigurations.installer.config.system.build.isoImage;
 

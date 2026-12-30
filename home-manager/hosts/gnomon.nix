@@ -33,7 +33,7 @@
     path = "${config.home.homeDirectory}/.config/niri/private.kdl";
   };
   #
-  # VRR for every fullscreen window, on either monitor (both outputs are
+  # Default to VRR for fullscreen games on either monitor (both outputs are
   # "on-demand", above). Written as raw KDL because niri-flake types
   # window-rule variable-refresh-rate as a bool. Native Unity games under
   # xwayland-satellite work on either monitor without per-game rules: the
@@ -46,9 +46,17 @@
         variable-refresh-rate "fullscreen-only"
     }
 
+    // Text input produces irregular updates that make these panels pulse
+    // with adaptive sync. Keep the fullscreen rule for games.
+    window-rule {
+        match app-id=r#"^kitty$"#
+        variable-refresh-rate false
+    }
+
     // Keep the wallpaper visible through translucent Vada panes in fullscreen.
     window-rule {
         match app-id=r#"^io\.github\.joshsymonds\.Vada$"#
+        variable-refresh-rate false
         clip-fullscreen-backdrop-to-window true
         background-effect {
             blur true
@@ -618,9 +626,8 @@
   # oscillates — seen on the left monitor 2026-09-10 immediately after
   # closing the only active app on it. On-demand engages VRR only while
   # a window matched by a variable-refresh-rate window-rule is on the
-  # output; the catch-all "fullscreen-only" rule in config.kdl (below)
-  # gives every fullscreen window VRR on either monitor, and the idle
-  # desktop stays at fixed 120Hz.
+  # output. The fullscreen-only default and later exceptions above keep
+  # the desktop, Kitty and Vada at fixed 120 Hz.
   programs.niri.settings.outputs."Dell Inc. DELL U2724D CDL25Z3" = {
     scale = 1.0;
     variable-refresh-rate = "on-demand";

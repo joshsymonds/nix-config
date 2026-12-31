@@ -78,4 +78,4 @@ its checks. Home Manager installs the new names but does not move stored data.
 
 ## Help
 
-`vada help` prints the cheatsheet. ultraviolet serves it on the tailnet only, at https://ultraviolet.tail82223.ts.net:10003/.
+`vada help` prints the cheatsheet.

@@ -68,7 +68,6 @@ in
       ./services/vada-serve.nix
       ./services/vada-gateway.nix
       ./services/vada-alerts.nix
-      ./services/vada-cheatsheet.nix
       ./services/vada-ntfy.nix
 
       # LUKS + btrfs impermanence on the P310 NVMe

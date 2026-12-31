@@ -120,8 +120,7 @@ works like `vada open --remote` on vermissian over ssh, so `p`, `p WORD`,
 `p new NAME` and `p WORDS...` open sessions there (on vermissian itself,
 `p` works like `vada open` locally). The tmux plugin binds prefix `Space` to
 the Vada tree and prefix `s` to a directory shell, and tmux titles are
-`#S:#W`. `vada help` prints the cheatsheet, which ultraviolet serves
-tailnet-only at https://ultraviolet.tail82223.ts.net:10003/. `ssh <host>`
+`#S:#W`. `vada help` prints the cheatsheet. `ssh <host>`
 works fleet-wide with the phone's own key.
 
 The Vada Android app (`io.github.joshsymonds.vada`) is a separate install.

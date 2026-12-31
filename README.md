@@ -153,7 +153,7 @@ On hosts using `hosts/common.nix`, the managed zsh refuses to expand wildcards i
 Starship's context chip shows the Coder workspace name on Coder and the hostname everywhere else.
 
 ### Help
-`vada help` prints the cheatsheet. ultraviolet serves it on the tailnet only, at https://ultraviolet.tail82223.ts.net:10003/.
+`vada help` prints the cheatsheet.
 
 ### Notifications
 On ultraviolet, `vadad` routes `waiting` and `done` events from `vada hook`. On gnomon, the `vada-desk` unit runs `vada desk` to show popups from the local and controller streams. Web Push reaches the phone through ultraviolet's ntfy relay at `https://ultraviolet.tail82223.ts.net:8491`.

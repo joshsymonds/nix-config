@@ -44,8 +44,7 @@ workspace, and the hostname everywhere else.
 
 ## Help
 
-`vada help` prints the cheatsheet. ultraviolet serves the cheatsheet on the
-tailnet only, at https://ultraviolet.tail82223.ts.net:10003/.
+`vada help` prints the cheatsheet.
 
 ## Notifications
 

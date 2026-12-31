@@ -36,6 +36,12 @@ in {
   ];
   fileSystems."/home".neededForBoot = true;
 
+  # Keep the live PAM session and input connection with the initrd renderer.
+  # New service starts pick up the configured binaries after a switch.
+  systemd.services.halmasuit-session.restartIfChanged = false;
+  systemd.services."halmasuit-input@".restartIfChanged = false;
+  systemd.services.halmasuit-seat-ready.restartIfChanged = false;
+
   services.halmasuit = {
     niriSession.package = lib.mkForce hosted;
     multipleDesktops = true;

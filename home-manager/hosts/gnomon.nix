@@ -110,6 +110,7 @@
   services.vadaNode.enable = true;
 
   home.packages = with pkgs; [
+    inputs.halmasuit.packages.${pkgs.stdenv.hostPlatform.system}.halmasuit-studio
     # Gaming auxiliaries (Steam itself is system-level via programs.steam)
     mangohud # in-game FPS/perf overlay
     protontricks # Proton/Wine troubleshooting for specific games

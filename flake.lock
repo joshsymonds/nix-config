@@ -4063,16 +4063,16 @@
         ]
       },
       "locked": {
-        "lastModified": 1798683868,
-        "narHash": "sha256-7nFJhqAGe8rAwyoUAnjAIZDzwxwL9eZqfJlB69zZgeM=",
+        "lastModified": 1798693400,
+        "narHash": "sha256-+AmNNdUJ9+925rzCFdq3sKo4B06Wr3sw4gUvWH1IWkc=",
         "owner": "joshsymonds",
         "repo": "vada",
-        "rev": "659e94113087b2debaa3c9a5d61a4b712cef0ba2",
+        "rev": "b51f870afdea354b67c3226f90e2a93d63660cbd",
         "type": "github"
       },
       "original": {
         "owner": "joshsymonds",
-        "ref": "v0.111.1",
+        "ref": "v0.112.0",
         "repo": "vada",
         "type": "github"
       }

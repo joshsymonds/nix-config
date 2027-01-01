@@ -275,7 +275,7 @@
     # nix-config), so consuming halmasuit here doesn't create a
     # flake-input cycle.
     halmasuit = {
-      url = "github:joshsymonds/halmasuit/318ce32e66772f2763fade2d622b788774581b40";
+      url = "github:joshsymonds/halmasuit/348c6f2f5d23ce7729afd652001f5563f1054260";
       inputs.nixpkgs.follows = "nixpkgs";
     };
 

@@ -3693,11 +3693,11 @@
         "nixpkgs": "nixpkgs_14"
       },
       "locked": {
-        "lastModified": 1798612889,
-        "narHash": "sha256-ywwdKgo+Sf5K+Wj4HBJeC52Eo10ssVn/aDGk0/J9FcY=",
+        "lastModified": 1798819420,
+        "narHash": "sha256-L0MD43NDo67zqwICN+4mb1CoMi47vSwauBsrxpten4M=",
         "ref": "refs/heads/main",
-        "rev": "93afb90aa2a471237a17344584c24356ec7a440e",
-        "revCount": 3832,
+        "rev": "3594b763a40bc322382a6374ecec6fb1c3b023aa",
+        "revCount": 4832,
         "type": "git",
         "url": "ssh://git@github.com/joshsymonds/savecraft.git"
       },
